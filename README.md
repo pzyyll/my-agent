@@ -3,9 +3,9 @@
 ## Add skills to the agent
 
 ```bash
-npx skills add https://github.com/pzyyll/ai-agents --skill daisyui [skills...]
+npx skills add https://github.com/pzyyll/my-agent --skill daisyui [skills...]
 # Specify agents to install to (use '*' for all agents)
-npx skills add https://github.com/pzyyll/ai-agents --skill daisyui [skills...] --agent claude-code [agents...]
+npx skills add https://github.com/pzyyll/my-agent --skill daisyui [skills...] --agent claude-code [agents...]
 ```
 
 ### Installed on agent:
