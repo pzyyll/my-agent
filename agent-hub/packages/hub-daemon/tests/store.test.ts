@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { HubStore } from "../src/store.ts";
 
 const tempDirs: string[] = [];
@@ -144,6 +145,57 @@ describe("HubStore", () => {
 
       store.releaseClaims("f:/repo", "agy-1", ["f:/repo/b.ts"]);
       expect(store.listActiveClaims("f:/repo")).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  test("migrates legacy agents table missing title column and updates profile", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "hub-store-legacy-"));
+    tempDirs.push(dir);
+    const dbPath = path.join(dir, "hub.db");
+
+    const legacyDb = new DatabaseSync(dbPath);
+    legacyDb.exec(`
+      CREATE TABLE agents (
+        agent_id TEXT PRIMARY KEY,
+        room TEXT NOT NULL,
+        name TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        delivery_mode TEXT NOT NULL,
+        status TEXT NOT NULL,
+        capabilities TEXT NOT NULL,
+        metadata TEXT,
+        last_seen_at TEXT NOT NULL,
+        registered_at TEXT NOT NULL
+      );
+      INSERT INTO agents VALUES (
+        'dsh-legacy', 'f:/repo', 'dsh', 'dsh', 'push', 'idle', '[]', NULL,
+        '2026-12-25T00:00:00.000Z', '2026-12-25T00:00:00.000Z'
+      );
+    `);
+    legacyDb.close();
+
+    const store = new HubStore(dbPath);
+    try {
+      const migrated = store.getAgent("dsh-legacy");
+      expect(migrated?.name).toBe("dsh");
+      expect(migrated?.title).toBeUndefined();
+
+      const updated = store.updateAgentProfile(
+        "dsh-legacy",
+        { name: "reviewer", title: "排查 DeepLX 服务失效" },
+        "2026-12-25T00:05:00.000Z",
+      );
+      expect(updated?.name).toBe("reviewer");
+      expect(updated?.title).toBe("排查 DeepLX 服务失效");
+
+      const cleared = store.updateAgentProfile(
+        "dsh-legacy",
+        { title: null },
+        "2026-12-25T00:06:00.000Z",
+      );
+      expect(cleared?.title).toBeUndefined();
     } finally {
       store.close();
     }

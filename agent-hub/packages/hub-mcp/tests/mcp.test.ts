@@ -67,6 +67,7 @@ describe("hub-mcp", () => {
       "hub_blackboard",
       "hub_claim",
       "hub_list_agents",
+      "hub_rename",
       "hub_reply",
       "hub_send",
       "hub_wait",
@@ -91,19 +92,30 @@ describe("hub-mcp", () => {
     const offlineText = (offline.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
     expect(offlineText).toContain("TARGET_OFFLINE");
 
-    // Register a peer dsh agent in the same workspace room
+    // Register a peer dsh agent with a session title in the same workspace room
     const dsh = await peerHttp.registerAgent({
       room: workspace,
       harness: "dsh",
       name: "dsh",
+      title: "排查 DeepLX 服务失效",
       deliveryMode: "pull",
     });
 
-    // Send task to dsh
+    // Rename self via hub_rename
+    const renamed = await client.callTool({
+      name: "hub_rename",
+      arguments: { name: "planner", title: "Main planning session" },
+    });
+    expect(renamed.isError).toBeFalsy();
+    const renamedText = (renamed.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+    expect(renamedText).toContain("planner");
+    expect(renamedText).toContain("Main planning session");
+
+    // Send task to dsh using harness:keyword title lookup
     const sent = await client.callTool({
       name: "hub_send",
       arguments: {
-        to: "dsh",
+        to: "dsh:DeepLX",
         summary: "Review module",
         body: "Check error handling",
         files: ["src/index.ts"],

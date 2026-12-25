@@ -1,6 +1,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-agent";
 import type { ContextFormed } from "@deepseek-ai/dsh-llm";
+import type {} from "@deepseek-ai/dsh-session-projection";
 import type {} from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 import { DshHubBridge } from "./bridge.ts";
@@ -15,6 +16,12 @@ declare module "@deepseek-ai/dsh-llm" {
       fromAgentId: string;
       fromName: string;
     } & ContextFormed;
+  }
+}
+
+declare module "@deepseek-ai/dsh-session-projection/types" {
+  interface SessionProjectionMap {
+    title: string | null;
   }
 }
 
@@ -66,6 +73,24 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.on("agent/status", ({ agent, status }) => {
     bridge.syncStatus(agent, status);
+  });
+
+  ctx.inject(["sessionProjections"], (scope) => {
+    const readTitle = (agent: Parameters<DshHubBridge["attach"]>[0]): string | undefined => {
+      try {
+        const snapshot = scope.sessionProjections.getProjections(agent.session, ["title"]);
+        const value = snapshot.values.title;
+        return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    bridge.setTitleReader(readTitle, ctx.agents.list());
+    scope.sessionProjections.onChanged((session, key, value) => {
+      if (key === "title") {
+        bridge.syncTitle(session.id, typeof value === "string" ? value : null);
+      }
+    });
   });
 
   const unregisterTools = createDshHubTools(bridge).map((tool) => ctx.tools.register(tool));

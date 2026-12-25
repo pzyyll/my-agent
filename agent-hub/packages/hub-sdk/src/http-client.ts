@@ -11,6 +11,7 @@ import type {
   ReleaseFilesRequest,
   SendMessageRequest,
   ThreadInfo,
+  UpdateAgentRequest,
 } from "@agent-hub/core";
 import { HubErrorResponseSchema } from "@agent-hub/core";
 
@@ -107,6 +108,22 @@ export class HubHttpClient {
       body: payload,
       ...(signal ? { signal } : {}),
     });
+    return res.agent;
+  }
+
+  async updateAgent(
+    agentId: string,
+    payload: UpdateAgentRequest,
+    signal?: AbortSignal,
+  ): Promise<AgentEndpoint> {
+    const res = await this.request<{ agent: AgentEndpoint }>(
+      "PATCH",
+      `/v1/agents/${encodeURIComponent(agentId)}`,
+      {
+        body: payload,
+        ...(signal ? { signal } : {}),
+      },
+    );
     return res.agent;
   }
 

@@ -400,6 +400,127 @@ describe("hub-daemon", () => {
     expect(claim3.status).toBe(200);
   });
 
+  test("supports PATCH profile updates and resolves targets by title, substring, and harness prefix", async () => {
+    const { daemon } = await makeDaemon();
+    const agy = await registerPullAgent(daemon, { room: "f:/repo", harness: "agy" });
+    const dsh1 = await registerPullAgent(daemon, {
+      room: "f:/repo",
+      harness: "dsh",
+      name: "coder",
+    });
+    const dsh2 = await registerPullAgent(daemon, {
+      room: "f:/repo",
+      harness: "dsh",
+      name: "fixer",
+    });
+    const pi1 = await registerPullAgent(daemon, {
+      room: "f:/repo",
+      harness: "pi",
+      name: "helper",
+    });
+
+    // PATCH rename & set titles
+    const patch1 = await fetch(`${daemon.baseUrl}/v1/agents/${encodeURIComponent(dsh1.agentId)}`, {
+      method: "PATCH",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({ name: "reviewer", title: "升级 nsh 至 v0.9.0" }),
+    });
+    expect(patch1.status).toBe(200);
+    const patched1 = (await patch1.json()) as { agent: AgentEndpoint };
+    expect(patched1.agent.name).toBe("reviewer");
+    expect(patched1.agent.title).toBe("升级 nsh 至 v0.9.0");
+
+    await fetch(`${daemon.baseUrl}/v1/agents/${encodeURIComponent(dsh2.agentId)}`, {
+      method: "PATCH",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({ title: "排查 DeepLX 服务失效" }),
+    });
+    await fetch(`${daemon.baseUrl}/v1/agents/${encodeURIComponent(pi1.agentId)}`, {
+      method: "PATCH",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({ title: "DeepLX 代理调研" }),
+    });
+
+    // 1. Exact title match
+    const exactTitleRes = await fetch(`${daemon.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({
+        fromAgentId: agy.agentId,
+        to: "升级 nsh 至 v0.9.0",
+        summary: "Check changelog",
+        body: "Verify breaking changes.",
+      }),
+    });
+    expect(exactTitleRes.status).toBe(201);
+    const exactTitleBody = (await exactTitleRes.json()) as { message: HubMessage };
+    expect(exactTitleBody.message.toAgentId).toBe(dsh1.agentId);
+
+    // 2. Ambiguous substring across harnesses returns AMBIGUOUS_TARGET with titles
+    const ambigSub = await fetch(`${daemon.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({
+        fromAgentId: agy.agentId,
+        to: "deeplx",
+        summary: "Status?",
+        body: "Which DeepLX session?",
+      }),
+    });
+    expect(ambigSub.status).toBe(409);
+    const ambigSubErr = (await ambigSub.json()) as {
+      error: { code: string; details?: { candidates?: Array<{ title?: string }> } };
+    };
+    expect(ambigSubErr.error.code).toBe("AMBIGUOUS_TARGET");
+    expect(ambigSubErr.error.details?.candidates?.map((c) => c.title).sort()).toEqual([
+      "DeepLX 代理调研",
+      "排查 DeepLX 服务失效",
+    ]);
+
+    // 3. harness:keyword disambiguates cleanly
+    const prefixRes = await fetch(`${daemon.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({
+        fromAgentId: agy.agentId,
+        to: "dsh:deeplx",
+        summary: "Fix it",
+        body: "Check DNS.",
+      }),
+    });
+    expect(prefixRes.status).toBe(201);
+    const prefixBody = (await prefixRes.json()) as { message: HubMessage };
+    expect(prefixBody.message.toAgentId).toBe(dsh2.agentId);
+
+    // 4. Clearing title with null removes title match
+    const clearRes = await fetch(
+      `${daemon.baseUrl}/v1/agents/${encodeURIComponent(dsh2.agentId)}`,
+      {
+        method: "PATCH",
+        headers: authHeaders(daemon.token),
+        body: JSON.stringify({ title: null }),
+      },
+    );
+    expect(clearRes.status).toBe(200);
+    const cleared = (await clearRes.json()) as { agent: AgentEndpoint };
+    expect(cleared.agent.title).toBeUndefined();
+
+    // Now "deeplx" uniquely matches pi1
+    const afterClearRes = await fetch(`${daemon.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({
+        fromAgentId: agy.agentId,
+        to: "DeepLX",
+        summary: "Still there?",
+        body: "Ping pi.",
+      }),
+    });
+    expect(afterClearRes.status).toBe(201);
+    const afterClearBody = (await afterClearRes.json()) as { message: HubMessage };
+    expect(afterClearBody.message.toAgentId).toBe(pi1.agentId);
+  });
+
   test("auto-shuts down after idleTtlMs with no online agents", async () => {
     const { dir } = await makeDaemon({ idleTtlMs: 120 });
     const metaPath = hubMetadataPath(dir);

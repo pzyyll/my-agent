@@ -7,6 +7,7 @@ import {
   type RegisterAgentRequest,
   type SendMessageRequest,
   type ThreadHaltedEvent,
+  type UpdateAgentRequest,
   type WsClientFrame,
 } from "@agent-hub/core";
 import { ensureHub, type EnsureHubOptions, type HubConnectionInfo } from "./discovery.ts";
@@ -42,11 +43,15 @@ export class HubWsClient {
   private reconnectDelayMs = RECONNECT_INITIAL_MS;
   private closed = false;
   private currentStatus: "idle" | "busy" = "idle";
+  private currentName: string | undefined;
+  private currentTitle: string | null | undefined;
   private endpoint: AgentEndpoint | undefined;
   private connection: HubConnectionInfo | undefined;
 
   constructor(options: HubWsClientOptions) {
     this.options = options;
+    this.currentName = options.registration.name;
+    this.currentTitle = options.registration.title;
     this.resolveHub = options.resolveHub ?? (() => ensureHub(options));
   }
 
@@ -107,8 +112,12 @@ export class HubWsClient {
 
         switch (frame.type) {
           case "auth.ok": {
+            const { title: _ignoredTitle, ...baseRegistration } = this.options.registration;
+            const effectiveTitle = this.currentTitle === null ? undefined : this.currentTitle;
             const registration: RegisterAgentRequest = {
-              ...this.options.registration,
+              ...baseRegistration,
+              ...(this.currentName !== undefined ? { name: this.currentName } : {}),
+              ...(effectiveTitle !== undefined ? { title: effectiveTitle } : {}),
               ...(this.endpoint?.agentId
                 ? { agentId: this.endpoint.agentId }
                 : this.options.registration.agentId
@@ -124,6 +133,8 @@ export class HubWsClient {
             break;
           case "registered":
             this.endpoint = frame.agent;
+            this.currentName = frame.agent.name;
+            this.currentTitle = frame.agent.title ?? null;
             this.reconnectDelayMs = RECONNECT_INITIAL_MS;
             this.startPing();
             if (this.currentStatus !== "idle") {
@@ -131,6 +142,11 @@ export class HubWsClient {
             }
             this.options.onStateChange?.("connected");
             finishResolve(frame.agent);
+            break;
+          case "agent.updated":
+            this.endpoint = frame.agent;
+            this.currentName = frame.agent.name;
+            this.currentTitle = frame.agent.title ?? null;
             break;
           case "message.deliver":
             this.options.onMessage?.(frame.message);
@@ -193,6 +209,16 @@ export class HubWsClient {
   setStatus(status: "idle" | "busy"): void {
     this.currentStatus = status;
     this.sendRaw({ type: "status", status });
+  }
+
+  updateProfile(payload: UpdateAgentRequest): void {
+    if (payload.name !== undefined) {
+      this.currentName = payload.name;
+    }
+    if (payload.title !== undefined) {
+      this.currentTitle = payload.title;
+    }
+    this.sendRaw({ type: "update", payload });
   }
 
   ack(messageId: string): void {

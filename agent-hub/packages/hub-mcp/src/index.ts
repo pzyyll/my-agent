@@ -163,9 +163,48 @@ export function createHubMcpServer(options: HubMcpOptions): HubMcpHandle {
         const session = await manager.getSession(workspace);
         const agents = await session.http.listAgents(session.room);
         return formatJsonResult({
-          self: { agentId: session.agent.agentId, name: session.agent.name, room: session.room },
+          self: {
+            agentId: session.agent.agentId,
+            name: session.agent.name,
+            ...(session.agent.title !== undefined ? { title: session.agent.title } : {}),
+            room: session.room,
+          },
           agents,
         });
+      } catch (error) {
+        return formatErrorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "hub_rename",
+    {
+      description:
+        "Update this session's short hub name or display title so other agents can address it easily.",
+      inputSchema: {
+        name: z.string().min(1).optional().describe("Optional short alias (e.g. reviewer, coder)."),
+        title: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("Optional display title (null clears it)."),
+        workspace: z.string().optional().describe("Optional workspace path; defaults to cwd."),
+      },
+    },
+    async (args) => {
+      try {
+        if (args.name === undefined && args.title === undefined) {
+          throw new Error("Provide at least one of name or title.");
+        }
+        const session = await manager.getSession(args.workspace);
+        const updated = await session.http.updateAgent(session.agent.agentId, {
+          ...(args.name !== undefined ? { name: args.name } : {}),
+          ...(args.title !== undefined ? { title: args.title } : {}),
+        });
+        session.agent = updated;
+        session.ws.updateProfile({ name: updated.name, title: updated.title ?? null });
+        return formatJsonResult({ agent: updated });
       } catch (error) {
         return formatErrorResult(error);
       }
@@ -178,7 +217,12 @@ export function createHubMcpServer(options: HubMcpOptions): HubMcpHandle {
       description:
         "Send a structured task, question, or message to another agent in the workspace room. Fails with TARGET_OFFLINE when the recipient is not online (default strict policy).",
       inputSchema: {
-        to: z.string().min(1).describe("Target agent name, harness kind, or agentId."),
+        to: z
+          .string()
+          .min(1)
+          .describe(
+            "Target agentId, short name, session title (exact or keyword substring), harness kind, or harness:keyword (e.g. dsh:DeepLX).",
+          ),
         summary: z.string().min(1).describe("Short one-line summary of the task or message."),
         body: z.string().min(1).describe("Full structured details and instructions."),
         kind: z.enum(["task", "reply", "question", "progress", "system"]).optional(),

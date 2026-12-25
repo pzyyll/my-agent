@@ -10,6 +10,7 @@ export interface DshHubBridgeConfig {
   hubHome?: string;
   daemonEntry?: string;
   agentName?: string;
+  readTitle?: (agent: Agent) => string | undefined;
   warn?: (message: string) => void;
 }
 
@@ -17,7 +18,7 @@ export interface AgentBinding {
   readonly dshAgentId: string;
   readonly hubAgentId: string;
   readonly room: string;
-  readonly endpoint: AgentEndpoint;
+  endpoint: AgentEndpoint;
   readonly http: HubHttpClient;
   readonly ws: HubWsClient;
 }
@@ -35,10 +36,25 @@ export class DshHubBridge {
   private readonly bindings = new Map<string, AgentBinding>();
   private readonly connecting = new Map<string, Promise<AgentBinding | null>>();
   private readonly seenMessages = new Set<string>();
+  private readTitleFn: ((agent: Agent) => string | undefined) | undefined;
   private disposed = false;
 
   constructor(config: DshHubBridgeConfig) {
     this.config = config;
+    this.readTitleFn = config.readTitle;
+  }
+
+  setTitleReader(
+    reader: (agent: Agent) => string | undefined,
+    agents: readonly Agent[] = [],
+  ): void {
+    this.readTitleFn = reader;
+    for (const agent of agents) {
+      const title = reader(agent);
+      if (title !== undefined) {
+        this.syncTitle(agent.id, title);
+      }
+    }
   }
 
   async attach(agent: Agent): Promise<AgentBinding | null> {
@@ -75,6 +91,29 @@ export class DshHubBridge {
     binding.ws.setStatus(status === "running" ? "busy" : "idle");
   }
 
+  syncTitle(dshAgentId: string, title: string | null): void {
+    const binding = this.bindings.get(dshAgentId);
+    if (!binding) return;
+    const normalized = title === null ? null : title.trim() || null;
+    const current = binding.endpoint.title ?? null;
+    if (normalized === current) return;
+    binding.endpoint = {
+      ...binding.endpoint,
+      ...(normalized !== null ? { title: normalized } : {}),
+    };
+    if (normalized === null) {
+      delete binding.endpoint.title;
+    }
+    binding.ws.updateProfile({ title: normalized });
+  }
+
+  updateEndpoint(dshAgentId: string, endpoint: AgentEndpoint): void {
+    const binding = this.bindings.get(dshAgentId);
+    if (!binding) return;
+    binding.endpoint = endpoint;
+    binding.ws.updateProfile({ name: endpoint.name, title: endpoint.title ?? null });
+  }
+
   async detach(dshAgentId: string): Promise<void> {
     const binding = this.bindings.get(dshAgentId);
     if (!binding) return;
@@ -102,6 +141,7 @@ export class DshHubBridge {
     });
     if (this.disposed) return null;
 
+    const initialTitle = this.readTitleFn?.(agent)?.trim() || undefined;
     const http = new HubHttpClient({ baseUrl: conn.baseUrl, token: conn.metadata.token });
     const ws = new HubWsClient({
       ...(this.config.hubHome !== undefined ? { hubHome: this.config.hubHome } : {}),
@@ -110,6 +150,7 @@ export class DshHubBridge {
         agentId: hubAgentId,
         room,
         name: this.config.agentName ?? "dsh",
+        ...(initialTitle !== undefined ? { title: initialTitle } : {}),
         harness: "dsh",
         deliveryMode: "push",
         capabilities: ["code", "push"],

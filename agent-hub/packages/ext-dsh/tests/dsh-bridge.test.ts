@@ -14,18 +14,41 @@ import { createHubMcpServer, type HubMcpHandle } from "../../hub-mcp/src/index.t
 import { apply } from "../src/index.ts";
 
 type EventListener = (...args: unknown[]) => unknown;
+type ProjectionListener = (session: { id: SessionId }, key: string, value: unknown) => void;
 
-function createFakeDshContext(initialAgents: Agent[]) {
+function createFakeDshContext(
+  initialAgents: Agent[],
+  initialTitles: Record<string, string | null> = {},
+) {
   const listeners = new Map<string, EventListener[]>();
+  const projectionListeners: ProjectionListener[] = [];
+  const titles = new Map<string, string | null>(Object.entries(initialTitles));
   const tools = new Map<string, ToolDefinition>();
   const disposers: Array<() => unknown> = [];
   const agents = [...initialAgents];
   const warnings: string[] = [];
 
+  const sessionProjections = {
+    getProjections(session: { id: SessionId }, keys?: readonly string[]) {
+      if (!keys || keys.includes("title")) {
+        return { values: { title: titles.get(session.id) ?? null } };
+      }
+      return { values: {} };
+    },
+    onChanged(listener: ProjectionListener) {
+      projectionListeners.push(listener);
+      return () => {
+        const idx = projectionListeners.indexOf(listener);
+        if (idx >= 0) projectionListeners.splice(idx, 1);
+      };
+    },
+  };
+
   const ctx = {
     agents: {
       list: () => agents,
     },
+    sessionProjections,
     tools: {
       register: (tool: ToolDefinition) => {
         tools.set(tool.name, tool);
@@ -44,6 +67,9 @@ function createFakeDshContext(initialAgents: Agent[]) {
         disposers.push(result as () => unknown);
       }
     },
+    inject: (_deps: string[], callback: (scope: unknown) => void) => {
+      callback(ctx);
+    },
     on: (event: string, listener: EventListener) => {
       const list = listeners.get(event) ?? [];
       list.push(listener);
@@ -59,6 +85,12 @@ function createFakeDshContext(initialAgents: Agent[]) {
     ctx: ctx as unknown as Context,
     tools,
     warnings,
+    setTitle(sessionId: SessionId, title: string | null) {
+      titles.set(sessionId, title);
+      for (const listener of projectionListeners) {
+        listener({ id: sessionId }, "title", title);
+      }
+    },
     async emit(event: string, payload: unknown) {
       for (const listener of listeners.get(event) ?? []) {
         await listener(payload);
@@ -140,7 +172,9 @@ describe("agy <-> hub-daemon <-> ext-dsh end-to-end", () => {
 
     const dshFake = createFakeAgent("session-dsh-1", workspace);
     const subagentFake = createFakeAgent("session-sub-1", workspace, "subagent");
-    const fakeDsh = createFakeDshContext([dshFake.agent, subagentFake.agent]);
+    const fakeDsh = createFakeDshContext([dshFake.agent, subagentFake.agent], {
+      "session-dsh-1": "初始会话",
+    });
     apply(fakeDsh.ctx, { hubHome, agentName: "dsh" });
     cleanups.push(() => fakeDsh.dispose());
 
@@ -159,9 +193,9 @@ describe("agy <-> hub-daemon <-> ext-dsh end-to-end", () => {
       await agyMcp.close();
     });
 
-    // 1. Agy lists agents and discovers dsh online (and NOT the subagent)
-    let onlineDsh: Array<{ name: string; status: string; agentId: string }> = [];
-    let listAgents: Array<{ name: string; status: string; agentId: string }> = [];
+    // 1. Agy lists agents and discovers dsh online with its initial title (and NOT the subagent)
+    let onlineDsh: Array<{ name: string; title?: string; status: string; agentId: string }> = [];
+    let listAgents: Array<{ name: string; title?: string; status: string; agentId: string }> = [];
     await waitFor(() => {
       return fakeDsh.tools.has("hub_send") && listAgents.length >= 0;
     });
@@ -171,21 +205,35 @@ describe("agy <-> hub-daemon <-> ext-dsh end-to-end", () => {
       expect(listRes.isError).toBeFalsy();
       const listData = JSON.parse(
         (listRes.content as Array<{ type: string; text: string }>)[0]?.text ?? "{}",
-      ) as { agents: Array<{ name: string; status: string; agentId: string }> };
+      ) as { agents: Array<{ name: string; title?: string; status: string; agentId: string }> };
       listAgents = listData.agents;
       onlineDsh = listAgents.filter((a) => a.name.startsWith("dsh") && a.status !== "offline");
-      if (onlineDsh.length === 1) break;
+      if (onlineDsh.length === 1 && onlineDsh[0]?.title === "初始会话") break;
       await new Promise((r) => setTimeout(r, 25));
     }
     expect(onlineDsh).toHaveLength(1);
     expect(onlineDsh[0]?.agentId).toBe("dsh-session-dsh-1");
+    expect(onlineDsh[0]?.title).toBe("初始会话");
     expect(listAgents.some((a) => a.agentId.includes("session-sub-1"))).toBe(false);
 
-    // 2. Agy delegates a task via hub_send -> dsh receives followup via WS push
+    // 1b. Live title projection change syncs to hub and allows keyword + harness:keyword lookup
+    fakeDsh.setTitle(dshFake.agent.id, "排查 DeepLX 服务失效");
+    const titleDeadline = Date.now() + 3_000;
+    while (Date.now() < titleDeadline) {
+      const listRes = await agyClient.callTool({ name: "hub_list_agents", arguments: {} });
+      const listData = JSON.parse(
+        (listRes.content as Array<{ type: string; text: string }>)[0]?.text ?? "{}",
+      ) as { agents: Array<{ agentId: string; title?: string }> };
+      const target = listData.agents.find((a) => a.agentId === "dsh-session-dsh-1");
+      if (target?.title === "排查 DeepLX 服务失效") break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    // 2. Agy delegates a task via hub_send using keyword lookup -> dsh receives followup via WS push
     const sendRes = await agyClient.callTool({
       name: "hub_send",
       arguments: {
-        to: "dsh",
+        to: "DeepLX",
         summary: "Implement parser guard",
         body: "Reject empty input strings.",
         files: ["src/parser.ts"],
@@ -204,6 +252,32 @@ describe("agy <-> hub-daemon <-> ext-dsh end-to-end", () => {
     expect(followupText).toContain(sent.threadId);
     expect(followupText).toContain("Implement parser guard");
     expect(followupText).toContain("src/parser.ts");
+
+    // 2b. harness:keyword also resolves and dsh hub_rename works
+    const sendPrefix = await agyClient.callTool({
+      name: "hub_send",
+      arguments: {
+        to: "dsh:DeepLX",
+        summary: "Check prefix routing",
+        body: "Verify dsh:DeepLX reaches this session.",
+      },
+    });
+    expect(sendPrefix.isError).toBeFalsy();
+    await waitFor(() => dshFake.followups.length === 2);
+
+    const renameTool = fakeDsh.tools.get("hub_rename");
+    expect(renameTool).toBeDefined();
+    await renameTool!.execute({ name: "reviewer" }, toolExec(dshFake.agent));
+    const sendRenamed = await agyClient.callTool({
+      name: "hub_send",
+      arguments: {
+        to: "reviewer",
+        summary: "Check alias routing",
+        body: "Verify renamed alias works.",
+      },
+    });
+    expect(sendRenamed.isError).toBeFalsy();
+    await waitFor(() => dshFake.followups.length === 3);
 
     // 3. dsh executes hub_reply -> Agy receives reply via hub_wait
     const replyTool = fakeDsh.tools.get("hub_reply");

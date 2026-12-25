@@ -9,6 +9,7 @@ import {
   PatchBlackboardRequestSchema,
   RegisterAgentRequestSchema,
   SendMessageRequestSchema,
+  UpdateAgentRequestSchema,
   WsClientFrameSchema,
   WsServerFrameSchema,
 } from "../src/index.ts";
@@ -82,7 +83,41 @@ describe("protocol constants and schemas", () => {
     const auth = WsClientFrameSchema.parse({ type: "auth", token: "secret" });
     expect(auth.type).toBe("auth");
 
+    const update = WsClientFrameSchema.parse({
+      type: "update",
+      payload: { name: "reviewer", title: "Fix parser bug" },
+    });
+    expect(update.type).toBe("update");
+
+    const clearTitle = UpdateAgentRequestSchema.parse({ title: null });
+    expect(clearTitle.title).toBeNull();
+
+    const regWithTitle = RegisterAgentRequestSchema.parse({
+      room: "f:/repo",
+      harness: "dsh",
+      deliveryMode: "push",
+      title: "排查 DeepLX 服务失效",
+    });
+    expect(regWithTitle.title).toBe("排查 DeepLX 服务失效");
+
     const ping = WsServerFrameSchema.parse({ type: "pong", ts: 123 });
     expect(ping.type).toBe("pong");
+
+    const updated = WsServerFrameSchema.parse({
+      type: "agent.updated",
+      agent: {
+        agentId: "dsh-1",
+        room: "f:/repo",
+        name: "reviewer",
+        title: "Fix parser bug",
+        harness: "dsh",
+        deliveryMode: "push",
+        status: "idle",
+        capabilities: [],
+        lastSeenAt: "2026-12-25T08:00:00.000Z",
+        registeredAt: "2026-12-25T08:00:00.000Z",
+      },
+    });
+    expect(updated.type).toBe("agent.updated");
   });
 });

@@ -43,6 +43,7 @@ export const AgentEndpointSchema = z.object({
   agentId: z.string().min(1),
   room: z.string().min(1),
   name: z.string().min(1),
+  title: z.string().optional(),
   harness: HarnessKindSchema,
   deliveryMode: DeliveryModeSchema,
   status: AgentStatusSchema,
@@ -57,12 +58,19 @@ export const RegisterAgentRequestSchema = z.object({
   agentId: z.string().min(1).optional(),
   room: z.string().min(1),
   name: z.string().min(1).optional(),
+  title: z.string().optional(),
   harness: HarnessKindSchema,
   deliveryMode: DeliveryModeSchema,
   capabilities: z.array(z.string()).default([]),
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 export type RegisterAgentRequest = z.input<typeof RegisterAgentRequestSchema>;
+
+export const UpdateAgentRequestSchema = z.object({
+  name: z.string().min(1).optional(),
+  title: z.string().nullable().optional(),
+});
+export type UpdateAgentRequest = z.input<typeof UpdateAgentRequestSchema>;
 
 export const HeartbeatRequestSchema = z.object({
   status: z.enum(["idle", "busy"]).optional(),
@@ -213,6 +221,7 @@ export type HubErrorResponse = z.infer<typeof HubErrorResponseSchema>;
 export const WsClientFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("auth"), token: z.string().min(1) }),
   z.object({ type: z.literal("register"), payload: RegisterAgentRequestSchema }),
+  z.object({ type: z.literal("update"), payload: UpdateAgentRequestSchema }),
   z.object({ type: z.literal("status"), status: z.enum(["idle", "busy"]) }),
   z.object({
     type: z.literal("send"),
@@ -228,6 +237,7 @@ export const WsServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("auth.ok"), protocolVersion: z.number().int().positive() }),
   z.object({ type: z.literal("auth.error"), message: z.string() }),
   z.object({ type: z.literal("registered"), agent: AgentEndpointSchema }),
+  z.object({ type: z.literal("agent.updated"), agent: AgentEndpointSchema }),
   z.object({ type: z.literal("message.deliver"), message: HubMessageSchema }),
   z.object({
     type: z.literal("message.sent"),

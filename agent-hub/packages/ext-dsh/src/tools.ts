@@ -54,6 +54,7 @@ export function createDshHubTools(bridge: DshHubBridge): ToolDefinition[] {
             self: {
               agentId: binding.hubAgentId,
               name: binding.endpoint.name,
+              ...(binding.endpoint.title !== undefined ? { title: binding.endpoint.title } : {}),
               room: binding.room,
             },
             agents,
@@ -65,11 +66,48 @@ export function createDshHubTools(bridge: DshHubBridge): ToolDefinition[] {
     }),
 
     defineTool({
+      name: "hub_rename",
+      description:
+        "Update this session's short hub name or display title so other agents can address it easily.",
+      parameters: {
+        name: { type: "string", description: "Optional short alias (e.g. reviewer, coder)." },
+        title: { type: "string", description: "Optional human-readable session title." },
+      },
+      output: jsonOutput,
+      host: "independent",
+      async execute(args, exec) {
+        const binding = await requireBindingForExec(bridge, "hub_rename", exec);
+        try {
+          if (args.name === undefined && args.title === undefined) {
+            throw new Error("Provide at least one of name or title.");
+          }
+          const updated = await binding.http.updateAgent(
+            binding.hubAgentId,
+            {
+              ...(args.name !== undefined ? { name: args.name } : {}),
+              ...(args.title !== undefined ? { title: args.title } : {}),
+            },
+            exec.signal,
+          );
+          bridge.updateEndpoint(binding.dshAgentId, updated);
+          return toJsonValue({ agent: updated });
+        } catch (error) {
+          return formatHubError(error);
+        }
+      },
+    }),
+
+    defineTool({
       name: "hub_send",
       description:
         "Send a structured task, question, or message to another agent in the workspace room. Fails with TARGET_OFFLINE when the recipient is not online (default strict policy).",
       parameters: {
-        to: { type: "string", required: true, description: "Target agent name, harness, or id." },
+        to: {
+          type: "string",
+          required: true,
+          description:
+            "Target agentId, short name, session title (exact or keyword substring), harness kind, or harness:keyword (e.g. dsh:DeepLX).",
+        },
         summary: { type: "string", required: true, description: "Short one-line summary." },
         body: { type: "string", required: true, description: "Full structured instructions." },
         kind: { type: "string", enum: ["task", "reply", "question", "progress", "system"] },

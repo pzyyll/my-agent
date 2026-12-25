@@ -17,9 +17,12 @@ import {
   type SendMessageRequest,
   type ThreadHaltedEvent,
   type ThreadInfo,
+  type UpdateAgentRequest,
 } from "@agent-hub/core";
 import { HubError } from "./errors.ts";
 import { HubStore, type ListInboxOptions } from "./store.ts";
+
+const HARNESS_PREFIX_RE = /^(agy|claude-code|codex|pi|dsh|custom):(.+)$/i;
 
 export interface PushSink {
   deliver(message: HubMessage): void;
@@ -82,31 +85,39 @@ export class HubService {
     return this.onlineAgentCount() > 0 || this.store.countUnackedMessages() > 0;
   }
 
+  private allocateUniqueName(room: string, agentId: string, baseName: string): string {
+    const otherOnlineNames = new Set(
+      this.store
+        .listAgentsByRoom(room)
+        .filter((a) => a.agentId !== agentId && a.status !== "offline")
+        .map((a) => a.name.toLowerCase()),
+    );
+    let allocatedName = baseName;
+    if (otherOnlineNames.has(allocatedName.toLowerCase())) {
+      let suffix = 2;
+      while (otherOnlineNames.has(`${baseName}-${suffix}`.toLowerCase())) {
+        suffix += 1;
+      }
+      allocatedName = `${baseName}-${suffix}`;
+    }
+    return allocatedName;
+  }
+
   registerAgent(raw: RegisterAgentRequest): AgentEndpoint {
     this.expireStaleAgents();
     const room = normalizePath(raw.room);
     const nowIso = new Date().toISOString();
     const existing = raw.agentId ? this.store.getAgent(raw.agentId) : undefined;
     const agentId = raw.agentId ?? `${raw.harness}-${randomUUID().slice(0, 8)}`;
-    const roomAgents = this.store.listAgentsByRoom(room);
-    const otherOnlineNames = new Set(
-      roomAgents.filter((a) => a.agentId !== agentId && a.status !== "offline").map((a) => a.name),
-    );
-
-    const baseName = raw.name ?? existing?.name ?? raw.harness;
-    let allocatedName = baseName;
-    if (otherOnlineNames.has(allocatedName)) {
-      let suffix = 2;
-      while (otherOnlineNames.has(`${baseName}-${suffix}`)) {
-        suffix += 1;
-      }
-      allocatedName = `${baseName}-${suffix}`;
-    }
+    const baseName = (raw.name ?? existing?.name ?? raw.harness).trim() || raw.harness;
+    const allocatedName = this.allocateUniqueName(room, agentId, baseName);
+    const title = raw.title !== undefined ? raw.title.trim() || undefined : existing?.title;
 
     const endpoint: AgentEndpoint = {
       agentId,
       room,
       name: allocatedName,
+      ...(title !== undefined ? { title } : {}),
       harness: raw.harness,
       deliveryMode: raw.deliveryMode,
       status: "idle",
@@ -127,6 +138,30 @@ export class HubService {
       existing && existing.status !== "offline" ? "updated" : "joined",
     );
     return saved;
+  }
+
+  updateAgent(agentId: string, raw: UpdateAgentRequest): AgentEndpoint {
+    const existing = this.store.getAgent(agentId);
+    if (!existing) {
+      throw new HubError("AGENT_NOT_FOUND", 404, `Agent "${agentId}" is not registered.`);
+    }
+    const patch: { name?: string; title?: string | null } = {};
+    if (raw.name !== undefined) {
+      const trimmed = raw.name.trim();
+      if (trimmed.length === 0) {
+        throw new HubError("INVALID_REQUEST", 400, "Agent name must not be empty.");
+      }
+      patch.name = this.allocateUniqueName(existing.room, existing.agentId, trimmed);
+    }
+    if (raw.title !== undefined) {
+      patch.title = raw.title === null ? null : raw.title.trim() || null;
+    }
+    const updated = this.store.updateAgentProfile(agentId, patch, new Date().toISOString());
+    if (!updated) {
+      throw new HubError("AGENT_NOT_FOUND", 404, `Agent "${agentId}" is not registered.`);
+    }
+    this.broadcastPresence(updated.room, updated, "updated");
+    return updated;
   }
 
   attachPushSink(agentId: string, sink: PushSink): void {
@@ -185,25 +220,55 @@ export class HubService {
   ): AgentEndpoint {
     const allInRoom = this.store.listAgentsByRoom(room);
     const online = allInRoom.filter((a) => a.status !== "offline");
-    const pool =
-      offlinePolicy === "enqueue"
-        ? [...online, ...allInRoom.filter((a) => a.status === "offline")]
-        : online;
+    const offline = allInRoom.filter((a) => a.status === "offline");
 
-    const matchFrom = (candidates: AgentEndpoint[]): AgentEndpoint[] => {
-      const byId = candidates.filter((a) => a.agentId === to);
+    const trimmedTo = to.trim();
+    const prefixMatch = HARNESS_PREFIX_RE.exec(trimmedTo);
+    const prefixHarness = prefixMatch?.[1]?.toLowerCase();
+    const query = prefixMatch ? prefixMatch[2]!.trim() : trimmedTo;
+    const queryLower = query.toLowerCase();
+    const hasHarnessPrefix = prefixHarness !== undefined;
+
+    const filterHarness = (candidates: AgentEndpoint[]): AgentEndpoint[] =>
+      hasHarnessPrefix
+        ? candidates.filter((a) => a.harness.toLowerCase() === prefixHarness)
+        : candidates;
+
+    const matchFrom = (rawCandidates: AgentEndpoint[]): AgentEndpoint[] => {
+      const candidates = filterHarness(rawCandidates);
+      if (query.length === 0) return [];
+      const byId = candidates.filter((a) => a.agentId === query);
       if (byId.length > 0) return byId;
-      const byName = candidates.filter((a) => a.name === to);
+      const byName = candidates.filter((a) => a.name.toLowerCase() === queryLower);
       if (byName.length > 0) return byName;
-      return candidates.filter((a) => a.harness === to);
+      const byTitle = candidates.filter((a) => a.title?.toLowerCase() === queryLower);
+      if (byTitle.length > 0) return byTitle;
+      if (!hasHarnessPrefix) {
+        const byHarness = candidates.filter((a) => a.harness.toLowerCase() === queryLower);
+        if (byHarness.length > 0) return byHarness;
+      }
+      return candidates.filter(
+        (a) =>
+          Boolean(a.title?.toLowerCase().includes(queryLower)) ||
+          a.name.toLowerCase().includes(queryLower),
+      );
     };
 
+    const onlineMatches = matchFrom(online);
     const matches =
-      offlinePolicy === "enqueue"
-        ? matchFrom(online).length > 0
-          ? matchFrom(online)
-          : matchFrom(pool)
-        : matchFrom(online);
+      onlineMatches.length > 0
+        ? onlineMatches
+        : offlinePolicy === "enqueue"
+          ? matchFrom(offline)
+          : [];
+
+    const formatCandidate = (a: AgentEndpoint) => ({
+      agentId: a.agentId,
+      name: a.name,
+      ...(a.title !== undefined ? { title: a.title } : {}),
+      harness: a.harness,
+      status: a.status,
+    });
 
     if (matches.length === 0) {
       throw new HubError(
@@ -213,12 +278,7 @@ export class HubService {
         {
           target: to,
           room,
-          onlineAgents: online.map((a) => ({
-            agentId: a.agentId,
-            name: a.name,
-            harness: a.harness,
-            status: a.status,
-          })),
+          onlineAgents: online.map(formatCandidate),
         },
       );
     }
@@ -231,12 +291,7 @@ export class HubService {
         {
           target: to,
           room,
-          candidates: matches.map((a) => ({
-            agentId: a.agentId,
-            name: a.name,
-            harness: a.harness,
-            status: a.status,
-          })),
+          candidates: matches.map(formatCandidate),
         },
       );
     }

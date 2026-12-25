@@ -53,11 +53,13 @@ function parseJsonObject(raw: SQLOutputValue | undefined): Record<string, unknow
 }
 
 function mapAgentRow(row: SqlRow): AgentEndpoint {
+  const title = asOptionalString(row.title);
   const metadata = parseJsonObject(row.metadata);
   return {
     agentId: asString(row.agent_id),
     room: asString(row.room),
     name: asString(row.name),
+    ...(title !== undefined ? { title } : {}),
     harness: asString(row.harness) as HarnessKind,
     deliveryMode: asString(row.delivery_mode) as DeliveryMode,
     status: asString(row.status) as AgentStatus,
@@ -199,6 +201,7 @@ export class HubStore {
         agent_id TEXT PRIMARY KEY,
         room TEXT NOT NULL,
         name TEXT NOT NULL,
+        title TEXT,
         harness TEXT NOT NULL,
         delivery_mode TEXT NOT NULL,
         status TEXT NOT NULL,
@@ -269,6 +272,14 @@ export class HubStore {
         PRIMARY KEY (room, file_path)
       );
     `);
+    this.ensureAgentTitleColumn();
+  }
+
+  private ensureAgentTitleColumn(): void {
+    const columns = this.db.prepare("PRAGMA table_info(agents)").all() as SqlRow[];
+    if (!columns.some((col) => asString(col.name) === "title")) {
+      this.db.exec("ALTER TABLE agents ADD COLUMN title TEXT");
+    }
   }
 
   close(): void {
@@ -279,12 +290,13 @@ export class HubStore {
     this.db
       .prepare(
         `INSERT INTO agents (
-          agent_id, room, name, harness, delivery_mode, status,
+          agent_id, room, name, title, harness, delivery_mode, status,
           capabilities, metadata, last_seen_at, registered_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(agent_id) DO UPDATE SET
           room = excluded.room,
           name = excluded.name,
+          title = excluded.title,
           harness = excluded.harness,
           delivery_mode = excluded.delivery_mode,
           status = excluded.status,
@@ -296,6 +308,7 @@ export class HubStore {
         agent.agentId,
         agent.room,
         agent.name,
+        agent.title ?? null,
         agent.harness,
         agent.deliveryMode,
         agent.status,
@@ -305,6 +318,21 @@ export class HubStore {
         agent.registeredAt,
       );
     return this.getAgent(agent.agentId) ?? agent;
+  }
+
+  updateAgentProfile(
+    agentId: string,
+    patch: { name?: string; title?: string | null },
+    lastSeenAt: string,
+  ): AgentEndpoint | undefined {
+    const current = this.getAgent(agentId);
+    if (!current) return undefined;
+    const nextName = patch.name !== undefined ? patch.name : current.name;
+    const nextTitle = patch.title === undefined ? (current.title ?? null) : patch.title;
+    this.db
+      .prepare("UPDATE agents SET name = ?, title = ?, last_seen_at = ? WHERE agent_id = ?")
+      .run(nextName, nextTitle, lastSeenAt, agentId);
+    return this.getAgent(agentId);
   }
 
   getAgent(agentId: string): AgentEndpoint | undefined {

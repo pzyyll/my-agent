@@ -13,6 +13,7 @@ import {
   RegisterAgentRequestSchema,
   ReleaseFilesRequestSchema,
   SendMessageRequestSchema,
+  UpdateAgentRequestSchema,
   WsClientFrameSchema,
   hubDbPath,
   hubMetadataPath,
@@ -235,6 +236,15 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
         return;
       }
 
+      const updateAgentMatch = /^\/v1\/agents\/([^/]+)$/.exec(url.pathname);
+      if (method === "PATCH" && updateAgentMatch) {
+        const agentId = decodeURIComponent(updateAgentMatch[1]!);
+        const body = UpdateAgentRequestSchema.parse(await readJsonBody(req));
+        const agent = service.updateAgent(agentId, body);
+        sendJson(res, 200, { agent });
+        return;
+      }
+
       const deleteAgentMatch = /^\/v1\/agents\/([^/]+)$/.exec(url.pathname);
       if (method === "DELETE" && deleteAgentMatch) {
         const agentId = decodeURIComponent(deleteAgentMatch[1]!);
@@ -445,6 +455,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
             service.attachPushSink(agent.agentId, sink);
             break;
           }
+          case "update":
+            if (boundAgentId) {
+              const agent = service.updateAgent(boundAgentId, frame.payload);
+              sendWs(ws, { type: "agent.updated", agent });
+            }
+            break;
           case "status":
             if (boundAgentId) {
               service.heartbeat(boundAgentId, frame.status);

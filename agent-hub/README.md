@@ -8,9 +8,9 @@ This MVP wires Antigravity (`agy`) via MCP and DeepSeek Harness (`dsh`) via a na
 - `packages/hub-core` (`@agent-hub/core`): Shared Zod schemas, protocol constants, paths, and workspace room normalization.
 - `packages/hub-daemon` (`@agent-hub/daemon`): Detached Node-compatible HTTP + WebSocket daemon backed by `node:sqlite` (WAL mode). Provides room isolation, strict offline errors (`TARGET_OFFLINE`), ambiguity detection (`AMBIGUOUS_TARGET`), hop-limit circuit breaking (`THREAD_HALTED`), shared blackboard, collaborative file claims, and idle auto-shutdown.
 - `packages/hub-sdk` (`@agent-hub/sdk`): Idempotent `ensureHub()` launcher (atomic `hub.lock` + atomic `hub.json`), typed `HubHttpClient`, and auto-reconnecting `HubWsClient` using native `WebSocket`.
-- `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`.
+- `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_rename`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`.
 - `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, `hooks.json`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon.
-- `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)` and registers the 6 matching `hub_*` tools.
+- `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)`, syncs live session titles from `sessionProjections`, and registers the 7 matching `hub_*` tools.
 
 No harness owns the daemon process. Whichever client starts first spawns the detached daemon; when no agents or unacked messages remain past the idle TTL, the daemon exits and removes `hub.json`.
 
@@ -80,6 +80,20 @@ Optional plugin config in `cordis.patch.yml`:
     # hubHome: "C:/path/to/.agent-hub"
     # daemonEntry: "F:/workspace/my/my-agent/agent-hub/packages/hub-daemon/dist/cli.js"
 ```
+
+## Addressing Sessions
+
+`hub_send` accepts a `to` target matched in this order (case-insensitive except `agentId`):
+
+1. Exact `agentId` (for example `dsh-session-...`).
+2. Exact short `name` (for example `reviewer` or `dsh-2`).
+3. Exact session `title` (synced automatically from `dsh` `sessionProjections`).
+4. Exact `harness` name (for example `dsh`, when no `harness:` prefix is used).
+5. Substring match on `title` or `name` (for example `DeepLX`).
+
+Prefix `to` with `<harness>:` (for example `dsh:DeepLX`) to limit lookup to one harness.
+Call `hub_list_agents` to inspect online agents with their `name`, `title`, and `agentId`.
+Call `hub_rename` to set a short alias or display title on the current session.
 
 ## Environment Variables
 
