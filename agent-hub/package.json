@@ -9,7 +9,7 @@
     "build:daemon": "bun build packages/hub-daemon/src/cli.ts --outfile packages/hub-daemon/dist/cli.js --target=node --format=esm --sourcemap && bun build packages/hub-daemon/src/server.ts --outfile packages/hub-daemon/dist/server.js --target=node --format=esm --sourcemap",
     "build:mcp": "bun build packages/hub-mcp/src/cli.ts --outfile packages/hub-mcp/dist/cli.js --target=node --format=esm --sourcemap && bun build packages/hub-mcp/src/index.ts --outfile packages/hub-mcp/dist/index.js --target=node --format=esm --sourcemap",
     "build:dsh": "bun build packages/ext-dsh/src/index.ts --outfile packages/ext-dsh/dist/index.js --target=node --format=esm --sourcemap --external @deepseek-ai/cordis --external @deepseek-ai/dsh-agent --external @deepseek-ai/dsh-llm --external @deepseek-ai/dsh-session --external @deepseek-ai/dsh-session-projection --external @deepseek-ai/dsh-tools --external @deepseek-ai/schemastery",
-    "build:agy": "bun build packages/ext-agy/src/cli.ts --outfile packages/ext-agy/dist/hook.js --target=node --format=esm --sourcemap",
+    "build:agy": "bun build packages/ext-agy/src/cli.ts --outfile packages/ext-agy/dist/hook.js --target=node --format=esm --sourcemap && bun build packages/ext-agy/src/watch-cli.ts --outfile packages/ext-agy/dist/watch.js --target=node --format=esm --sourcemap",
     "build": "bun run build:daemon && bun run build:mcp && bun run build:dsh && bun run build:agy",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",

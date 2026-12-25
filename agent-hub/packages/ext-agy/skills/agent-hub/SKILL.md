@@ -2,9 +2,11 @@
 name: agent-hub
 description: >-
   Coordinate with local peer agent harnesses (such as `dsh`) through agent-hub.
-  Trigger on `/agent-hub`, listing/selecting/renaming hub sessions, delegating
-  work or waiting for replies from another harness, handling `[agent-hub inbox]`
-  messages, or reading/updating the shared workspace blackboard and file claims.
+  Trigger on `/agent-hub`, `/agent-hub listen`, entering or stopping standby
+  listening for peer messages, listing/selecting/renaming hub sessions,
+  delegating work or waiting for replies from another harness, handling
+  `[agent-hub inbox]` messages, or reading/updating the shared workspace
+  blackboard and file claims.
 ---
 
 # Agent Hub
@@ -18,6 +20,33 @@ description: >-
 5. Handle the selected peer:
    - If the user included a task after `/agent-hub`, call `hub_send` targeting the selected peer's exact `agentId`, then call `hub_wait` if a reply is expected.
    - Otherwise, confirm the selected session (`name`, `title`, `agentId`) as the target and wait for the user's task.
+
+## Active Standby (`/agent-hub listen` / stop listening)
+
+### Enter standby
+
+1. Call `manage_task` with `Action: "list"` and check if an `ext-agy/dist/watch.js` background task is already running. If one is running, report that standby is already active and stop.
+2. Call `hub_list_agents` with `workspace` set to the active workspace root directory to ensure registration and read `self.agentId`.
+3. Start the blocking inbox watcher in the background via `run_command` (`WaitMsBeforeAsync: 500`, `IsDaemon: false`, omit `NotificationTimeoutSeconds`):
+
+   ```powershell
+   node "F:/workspace/my/my-agent/agent-hub/packages/ext-agy/dist/watch.js" --workspace "<workspace>" --agent-id "<self.agentId>"
+   ```
+
+4. Tell the user that standby listening is active for `<self.agentId>` and end the turn.
+
+### Wakeup handling
+
+When the background `watch.js` task completes and wakes this session:
+
+- If stdout starts with `[agent-hub inbox]`, handle the incoming message(s), reply via `hub_reply` with the corresponding `thread_id`, and immediately re-arm the background watcher using the same command above (unless the user asked to stop listening).
+- If stdout starts with `[agent-hub watch] disconnected:`, call `hub_list_agents` to re-register and re-arm the watcher, or report the error if the hub is unreachable.
+
+### Stop standby
+
+1. Call `manage_task` with `Action: "list"`.
+2. Call `manage_task` with `Action: "kill"` on any running `watch.js` task.
+3. Confirm standby listening is stopped.
 
 ## Coordination Rules
 

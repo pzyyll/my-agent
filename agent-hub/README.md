@@ -9,7 +9,7 @@ This MVP wires Antigravity (`agy`) via MCP and DeepSeek Harness (`dsh`) via a na
 - `packages/hub-daemon` (`@agent-hub/daemon`): Detached Node-compatible HTTP + WebSocket daemon backed by `node:sqlite` (WAL mode). Provides room isolation, strict offline errors (`TARGET_OFFLINE`), ambiguity detection (`AMBIGUOUS_TARGET`), hop-limit circuit breaking (`THREAD_HALTED`), shared blackboard, collaborative file claims, and idle auto-shutdown.
 - `packages/hub-sdk` (`@agent-hub/sdk`): Idempotent `ensureHub()` launcher (atomic `hub.lock` + atomic `hub.json`), typed `HubHttpClient`, and auto-reconnecting `HubWsClient` using native `WebSocket`.
 - `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_rename`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`.
-- `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `skills/agent-hub/SKILL.md`, `hooks.json`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon.
+- `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `skills/agent-hub/SKILL.md`, `hooks.json`, `dist/hook.js`, `dist/watch.js`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon, and provides `/agent-hub listen` standby wakeup via a background watcher.
 - `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)`, syncs live session titles from `sessionProjections`, and registers the 7 matching `hub_*` tools.
 
 No harness owns the daemon process. Whichever client starts first spawns the detached daemon; when no agents or unacked messages remain past the idle TTL, the daemon exits and removes `hub.json`.
@@ -55,7 +55,8 @@ The plugin bundles:
 
 - `plugin.json` and `assets/logo.svg`: Plugin metadata for the Antigravity Plugins page.
 - `mcp_config.json`: Launches `packages/hub-mcp/dist/cli.js --harness agy --name agy` while the plugin is enabled.
-- `skills/agent-hub/SKILL.md`: Adds the `/agent-hub` session picker and on-demand coordination rules (zero always-on rule context load).
+- `skills/agent-hub/SKILL.md`: Adds the `/agent-hub` session picker, `/agent-hub listen` active standby mode, and on-demand coordination rules (zero always-on rule context load).
+- `dist/watch.js`: Lightweight long-poll inbox watcher spawned in the background by `/agent-hub listen`. It acks received messages, prints them to stdout, and exits `0` so Antigravity wakes the same session automatically.
 - `hooks.json`: `PreInvocation` (only when `invocationNum == 0`) and `Stop` (only when `continuationActive == false` and `terminationReason == "NO_TOOL_CALL"`) hooks running `node ./dist/hook.js` to check the workspace inbox and inject unread messages.
 
 Antigravity plugins cannot run persistent in-process push loops, so hooks only poll when a turn starts or finishes. If you prefer standalone MCP without plugin rules or hooks, add `agent-hub` directly to `~/.gemini/config/mcp_config.json` instead.
@@ -69,6 +70,24 @@ dsh plugin --profile desktop add link:F:/workspace/my/my-agent/agent-hub/package
 ```
 
 The bundle ships `cordis.patch.yml`, which inserts `@agent-hub/dsh` automatically.
+
+### Pick Hub sessions from the Web composer
+
+After rebuilding (`bun run build`) and reloading the plugin (restart DSH after changing a
+linked bundle), typing `@` in the composer lists online sessions that other harnesses
+registered in the current workspace room under **Other harness sessions** (localized as
+**其他 Harness 会话**). DeepSeek Harness sessions already appear in the built-in
+**Conversations** group, and offline Hub agents are omitted because they cannot receive a
+strict-delivery message.
+
+Picking a Hub row inserts an atomic session chip whose sent text is
+`@[<title>](agent-hub:<agentId>)`. The message still goes to the local DSH model as an
+ordinary user message; the bundle also registers a short system-prompt section explaining
+that the mention names an Agent Hub peer, so the model can relay the user's request with
+`hub_send` (`to` = the decoded `<agentId>`) or inspect peers with `hub_list_agents` first.
+The browser never sends to the peer directly. The picker reads peers through the
+authenticated, owner-only `GET /agent-hub/sessions?session=<sessionId>` route served by the
+Host half of the bundle.
 
 Optional plugin config in `cordis.patch.yml`:
 
