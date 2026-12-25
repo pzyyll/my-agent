@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { HubSessionSettings } from "../contract.ts";
-import { context, removeDir, ROOT, tempDir, thisDevice } from "./support.ts";
+import { context, ROOT } from "./support.ts";
 
 test("the Roam plugin loader discovers the package and serves its server facet", async () => {
   const t: TestServer = await testServer({ plugins: [ROOT], leaveOut: ["ssh"] }, context);
@@ -29,8 +29,8 @@ test("the Roam plugin loader discovers the package and serves its server facet",
       context,
     );
     try {
-      // The contract is served by the loaded server facet: a session without a row reads as disabled.
-      assert.equal(ref.enabled.value, false);
+      // The contract is served by the loaded server facet: a session without a row reads as enabled.
+      assert.equal(ref.enabled.value, true);
       assert.equal(ref.keepListening.value, false);
     } finally {
       ref.release();
@@ -41,19 +41,16 @@ test("the Roam plugin loader discovers the package and serves its server facet",
 });
 
 test("the package's worker facet builds and installs its tools and prompt section", async () => {
-  const dir = tempDir("roam-hub-plugin-");
   const t: TestServer = await testServer(
     { plugins: [ROOT, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] },
     context,
   );
   let h: Awaited<ReturnType<typeof testHarness>> | undefined;
   try {
-    const deviceId = await thisDevice(t);
     h = await testHarness(
       t,
       {
         plugins: [ROOT, builtInPlugin("mentions")],
-        location: { machine: deviceId as never, folder: dir as never },
       },
       context,
     );
@@ -88,6 +85,5 @@ test("the package's worker facet builds and installs its tools and prompt sectio
   } finally {
     await h?.close(context);
     await t.close(context);
-    removeDir(dir);
   }
 });

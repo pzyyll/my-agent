@@ -13,6 +13,13 @@ import { MentionTypes } from "@earendil-works/pi-roam/v1/web/mentions";
 import { HubPeerMention, HubToolsKind } from "../contract.ts";
 import webFacet from "../web.tsx";
 
+import { allow } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { standInValue } from "@earendil-works/pi-roam/v1/testing/page";
+import { SessionHubControls } from "../settings.tsx";
+import { HubSessionSettings } from "../contract.ts";
+
 function Probe() {
   const types = useRegistry(MentionTypes);
   const names = types === undefined ? [] : [...types.values()].map((item) => item.value.type.name);
@@ -46,3 +53,54 @@ test("the web facet registers the peer mention type and the tools Settings page"
     await page.close(context);
   }
 });
+
+test(
+  "inherited tool settings still let the owner disconnect this session",
+  { timeout: 5000 },
+  async () => {
+    const workspace = ids.workspace("session");
+    const enabled = standInValue<boolean>(true);
+    const page = await pageStandIns(
+      {
+        tree: {
+          workspace: ids.workspace("pi"),
+          kind: ids.kind("pi.things.pi"),
+          name: "Root",
+          children: [{ workspace, kind: SessionWorkspace.name, name: "Session" }],
+        },
+        builtIns: ["things", "preferences"],
+        serve: [
+          {
+            serve(host) {
+              host.serve(
+                HubSessionSettings,
+                (_params, _principal, _admitted, self) => ({
+                  enabled: enabled.watch(self),
+                  keepListening: standInValue(false).watch(self),
+                  setEnabled: async ({ enabled: on }) => {
+                    enabled.set(on);
+                    return { enabled: on, keepListening: false };
+                  },
+                  setKeepListening: async () => {
+                    throw Error("unexpected");
+                  },
+                }),
+                { admit: (_p, _caller, self) => self.derive([], () => allow({})) },
+              );
+            },
+          },
+        ],
+      },
+      context,
+    );
+    try {
+      page.render(createElement(SessionHubControls, { workspace, readOnly: true } as never));
+      await page.screen.findByText("Connect this session to Agent Hub");
+      const toggle = document.querySelector("[role=switch]")!;
+      await page.user.click(toggle);
+      await waitFor(() => assert.equal(enabled.value, false));
+    } finally {
+      await page.close(context);
+    }
+  },
+);

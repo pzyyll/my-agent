@@ -96,13 +96,13 @@ async function moveLocation(
   }, context);
 }
 
-test("an enabled session appears while open and leaves when closed", async () => {
+test("a session appears by default while open and leaves when closed", async () => {
   const dir = workspaceDir();
   const { session, room } = await freshSession("Worker", dir);
   const agentId = `pi-roam-${session}`;
   const client = await t.client(boss, context);
   try {
-    assert.deepEqual(await configureSession(t, boss, session, { enabled: true }), {
+    assert.deepEqual(await configureSession(t, boss, session, {}), {
       enabled: true,
       keepListening: false,
     });
@@ -137,6 +137,7 @@ test("an enabled session appears while open and leaves when closed", async () =>
 test("a disabled session stays out even while open, and enabling while open registers it", async () => {
   const dir = workspaceDir();
   const { session, room } = await freshSession("Disabled", dir);
+  await configureSession(t, boss, session, { enabled: false });
   const agentId = `pi-roam-${session}`;
   const client = await t.client(boss, context);
   const presence = await client.get(SessionPresence, { session }, context);
@@ -157,7 +158,7 @@ test("keep-listening keeps a closed session bound until disabled", async () => {
   const agentId = `pi-roam-${session}`;
   const client = await t.client(boss, context);
   try {
-    await configureSession(t, boss, session, { enabled: true, keepListening: true });
+    await configureSession(t, boss, session, { keepListening: true });
     const agent = await waitFor(
       () => findOnlineAgent(daemon, room, agentId),
       "listening registration",

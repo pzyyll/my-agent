@@ -1,4 +1,4 @@
-// The Agent Hub plugin on the server: the opt-in store (owner-only controls), the worker broker (each call derived
+// The Agent Hub plugin on the server: the settings store (owner-only controls), the worker broker (each call derived
 // from the authenticated worker caller), the peer list for mentions, the native tool switches of `HubToolsKind`, and
 // the reconciler that owns one Hub binding per eligible session for the server's life.
 
@@ -111,7 +111,7 @@ function serveStore(host: FacetHost<PiRoamPrincipal>): void {
       setKeepListening: ({ session, keepListening }, ctx) =>
         self.tx(async (tx) => {
           const existing = await tx.get(settings, { session });
-          const next = { session, enabled: existing?.enabled ?? false, keepListening };
+          const next = { session, enabled: existing?.enabled ?? true, keepListening };
           tx.put(settings, next);
           return rowOf(next);
         }, ctx),
@@ -132,7 +132,7 @@ function serveSettings(host: FacetHost<PiRoamPrincipal>, bridge: RoamHubBridge):
       const store = self.get(HubStore, {});
       const rows = self.liveQuery(store.settings.ofSession, { session }, { first: 1 });
       return {
-        enabled: self.derive([rows], ([{ rows: found }]) => found[0]?.enabled ?? false),
+        enabled: self.derive([rows], ([{ rows: found }]) => found[0]?.enabled ?? true),
         keepListening: self.derive([rows], ([{ rows: found }]) => found[0]?.keepListening ?? false),
         setEnabled: async ({ enabled }, ctx) => {
           const row = await store.setEnabled({ session, enabled }, ctx);
@@ -246,6 +246,7 @@ type ReconcileDeps = {
   readonly bridge: RoamHubBridge;
   readonly runtime: { readonly value: ServerRuntimeValue };
   readonly store: Reference<typeof HubStore>;
+  readonly workers: Watchable<readonly Presence<typeof HubBroker, PiRoamPrincipal>[]>;
   readonly presence: Watchable<readonly Presence<typeof SessionPresence, PiRoamPrincipal>[]>;
 };
 
@@ -254,20 +255,23 @@ type ReconcileDeps = {
  * folder that are open, running, or listening while closed. Sessions that are not, or are gone, are unregistered.
  */
 async function reconcile(
-  { bridge, runtime, store, presence }: ReconcileDeps,
+  { bridge, runtime, store, presence, workers }: ReconcileDeps,
   ctx: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
   const open = openSessions(presence);
   await runtime.value.host.root(async (root) => {
     const settings = await store.list({}, root);
-    const enabled = new Map<SessionId, HubSettingsRow>();
-    for (const row of settings) if (row.enabled) enabled.set(row.session, row);
-    const sessions = new Set<SessionId>([...enabled.keys(), ...bridge.boundSessions()]);
+    const overrides = new Map(settings.map((row) => [row.session, row]));
+    const sessions = new Set<SessionId>([...open, ...bridge.boundSessions()]);
+    for (const row of settings) if (row.keepListening && row.enabled) sessions.add(row.session);
+    for (const { principal } of workers.value) {
+      if (principal?.kind === "worker") sessions.add(principal.session);
+    }
     const device = await root.get(OneThing, { kind: ThisDevice.name });
     const thisDevice = device.thing.value;
     for (const session of sessions) {
-      const row = enabled.get(session);
-      if (row === undefined) {
+      const row = overrides.get(session);
+      if (row?.enabled === false) {
         await bridge.stop(session);
         continue;
       }
@@ -334,6 +338,7 @@ export default defineFacet((host, self) => {
     await (await ctx.get(HubStore, {})).forget({ session }, ctx);
   });
 
+  const workers = host.references(HubBroker);
   const presence = host.references(SessionPresence);
   let wake: (() => void) | undefined;
   bridge.setKick(() => wake?.());
@@ -342,6 +347,7 @@ export default defineFacet((host, self) => {
     const runtime = routine.registry(ServerRuntime);
     bridge.attachRuntime(runtime);
     const store = routine.get(HubStore, {});
+    routine.on(workers, () => bridge.kick());
     routine.on(presence, () => {
       bridge.kick();
     });
@@ -352,7 +358,7 @@ export default defineFacet((host, self) => {
       try {
         while (!ctx.abortSignal?.aborted) {
           try {
-            await reconcile({ bridge, runtime, store, presence }, ctx);
+            await reconcile({ bridge, runtime, store, presence, workers }, ctx);
           } catch (error) {
             if (ctx.abortSignal?.aborted === true) return;
             const detail = error instanceof Error ? error.message : String(error);

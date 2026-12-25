@@ -1,3 +1,4 @@
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 // The main agent's Agent Hub tools through the real worker harness: native switches, main-scope installation, the
 // broker deriving session and room from the authenticated worker caller, Hub errors and thread ids kept, wait/push
 // deduplication, and blackboard and claim operations. Red cases (a disabled session, a person calling the broker, a
@@ -518,6 +519,35 @@ test("claim lists, claims, reports a conflict and releases files", async () => {
     assert.match(errorOf(noFiles), /files must be provided/);
   } finally {
     await configureSession(t, boss, h.session, { enabled: false });
+    await h.close(context);
+  }
+});
+
+test("a running worker registers without an open page or saved settings", async () => {
+  const folder = workspaceDir();
+  const h = await testHarness(
+    t,
+    {
+      plugins: [ROOT, builtInPlugin("mentions")],
+      location: { machine: deviceId as never, folder: folder as never },
+    },
+    context,
+  );
+  try {
+    await store.setFacts(
+      {
+        row: h.session as never,
+        kind: SessionWorkspace.name,
+        summary: { run: "busy", busy: 1, answeredAt: 0, main: "1" },
+      },
+      context,
+    );
+    await waitFor(
+      async () =>
+        (await onlineInRoom(normalizeRoomId(folder), `pi-roam-${h.session}`)) || undefined,
+      "running worker registration",
+    );
+  } finally {
     await h.close(context);
   }
 });

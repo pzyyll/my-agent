@@ -1,4 +1,4 @@
-// The Agent Hub plugin's per-session opt-in controls, shown on the HubToolsKind Settings part when that face is opened
+// The Agent Hub plugin's per-session connection controls, shown on the HubToolsKind Settings part when that face is opened
 // at a session. Only the owner of this Pi is admitted by HubSessionSettings; everyone else sees the owner-only note.
 
 import { sessionOf, type SessionId } from "@earendil-works/pi-roam/v1";
@@ -24,7 +24,7 @@ const INFO = ["info"] as const;
  * The per-session Agent Hub switches, drawn as the Settings part's last rows (`switchesPage`'s `more`): only where
  * the face is opened at a session (nothing on a place's or Pi's own face).
  */
-export function SessionHubControls({ workspace, readOnly }: ThingSettingsProps) {
+export function SessionHubControls({ workspace }: ThingSettingsProps) {
   const { t } = useMessages(messages);
   const place = useWorkspace(workspace, INFO);
   if (place.kind === "loading") return null;
@@ -37,20 +37,15 @@ export function SessionHubControls({ workspace, readOnly }: ThingSettingsProps) 
   }
   if (place.kind === "failed") return <ErrorLine text={place.error} />;
   if (place.held.data.info.kind !== SessionWorkspace.name) return null;
-  return <SessionSwitches session={sessionOf(workspace)} readOnly={readOnly} />;
+  return <SessionSwitches session={sessionOf(workspace)} />;
 }
 
 /** Session `session`'s Agent Hub switches, read live and written at once. */
-function SessionSwitches({
-  session,
-  readOnly,
-}: {
-  readonly session: SessionId;
-  readonly readOnly: boolean;
-}) {
+function SessionSwitches({ session }: { readonly session: SessionId }) {
   const { t } = useMessages(messages);
+  // Inherited tool switches are read-only. HubSessionSettings authorizes session edits separately.
   const hold = useHeld(HubSessionSettings, { session }, READ);
-  const edit = hold.kind === "ready" && !readOnly ? hold.held.plain : undefined;
+  const edit = hold.kind === "ready" ? hold.held.plain : undefined;
   const action = useAction(edit);
   if (hold.kind === "loading") return null;
   if (hold.kind === "unavailable") {
