@@ -15,7 +15,18 @@ No harness owns the daemon process. Whichever client starts first spawns the det
 
 ## Development Commands
 
-Run from `agent-hub/`:
+Run from `agent-hub/`.
+
+With `mise` (pins `bun 1.5.0` and `node 24.22.3` to match the `dsh` runtime):
+
+```bash
+mise trust
+mise install
+mise tasks
+mise run check
+```
+
+Or run `bun` directly:
 
 ```bash
 bun install

@@ -1,0 +1,40 @@
+[tools]
+bun = "1.5.0"
+node = "24.22.3"
+
+[tasks.install]
+description = "Install workspace dependencies"
+run = "bun install"
+
+[tasks.build]
+description = "Build daemon, MCP server, and dsh extension bundles"
+run = "bun run build"
+
+[tasks.typecheck]
+description = "Run TypeScript type checks across all packages"
+run = "bun run typecheck"
+
+[tasks.lint]
+description = "Run oxlint across the workspace"
+run = "bun run lint"
+
+[tasks.format]
+description = "Format workspace files with oxfmt"
+run = "bun run format"
+
+[tasks."format:check"]
+description = "Verify formatting with oxfmt"
+run = "bun run format:check"
+
+[tasks.test]
+description = "Run all tests after building dist bundles"
+depends = ["build"]
+run = "bun run test"
+
+[tasks.check]
+description = "Run format check, lint, typecheck, build, and tests"
+run = "bun run check"
+
+[tasks.daemon]
+description = "Start hub-daemon in the foreground for debugging"
+run = "node packages/hub-daemon/dist/cli.js"
