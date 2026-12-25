@@ -55,6 +55,7 @@ The plugin bundles:
 
 - `plugin.json` and `assets/logo.svg`: Plugin metadata for the Antigravity Plugins page.
 - `mcp_config.json`: Launches `packages/hub-mcp/dist/cli.js --harness agy --name agy` while the plugin is enabled.
+- `skills/agent-hub/SKILL.md`: Adds the `/agent-hub` slash command to list and interactively pick an online peer session.
 - `rules/AGENTS.md`: Routing rules for delegating work, handling `TARGET_OFFLINE` / `AMBIGUOUS_TARGET`, replying via `hub_reply`, and claiming shared files.
 - `hooks.json`: `PreInvocation` (only when `invocationNum == 0`) and `Stop` (only when `continuationActive == false` and `terminationReason == "NO_TOOL_CALL"`) hooks running `node ./dist/hook.js` to check the workspace inbox and inject unread messages.
 
