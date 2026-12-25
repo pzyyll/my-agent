@@ -106,7 +106,7 @@ export function createDshHubTools(bridge: DshHubBridge): ToolDefinition[] {
           type: "string",
           required: true,
           description:
-            "Target agentId, short name, session title (exact or keyword substring), harness kind, or harness:keyword (e.g. dsh:DeepLX).",
+            "Target agentId, short name, session title (exact or keyword substring), harness kind, or harness:keyword (e.g. dsh:DeepLX). For a user mention formatted @[title](agent-hub:<agentId>), pass the decoded <agentId> from the mention.",
         },
         summary: { type: "string", required: true, description: "Short one-line summary." },
         body: { type: "string", required: true, description: "Full structured instructions." },

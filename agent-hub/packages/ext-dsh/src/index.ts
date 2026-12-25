@@ -5,6 +5,12 @@ import type {} from "@deepseek-ai/dsh-session-projection";
 import type {} from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 import { DshHubBridge } from "./bridge.ts";
+import { registerHubSessionsApi } from "./sessions-api.ts";
+import {
+  HUB_MENTION_SYSTEM_SECTION,
+  HUB_SESSION_MENTION_GUIDANCE,
+  selectHubPeerSessions,
+} from "./sessions.ts";
 import { createDshHubTools } from "./tools.ts";
 
 declare module "@deepseek-ai/dsh-llm" {
@@ -95,6 +101,50 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   const unregisterTools = createDshHubTools(bridge).map((tool) => ctx.tools.register(tool));
 
+  registerHubSessionsApi(ctx, {
+    resolveAgent: (sessionId) => ctx.agents.list().find((agent) => agent.session.id === sessionId),
+    listPeers: async (agent, signal) => {
+      const binding = await bridge.requireBinding(agent);
+      const agents = await binding.http.listAgents(binding.room, signal);
+      return selectHubPeerSessions(agents);
+    },
+  });
+
+  ctx.inject(["systemPrompt"], (scope) => {
+    const provider = scope as unknown as {
+      get?(name: string): unknown;
+      systemPrompt?: {
+        section(section: {
+          readonly name: string;
+          readonly order: number;
+          readonly text: string;
+          readonly interpolate?: boolean;
+        }): () => void;
+      };
+    };
+    const systemPrompt = ((typeof provider.get === "function"
+      ? provider.get("systemPrompt")
+      : undefined) ?? provider.systemPrompt) as
+      | {
+          section(section: {
+            readonly name: string;
+            readonly order: number;
+            readonly text: string;
+            readonly interpolate?: boolean;
+          }): () => void;
+        }
+      | undefined;
+    if (!systemPrompt || typeof systemPrompt.section !== "function") return;
+    scope.effect(() =>
+      systemPrompt.section({
+        name: HUB_MENTION_SYSTEM_SECTION,
+        order: 700,
+        text: HUB_SESSION_MENTION_GUIDANCE,
+        interpolate: false,
+      }),
+    );
+  });
+
   ctx.effect(() => () => {
     for (const unregister of unregisterTools) {
       unregister();
@@ -106,3 +156,10 @@ export function apply(ctx: Context, config: Config = {}): void {
 export { DshHubBridge } from "./bridge.ts";
 export { formatInboundMessage } from "./format.ts";
 export { createDshHubTools } from "./tools.ts";
+export {
+  formatHubSessionMention,
+  HUB_MENTION_SCHEME,
+  HUB_MENTION_SYSTEM_SECTION,
+  HUB_SESSION_MENTION_GUIDANCE,
+  selectHubPeerSessions,
+} from "./sessions.ts";
