@@ -1,0 +1,42 @@
+{
+  "name": "@agent-hub/dsh",
+  "version": "0.1.0",
+  "private": true,
+  "files": [
+    "dist/index.js",
+    "dist/index.js.map",
+    "cordis.patch.yml"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "devDependencies": {
+    "@agent-hub/core": "workspace:*",
+    "@agent-hub/sdk": "workspace:*",
+    "@deepseek-ai/cordis": "4.2.2-alpha.3",
+    "@deepseek-ai/dsh-agent": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-session": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+    "@deepseek-ai/schemastery": "3.20.2-alpha.3",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-agent": "*",
+    "@deepseek-ai/dsh-llm": "*",
+    "@deepseek-ai/dsh-session": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

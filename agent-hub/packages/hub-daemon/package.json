@@ -1,0 +1,17 @@
+{
+  "name": "@agent-hub/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "agent-hub-daemon": "./dist/cli.js"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@agent-hub/core": "workspace:*",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  }
+}
