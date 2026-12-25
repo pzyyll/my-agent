@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "agent.hub.roam",
+  "version": "0.1.0",
+  "title": "Agent Hub",
+  "description": "Connects a session's main agent to other harness sessions in the same workspace room through Agent Hub.",
+  "icon": "forum",
+  "requires": ["pi.harness", "pi.sessions"]
+}

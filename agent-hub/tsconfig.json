@@ -1,5 +1,15 @@
 {
   "extends": "./tsconfig.base.json",
-  "include": ["packages/*/src/**/*.ts", "packages/*/tests/**/*.ts"],
-  "exclude": ["**/node_modules/**", "**/dist/**"]
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "packages/*/*.ts",
+    "packages/*/*.tsx",
+    "packages/*/src/**/*.ts",
+    "packages/*/tests/**/*.ts",
+    "packages/*/tests/**/*.tsx"
+  ],
+  "exclude": ["**/node_modules/**", "**/dist/**", "packages/ext-roam/**"]
 }

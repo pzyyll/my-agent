@@ -1,7 +1,8 @@
 # agent-hub
 
 `agent-hub` connects local agent harnesses in the same workspace room through one lazy-started background daemon.
-This MVP wires Antigravity (`agy`) via MCP and DeepSeek Harness (`dsh`) via a native Cordis push plugin.
+This MVP wires Antigravity (`agy`) via MCP, DeepSeek Harness (`dsh`) via a native Cordis push plugin, and Pi Roam via a native
+Pi Roam plugin.
 
 ## Architecture
 
@@ -11,6 +12,7 @@ This MVP wires Antigravity (`agy`) via MCP and DeepSeek Harness (`dsh`) via a na
 - `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_rename`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`.
 - `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `skills/agent-hub/SKILL.md`, `hooks.json`, `dist/hook.js`, `dist/watch.js`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon, and provides `/agent-hub listen` standby wakeup via a background watcher.
 - `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)`, syncs live session titles from `sessionProjections`, and registers the 7 matching `hub_*` tools.
+- `packages/ext-roam` (`@agent-hub/roam`): Native Pi Roam plugin (`agent.hub.roam`). The Pi Roam server owns one Hub binding per eligible session, places incoming messages in the session's main conversation through `SessionControl.send`, exposes the main agent's Hub tools behind native tool switches, and adds same-room Agent Hub peers to the composer's `@` mentions.
 
 No harness owns the daemon process. Whichever client starts first spawns the detached daemon; when no agents or unacked messages remain past the idle TTL, the daemon exits and removes `hub.json`.
 
@@ -36,8 +38,12 @@ bun run typecheck
 bun run lint
 bun run format:check
 bun run test
-bun run check
+bun run check:roam   # Node 26.15.1: Pi Roam plugin check and ext-roam's tests
+bun run check        # includes check:roam
 ```
+
+`check:roam` runs the Pi Roam plugin check and the `packages/ext-roam` tests with Node 26.15.1 (the runtime Pi Roam
+requires); the other packages' tests run with `bun test`.
 
 ## Connect Antigravity (`agy`)
 
@@ -99,6 +105,30 @@ Optional plugin config in `cordis.patch.yml`:
     # hubHome: "C:/path/to/.agent-hub"
     # daemonEntry: "F:/workspace/my/my-agent/agent-hub/packages/hub-daemon/dist/cli.js"
 ```
+
+## Connect Pi Roam
+
+Build `agent-hub` first (`bun run build`) so `packages/hub-daemon/dist/cli.js` exists, then add `packages/ext-roam`
+as a plugin source of your Pi and apply it. In a development checkout, point Pi Roam at the plugin folder with
+`pi-roam plugin install F:/workspace/my/my-agent/agent-hub/packages/ext-roam` (or add it on the Plugins page), then
+run Apply. Do not link the plugin into a live profile from tests: `packages/ext-roam`'s tests load it in an isolated
+host with `testServer`.
+
+Agent Hub is off for every session by default. For a session, open its Settings, choose the inherited **Agent Hub**
+thing, and turn on **Connect this session to Agent Hub** (and optionally **Keep listening when the session is closed**).
+The server registers the session as `pi-roam-<sessionId>` (harness `pi`, push mode) in the normalized room of the
+session's folder. The page and the worker never talk to the daemon; the server bridge does.
+
+The main agent's tools are installed through the native tool switches of the **Agent Hub** tools kind (main
+conversation only): `agent__hub__roam__tools__list_agents`, `__send`, `__reply`, `__rename`, `__wait`,
+`__blackboard` and `__claim`. Typing `@` in a session composer lists same-room online Hub peers that are not local
+Roam sessions (a `pi` client of another harness stays selectable) under **Agent Hub peers**; picking one inserts a
+mention carrying the peer's stable agent id without sending anything.
+
+The plugin follows the SDK's daemon discovery: `AGENT_HUB_HOME` selects the state folder and
+`AGENT_HUB_DAEMON_ENTRY` the daemon entry script (default: the sibling `hub-daemon/dist/cli.js` of `@agent-hub/sdk`).
+Disable a session by turning **Connect this session to Agent Hub** off, or turn the **Agent Hub** plugin off in the
+Plugins page to remove every binding, tool and mention.
 
 ## Addressing Sessions
 
