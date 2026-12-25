@@ -31,7 +31,7 @@ test("the Roam plugin loader discovers the package and serves its server facet",
     try {
       // The contract is served by the loaded server facet: a session without a row reads as enabled.
       assert.equal(ref.enabled.value, true);
-      assert.equal(ref.keepListening.value, false);
+      assert.equal(ref.keepListening.value, true);
     } finally {
       ref.release();
     }

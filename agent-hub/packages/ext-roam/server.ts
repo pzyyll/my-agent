@@ -15,11 +15,16 @@ import {
   eq,
   type FacetHost,
   type PiRoamPrincipal,
+  PI_WORKSPACE,
   type Presence,
   query,
+  SelectionList,
+  SelectionRowKey,
+  sessionOf,
   type Reference,
   SessionId,
   type Watchable,
+  type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
@@ -30,6 +35,7 @@ import {
   OneThing,
   ServerRuntime,
   type ServerRuntime as ServerRuntimeValue,
+  serveSelections,
   WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
@@ -49,6 +55,41 @@ import {
 import { roamHubPlugin } from "./plugin.ts";
 import { selectPeers } from "./peers.ts";
 import { isLocalLocation, readSessionSnapshot, roomOfFolder, shouldBind } from "./sessions.ts";
+
+/** Every live session, so sessions with no saved settings can listen by default after a server start. */
+const LiveSessions = roamHubPlugin.selection("live-sessions", {
+  kinds: [SessionWorkspace],
+  depth: "everything",
+  sort: [],
+});
+
+/** The live session ids under Pi, paged through the server's selection list. */
+async function liveSessionIds(root: Ctx<PiRoamPrincipal>, context: Context): Promise<SessionId[]> {
+  const found = new Set<SessionId>();
+  const held = await root.get(SelectionList, {
+    screen: roamHubPlugin.id("live-sessions"),
+    selection: LiveSessions.name,
+    workspace: PI_WORKSPACE,
+  });
+  const followed = await held.list.watch(context);
+  followed.start(async () => {});
+  try {
+    const seen = new Set<SelectionRowKey>();
+    while (true) {
+      const { rows, moreAfter } = held.list.value;
+      for (const { row } of rows) {
+        if (seen.has(row)) continue;
+        seen.add(row);
+        found.add(sessionOf(row as WorkspaceId));
+      }
+      if (!moreAfter) break;
+      await held.more(context);
+    }
+  } finally {
+    await followed.stop();
+  }
+  return [...found];
+}
 
 /** How often the reconciler re-reads its enabled sessions when nothing woke it first. */
 const RECONCILE_POLL_MS = 200;
@@ -104,7 +145,7 @@ function serveStore(host: FacetHost<PiRoamPrincipal>): void {
       setEnabled: ({ session, enabled }, ctx) =>
         self.tx(async (tx) => {
           const existing = await tx.get(settings, { session });
-          const next = { session, enabled, keepListening: existing?.keepListening ?? false };
+          const next = { session, enabled, keepListening: existing?.keepListening ?? true };
           tx.put(settings, next);
           return rowOf(next);
         }, ctx),
@@ -133,10 +174,11 @@ function serveSettings(host: FacetHost<PiRoamPrincipal>, bridge: RoamHubBridge):
       const rows = self.liveQuery(store.settings.ofSession, { session }, { first: 1 });
       return {
         enabled: self.derive([rows], ([{ rows: found }]) => found[0]?.enabled ?? true),
-        keepListening: self.derive([rows], ([{ rows: found }]) => found[0]?.keepListening ?? false),
+        keepListening: self.derive([rows], ([{ rows: found }]) => found[0]?.keepListening ?? true),
         setEnabled: async ({ enabled }, ctx) => {
           const row = await store.setEnabled({ session, enabled }, ctx);
-          bridge.kick();
+          if (row.enabled) bridge.kick();
+          else await bridge.stop(session);
           return { enabled: row.enabled, keepListening: row.keepListening };
         },
         setKeepListening: async ({ keepListening }, ctx) => {
@@ -260,9 +302,15 @@ async function reconcile(
 ): Promise<void> {
   const open = openSessions(presence);
   await runtime.value.host.root(async (root) => {
+    const live = await liveSessionIds(root, ctx);
     const settings = await store.list({}, root);
     const overrides = new Map(settings.map((row) => [row.session, row]));
     const sessions = new Set<SessionId>([...open, ...bridge.boundSessions()]);
+    for (const session of live) {
+      const row = overrides.get(session);
+      if (row === undefined) sessions.add(session);
+      else if (row.enabled && row.keepListening) sessions.add(session);
+    }
     for (const row of settings) if (row.keepListening && row.enabled) sessions.add(row.session);
     for (const { principal } of workers.value) {
       if (principal?.kind === "worker") sessions.add(principal.session);
@@ -328,6 +376,7 @@ function sleepUntilWake(
 export default defineFacet((host, self) => {
   const bridge = new RoamHubBridge({ warn: (message) => console.warn(message) });
   serveStore(host);
+  serveSelections(host, [LiveSessions]);
   serveSettings(host, bridge);
   serveBroker(host, bridge);
   servePeers(host, bridge);

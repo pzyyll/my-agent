@@ -114,10 +114,11 @@ as a plugin source of your Pi and apply it. In a development checkout, point Pi 
 run Apply. Do not link the plugin into a live profile from tests: `packages/ext-roam`'s tests load it in an isolated
 host with `testServer`.
 
-Agent Hub connects local sessions with a folder when they are open or running. It disconnects when the session
-is closed and idle. A peer message can start a model turn. To change the defaults, open the session's
-**Settings → Agent tools → Agent Hub**. The Pi owner can turn off **Connect this session to Agent Hub** or turn on
-**Keep listening when the session is closed** without overriding inherited tool settings. The session retains these choices.
+Agent Hub connects local sessions with a folder when they are open or running, and keeps listening by default after
+they close so a peer message can still wake them. A peer message can start a model turn. To change the defaults,
+open the session's **Settings → Agent tools → Agent Hub**. The Pi owner can turn off **Connect this session to
+Agent Hub**, or turn off **Keep listening when the session is closed** to disconnect while closed and idle, without
+overriding inherited tool settings. The session retains these choices.
 The server registers the session as `pi-roam-<sessionId>` (harness `pi`, push mode) in the normalized room of the
 session's folder. The page and the worker never talk to the daemon; the server bridge does.
 

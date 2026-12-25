@@ -96,7 +96,7 @@ async function moveLocation(
   }, context);
 }
 
-test("a session appears by default while open and leaves when closed", async () => {
+test("a closed session listens by default and leaves when keep-listening is turned off", async () => {
   const dir = workspaceDir();
   const { session, room } = await freshSession("Worker", dir);
   const agentId = `pi-roam-${session}`;
@@ -104,12 +104,15 @@ test("a session appears by default while open and leaves when closed", async () 
   try {
     assert.deepEqual(await configureSession(t, boss, session, {}), {
       enabled: true,
-      keepListening: false,
+      keepListening: true,
     });
-    // Enabled but closed and idle: not in the room.
-    await settle();
-    assert.equal(await findOnlineAgent(daemon, room, agentId), undefined);
-
+    // Closed and idle still registers: keep-listening is on by default.
+    await waitFor(() => findOnlineAgent(daemon, room, agentId), "default listening registration");
+    await configureSession(t, boss, session, { keepListening: false });
+    await waitFor(
+      async () => ((await findOnlineAgent(daemon, room, agentId)) === undefined ? true : undefined),
+      "unregister after keep-listening is turned off",
+    );
     const presence = await client.get(SessionPresence, { session }, context);
     try {
       const agent = await waitFor(
@@ -290,7 +293,7 @@ test("title and busy status follow the session", async () => {
   }
 });
 
-test("an unauthorised person cannot change the opt-in controls", async () => {
+test("an unauthorised person cannot read the opt-in controls", async () => {
   const dir = workspaceDir();
   const { session, room } = await freshSession("Guarded", dir);
   const agentId = `pi-roam-${session}`;
@@ -301,8 +304,7 @@ test("an unauthorised person cannot change the opt-in controls", async () => {
     (error: unknown) =>
       isChordError(error, "forbidden") || (error as { code?: string }).code === "forbidden",
   );
-  await settle();
-  assert.equal(await findOnlineAgent(daemon, room, agentId), undefined);
+  await waitFor(() => findOnlineAgent(daemon, room, agentId), "default registration");
 });
 
 test("a restarted daemon is found again and stale HTTP credentials are refreshed", async () => {

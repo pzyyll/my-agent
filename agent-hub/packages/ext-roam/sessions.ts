@@ -130,7 +130,7 @@ export function shouldBind(input: {
   const { settings, snapshot, open, thisDevice } = input;
   if (settings?.enabled === false || snapshot === undefined) return false;
   if (!isLocalLocation(snapshot.location, thisDevice)) return false;
-  return open || snapshot.running || settings?.keepListening === true;
+  return open || snapshot.running || (settings?.keepListening ?? true);
 }
 
 /** The session a workspace id names, when it is a session: `sessionOf` for callers that already know. */
