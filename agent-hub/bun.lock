@@ -13,6 +13,14 @@
         "typescript": "^7.1.2",
       },
     },
+    "packages/ext-agy": {
+      "name": "@agent-hub/agy",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@agent-hub/core": "workspace:*",
+        "@agent-hub/sdk": "workspace:*",
+      },
+    },
     "packages/ext-dsh": {
       "name": "@agent-hub/dsh",
       "version": "0.1.0",
@@ -79,6 +87,8 @@
     },
   },
   "packages": {
+    "@agent-hub/agy": ["@agent-hub/agy@workspace:packages/ext-agy"],
+
     "@agent-hub/core": ["@agent-hub/core@workspace:packages/hub-core"],
 
     "@agent-hub/daemon": ["@agent-hub/daemon@workspace:packages/hub-daemon"],

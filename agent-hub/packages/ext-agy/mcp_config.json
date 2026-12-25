@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "agent-hub": {
+      "command": "node",
+      "args": [
+        "F:/workspace/my/my-agent/agent-hub/packages/hub-mcp/dist/cli.js",
+        "--harness",
+        "agy",
+        "--name",
+        "agy"
+      ]
+    }
+  }
+}

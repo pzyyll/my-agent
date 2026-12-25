@@ -1,0 +1,12 @@
+{
+  "name": "agent-hub",
+  "displayName": "Agent Hub",
+  "version": "0.1.0",
+  "description": "Connect Antigravity with other local agent harnesses (such as dsh) via a shared local hub daemon, MCP tools, routing rules, and inbox hooks.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List online agents in this workspace via agent-hub",
+    "Delegate a read-only code review to dsh and wait for the reply",
+    "Check the shared workspace blackboard and active file claims"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@agent-hub/agy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@agent-hub/core": "workspace:*",
+    "@agent-hub/sdk": "workspace:*"
+  }
+}

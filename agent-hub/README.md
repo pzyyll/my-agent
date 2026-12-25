@@ -9,6 +9,7 @@ This MVP wires Antigravity (`agy`) via MCP and DeepSeek Harness (`dsh`) via a na
 - `packages/hub-daemon` (`@agent-hub/daemon`): Detached Node-compatible HTTP + WebSocket daemon backed by `node:sqlite` (WAL mode). Provides room isolation, strict offline errors (`TARGET_OFFLINE`), ambiguity detection (`AMBIGUOUS_TARGET`), hop-limit circuit breaking (`THREAD_HALTED`), shared blackboard, collaborative file claims, and idle auto-shutdown.
 - `packages/hub-sdk` (`@agent-hub/sdk`): Idempotent `ensureHub()` launcher (atomic `hub.lock` + atomic `hub.json`), typed `HubHttpClient`, and auto-reconnecting `HubWsClient` using native `WebSocket`.
 - `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`.
+- `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, `hooks.json`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon.
 - `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)` and registers the 6 matching `hub_*` tools.
 
 No harness owns the daemon process. Whichever client starts first spawns the detached daemon; when no agents or unacked messages remain past the idle TTL, the daemon exits and removes `hub.json`.
@@ -40,26 +41,24 @@ bun run check
 
 ## Connect Antigravity (`agy`)
 
-Build `agent-hub` first (`bun run build`), then add `agent-hub` to `~/.gemini/config/mcp_config.json`:
+Build `agent-hub` first (`mise run build` or `bun run build`), then link `packages/ext-agy` into `~/.gemini/config/plugins/agent-hub`.
 
-```json
-{
-  "mcpServers": {
-    "agent-hub": {
-      "command": "node",
-      "args": [
-        "F:/workspace/my/my-agent/agent-hub/packages/hub-mcp/dist/cli.js",
-        "--harness",
-        "agy",
-        "--name",
-        "agy"
-      ]
-    }
-  }
-}
+On Windows PowerShell:
+
+```powershell
+New-Item -ItemType Junction `
+  -Path "$env:USERPROFILE\.gemini\config\plugins\agent-hub" `
+  -Target "F:\workspace\my\my-agent\agent-hub\packages\ext-agy"
 ```
 
-Pass `--cwd <workspace>` or `workspace` on individual tool calls if your MCP launcher does not inherit the project directory.
+The plugin bundles:
+
+- `plugin.json` and `assets/logo.svg`: Plugin metadata for the Antigravity Plugins page.
+- `mcp_config.json`: Launches `packages/hub-mcp/dist/cli.js --harness agy --name agy` while the plugin is enabled.
+- `rules/AGENTS.md`: Routing rules for delegating work, handling `TARGET_OFFLINE` / `AMBIGUOUS_TARGET`, replying via `hub_reply`, and claiming shared files.
+- `hooks.json`: `PreInvocation` (only when `invocationNum == 0`) and `Stop` (only when `continuationActive == false` and `terminationReason == "NO_TOOL_CALL"`) hooks running `node ./dist/hook.js` to check the workspace inbox and inject unread messages.
+
+Antigravity plugins cannot run persistent in-process push loops, so hooks only poll when a turn starts or finishes. If you prefer standalone MCP without plugin rules or hooks, add `agent-hub` directly to `~/.gemini/config/mcp_config.json` instead.
 
 ## Connect DeepSeek Harness (`dsh`)
 
