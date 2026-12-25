@@ -34,6 +34,7 @@ interface InboxWaiter {
   agentId: string;
   afterSeq: number | undefined;
   threadId: string | undefined;
+  unackedOnly: boolean | undefined;
   resolve(messages: HubMessage[]): void;
   cleanup(): void;
 }
@@ -434,6 +435,7 @@ export class HubService {
         agentId,
         afterSeq: options.afterSeq,
         threadId: options.threadId,
+        unackedOnly: options.unackedOnly,
         resolve: finish,
         cleanup: () => {
           clearTimeout(timer);
@@ -532,6 +534,7 @@ export class HubService {
       const matches = this.store.listInbox(agentId, {
         ...(waiter.afterSeq !== undefined ? { afterSeq: waiter.afterSeq } : {}),
         ...(waiter.threadId !== undefined ? { threadId: waiter.threadId } : {}),
+        ...(waiter.unackedOnly ? { unackedOnly: true } : {}),
       });
       if (matches.length > 0) {
         waiter.resolve(matches);

@@ -521,6 +521,56 @@ describe("hub-daemon", () => {
     expect(afterClearBody.message.toAgentId).toBe(pi1.agentId);
   });
 
+  test("long-poll unacked_only=true excludes previously acked messages on wakeup", async () => {
+    const { daemon } = await makeDaemon();
+    const agy = await registerPullAgent(daemon, { room: "f:/repo", harness: "agy" });
+    const dsh = await registerPullAgent(daemon, { room: "f:/repo", harness: "dsh" });
+
+    const firstRes = await fetch(`${daemon.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({
+        fromAgentId: dsh.agentId,
+        to: agy.agentId,
+        summary: "Old message",
+        body: "Already acked.",
+      }),
+    });
+    const first = (await firstRes.json()) as { message: HubMessage };
+    await fetch(
+      `${daemon.baseUrl}/v1/messages/${encodeURIComponent(first.message.messageId)}/ack`,
+      {
+        method: "POST",
+        headers: authHeaders(daemon.token),
+      },
+    );
+
+    const waitPromise = fetch(
+      `${daemon.baseUrl}/v1/agents/${encodeURIComponent(agy.agentId)}/inbox?unacked_only=true&wait_ms=5000`,
+      { headers: { Authorization: `Bearer ${daemon.token}` } },
+    );
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    const secondRes = await fetch(`${daemon.baseUrl}/v1/messages`, {
+      method: "POST",
+      headers: authHeaders(daemon.token),
+      body: JSON.stringify({
+        fromAgentId: dsh.agentId,
+        to: agy.agentId,
+        summary: "New message",
+        body: "Only this should arrive.",
+      }),
+    });
+    const second = (await secondRes.json()) as { message: HubMessage };
+
+    const waitRes = await waitPromise;
+    expect(waitRes.status).toBe(200);
+    const waitBody = (await waitRes.json()) as { messages: HubMessage[] };
+    expect(waitBody.messages).toHaveLength(1);
+    expect(waitBody.messages[0]?.messageId).toBe(second.message.messageId);
+  });
+
   test("auto-shuts down after idleTtlMs with no online agents", async () => {
     const { dir } = await makeDaemon({ idleTtlMs: 120 });
     const metaPath = hubMetadataPath(dir);
