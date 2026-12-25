@@ -1,7 +1,7 @@
 import type { Agent, AgentStatus } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { normalizeRoomId, type AgentEndpoint, type HubMessage } from "@agent-hub/core";
-import { ensureHub, HubHttpClient, HubWsClient } from "@agent-hub/sdk";
+import { HubHttpClient, HubMultiplexClient, type HubMultiplexAgent } from "@agent-hub/sdk";
 import { formatInboundMessage } from "./format.ts";
 
 const MAX_SEEN_IDS = 500;
@@ -20,7 +20,7 @@ export interface AgentBinding {
   readonly room: string;
   endpoint: AgentEndpoint;
   readonly http: HubHttpClient;
-  readonly ws: HubWsClient;
+  readonly agent: HubMultiplexAgent;
 }
 
 function isEligibleAgent(agent: Agent): string | null {
@@ -36,6 +36,9 @@ export class DshHubBridge {
   private readonly bindings = new Map<string, AgentBinding>();
   private readonly connecting = new Map<string, Promise<AgentBinding | null>>();
   private readonly seenMessages = new Set<string>();
+  private readonly desiredTitles = new Map<string, string | null>();
+  private client: HubMultiplexClient | undefined;
+  private httpClient: { readonly key: string; readonly client: HubHttpClient } | undefined;
   private readTitleFn: ((agent: Agent) => string | undefined) | undefined;
   private disposed = false;
 
@@ -88,13 +91,14 @@ export class DshHubBridge {
   syncStatus(agent: Agent, status: AgentStatus): void {
     const binding = this.bindings.get(agent.id);
     if (!binding) return;
-    binding.ws.setStatus(status === "running" ? "busy" : "idle");
+    binding.agent.setStatus(status === "running" ? "busy" : "idle");
   }
 
   syncTitle(dshAgentId: string, title: string | null): void {
+    const normalized = title === null ? null : title.trim() || null;
+    this.desiredTitles.set(dshAgentId, normalized);
     const binding = this.bindings.get(dshAgentId);
     if (!binding) return;
-    const normalized = title === null ? null : title.trim() || null;
     const current = binding.endpoint.title ?? null;
     if (normalized === current) return;
     binding.endpoint = {
@@ -104,48 +108,72 @@ export class DshHubBridge {
     if (normalized === null) {
       delete binding.endpoint.title;
     }
-    binding.ws.updateProfile({ title: normalized });
+    binding.agent.updateProfile({ title: normalized });
   }
 
   updateEndpoint(dshAgentId: string, endpoint: AgentEndpoint): void {
     const binding = this.bindings.get(dshAgentId);
     if (!binding) return;
     binding.endpoint = endpoint;
-    binding.ws.updateProfile({ name: endpoint.name, title: endpoint.title ?? null });
+    binding.agent.updateProfile({ name: endpoint.name, title: endpoint.title ?? null });
   }
 
   async detach(dshAgentId: string): Promise<void> {
     const binding = this.bindings.get(dshAgentId);
     if (!binding) return;
     this.bindings.delete(dshAgentId);
+    this.desiredTitles.delete(dshAgentId);
     try {
-      await binding.http.unregisterAgent(binding.hubAgentId);
+      await binding.agent.unregister();
     } catch {
-      // Best-effort unregister on detach.
+      // Best-effort unregister on detach; the shared connection still carries its other agents.
     }
-    await binding.ws.close();
   }
 
   async dispose(): Promise<void> {
     this.disposed = true;
     const ids = [...this.bindings.keys()];
     await Promise.all(ids.map((id) => this.detach(id)));
+    const client = this.client;
+    this.client = undefined;
+    this.httpClient = undefined;
+    await client?.close();
+  }
+
+  private ensureClient(): HubMultiplexClient {
+    if (this.client === undefined) {
+      this.client = new HubMultiplexClient({
+        ...(this.config.hubHome !== undefined ? { hubHome: this.config.hubHome } : {}),
+        ...(this.config.daemonEntry !== undefined ? { daemonEntry: this.config.daemonEntry } : {}),
+      });
+    }
+    return this.client;
+  }
+
+  private httpForConnection(): HubHttpClient {
+    const connection = this.client?.hubConnection;
+    if (connection === undefined) throw new Error("Agent Hub is not connected.");
+    const key = `${connection.baseUrl}\n${connection.metadata.token}`;
+    if (this.httpClient?.key !== key) {
+      this.httpClient = {
+        key,
+        client: new HubHttpClient({
+          baseUrl: connection.baseUrl,
+          token: connection.metadata.token,
+        }),
+      };
+    }
+    return this.httpClient.client;
   }
 
   private async openBinding(agent: Agent, cwd: string): Promise<AgentBinding | null> {
     const room = normalizeRoomId(cwd);
     const hubAgentId = `dsh-${agent.id}`;
-    const conn = await ensureHub({
-      ...(this.config.hubHome !== undefined ? { hubHome: this.config.hubHome } : {}),
-      ...(this.config.daemonEntry !== undefined ? { daemonEntry: this.config.daemonEntry } : {}),
-    });
-    if (this.disposed) return null;
-
-    const initialTitle = this.readTitleFn?.(agent)?.trim() || undefined;
-    const http = new HubHttpClient({ baseUrl: conn.baseUrl, token: conn.metadata.token });
-    const ws = new HubWsClient({
-      ...(this.config.hubHome !== undefined ? { hubHome: this.config.hubHome } : {}),
-      ...(this.config.daemonEntry !== undefined ? { daemonEntry: this.config.daemonEntry } : {}),
+    const desiredTitle = this.desiredTitles.get(agent.id);
+    const readTitle = this.readTitleFn?.(agent)?.trim() || undefined;
+    const initialTitle = desiredTitle === null ? undefined : (desiredTitle ?? readTitle);
+    const client = this.ensureClient();
+    const handle = await client.register({
       registration: {
         agentId: hubAgentId,
         room,
@@ -155,50 +183,45 @@ export class DshHubBridge {
         deliveryMode: "push",
         capabilities: ["code", "push"],
       },
-      onMessage: (message) => {
-        this.deliverToAgent(agent, ws, message);
+      onMessage: (message, sender) => {
+        this.deliverToAgent(agent, sender, message);
       },
     });
-
-    const endpoint = await ws.connect();
     if (this.disposed) {
       try {
-        await http.unregisterAgent(endpoint.agentId);
+        await handle.unregister();
       } catch {
         // Ignore teardown errors.
       }
-      await ws.close();
       return null;
     }
-
+    const endpoint = handle.endpoint;
+    if (endpoint === undefined) throw new Error("Agent Hub did not return a dsh endpoint.");
+    const http = () => this.httpForConnection();
     const binding: AgentBinding = {
       dshAgentId: agent.id,
       hubAgentId: endpoint.agentId,
       room,
       endpoint,
-      http,
-      ws,
+      agent: handle,
+      get http() {
+        return http();
+      },
     };
     this.bindings.set(agent.id, binding);
+    const pendingTitle = this.desiredTitles.get(agent.id);
+    if (pendingTitle !== undefined) this.syncTitle(agent.id, pendingTitle);
     if (agent.status === "running") {
-      ws.setStatus("busy");
+      handle.setStatus("busy");
     }
     return binding;
   }
 
-  private deliverToAgent(agent: Agent, ws: HubWsClient, message: HubMessage): void {
+  private deliverToAgent(agent: Agent, sender: HubMultiplexAgent, message: HubMessage): void {
     if (this.seenMessages.has(message.messageId)) {
-      ws.ack(message.messageId);
+      sender.ack(message.messageId);
       return;
     }
-    this.seenMessages.add(message.messageId);
-    if (this.seenMessages.size > MAX_SEEN_IDS) {
-      const oldest = this.seenMessages.values().next().value;
-      if (oldest !== undefined) {
-        this.seenMessages.delete(oldest);
-      }
-    }
-
     try {
       agent.followup(
         createUserMessage({
@@ -213,7 +236,14 @@ export class DshHubBridge {
           },
         }),
       );
-      ws.ack(message.messageId);
+      this.seenMessages.add(message.messageId);
+      if (this.seenMessages.size > MAX_SEEN_IDS) {
+        const oldest = this.seenMessages.values().next().value;
+        if (oldest !== undefined) {
+          this.seenMessages.delete(oldest);
+        }
+      }
+      sender.ack(message.messageId);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.config.warn?.(`agent-hub: failed to deliver message ${message.messageId}: ${detail}`);

@@ -95,7 +95,7 @@ async function setup(options: { readonly enabled?: boolean } = {}) {
   const room = normalizeRoomId(dir);
   const agentId = `pi-roam-${h.session}`;
   const enabled = options.enabled ?? true;
-  await configureSession(t, boss, h.session, { enabled, keepListening: enabled });
+  await configureSession(t, boss, h.session, { enabled });
   if (enabled)
     await waitFor(
       async () => ((await onlineInRoom(room, agentId)) ? true : undefined),

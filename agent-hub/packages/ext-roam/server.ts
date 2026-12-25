@@ -16,14 +16,12 @@ import {
   type FacetHost,
   type PiRoamPrincipal,
   PI_WORKSPACE,
-  type Presence,
   query,
   SelectionList,
   SelectionRowKey,
   sessionOf,
   type Reference,
   SessionId,
-  type Watchable,
   type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
@@ -40,7 +38,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { SessionPresence, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { blackboard, claim, listAgents, rename, reply, sendMessage, waitInbox } from "./broker.ts";
 import { RoamHubBridge } from "./bridge.ts";
 import {
@@ -94,7 +92,8 @@ async function liveSessionIds(root: Ctx<PiRoamPrincipal>, context: Context): Pro
 /** How often the reconciler re-reads its enabled sessions when nothing woke it first. */
 const RECONCILE_POLL_MS = 200;
 
-/** HubStore's settings table: one row per session whose controls were touched. */
+/** HubStore's settings table: one row per session whose owner changed Connect. The retained `keepListening` column is
+ * always written true now that one shared server connection keeps every enabled session reachable. */
 const SettingsTable = roamHubPlugin.table("settings", {
   version: 1,
   columns: { session: SessionId, enabled: bool(), keepListening: bool() },
@@ -104,15 +103,15 @@ const SettingsTable = roamHubPlugin.table("settings", {
 /** The switches value of `HubToolsKind`'s things (every switch on until written). */
 const HubSwitches = roamHubPlugin.thingValue(HubToolsKind, "switches", switchesValue(HUB_SWITCHES));
 
-/** Serves `HubStore` on `host`: the opt-in rows, read and written by its owner-only controls and the reconciler. */
+/** Serves `HubStore` on `host`: the connection settings, read and written by its owner-only control and the reconciler. */
 function serveStore(host: FacetHost<PiRoamPrincipal>): void {
   host.serve(HubStore, (_params, self) => {
     const settings = self.table(SettingsTable);
     const bySession = self.queries(
       settings,
       {
-        map: ({ enabled, keepListening }) => ({ enabled, keepListening }),
-        reads: ["enabled", "keepListening"],
+        map: ({ enabled }) => ({ enabled }),
+        reads: ["enabled"],
       },
       {
         // The key: one row or none.
@@ -123,11 +122,9 @@ function serveStore(host: FacetHost<PiRoamPrincipal>): void {
     const rowOf = (row: {
       readonly session: SessionId;
       readonly enabled: boolean;
-      readonly keepListening: boolean;
     }): HubSettingsRow => ({
       session: row.session,
       enabled: row.enabled,
-      keepListening: row.keepListening,
     });
     return {
       settings: bySession,
@@ -144,15 +141,7 @@ function serveStore(host: FacetHost<PiRoamPrincipal>): void {
         }, ctx),
       setEnabled: ({ session, enabled }, ctx) =>
         self.tx(async (tx) => {
-          const existing = await tx.get(settings, { session });
-          const next = { session, enabled, keepListening: existing?.keepListening ?? true };
-          tx.put(settings, next);
-          return rowOf(next);
-        }, ctx),
-      setKeepListening: ({ session, keepListening }, ctx) =>
-        self.tx(async (tx) => {
-          const existing = await tx.get(settings, { session });
-          const next = { session, enabled: existing?.enabled ?? true, keepListening };
+          const next = { session, enabled, keepListening: true };
           tx.put(settings, next);
           return rowOf(next);
         }, ctx),
@@ -174,17 +163,11 @@ function serveSettings(host: FacetHost<PiRoamPrincipal>, bridge: RoamHubBridge):
       const rows = self.liveQuery(store.settings.ofSession, { session }, { first: 1 });
       return {
         enabled: self.derive([rows], ([{ rows: found }]) => found[0]?.enabled ?? true),
-        keepListening: self.derive([rows], ([{ rows: found }]) => found[0]?.keepListening ?? true),
         setEnabled: async ({ enabled }, ctx) => {
           const row = await store.setEnabled({ session, enabled }, ctx);
           if (row.enabled) bridge.kick();
           else await bridge.stop(session);
-          return { enabled: row.enabled, keepListening: row.keepListening };
-        },
-        setKeepListening: async ({ keepListening }, ctx) => {
-          const row = await store.setKeepListening({ session, keepListening }, ctx);
-          bridge.kick();
-          return { enabled: row.enabled, keepListening: row.keepListening };
+          return { enabled: row.enabled };
         },
       };
     },
@@ -272,49 +255,28 @@ function servePeers(host: FacetHost<PiRoamPrincipal>, bridge: RoamHubBridge): vo
   );
 }
 
-/** The sessions people have open now: a person holding the session's presence. */
-function openSessions(
-  presence: Watchable<readonly Presence<typeof SessionPresence, PiRoamPrincipal>[]>,
-): Set<SessionId> {
-  const open = new Set<SessionId>();
-  for (const reference of presence.value) {
-    if (reference.principal?.kind === "person") open.add(reference.params.session);
-  }
-  return open;
-}
-
-/** What one reconcile pass reads: the live bridge, the server runtime, the settings store and Roam's presence list. */
+/** What one reconcile pass reads: the live bridge, the server runtime and the settings store. */
 type ReconcileDeps = {
   readonly bridge: RoamHubBridge;
   readonly runtime: { readonly value: ServerRuntimeValue };
   readonly store: Reference<typeof HubStore>;
-  readonly workers: Watchable<readonly Presence<typeof HubBroker, PiRoamPrincipal>[]>;
-  readonly presence: Watchable<readonly Presence<typeof SessionPresence, PiRoamPrincipal>[]>;
 };
 
 /**
- * Makes the bridge's bindings match the sessions that should have one now: enabled sessions working in a local
- * folder that are open, running, or listening while closed. Sessions that are not, or are gone, are unregistered.
+ * Makes the bridge's logical agents match the eligible sessions: every enabled live main session with a local
+ * folder holds a Hub endpoint on the server's shared WebSocket. Disabled, archived, folderless and remote sessions
+ * are unregistered; all live sessions stay reachable while the Pi Roam server runs.
  */
 async function reconcile(
-  { bridge, runtime, store, presence, workers }: ReconcileDeps,
+  { bridge, runtime, store }: ReconcileDeps,
   ctx: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
-  const open = openSessions(presence);
   await runtime.value.host.root(async (root) => {
     const live = await liveSessionIds(root, ctx);
     const settings = await store.list({}, root);
     const overrides = new Map(settings.map((row) => [row.session, row]));
-    const sessions = new Set<SessionId>([...open, ...bridge.boundSessions()]);
-    for (const session of live) {
-      const row = overrides.get(session);
-      if (row === undefined) sessions.add(session);
-      else if (row.enabled && row.keepListening) sessions.add(session);
-    }
-    for (const row of settings) if (row.keepListening && row.enabled) sessions.add(row.session);
-    for (const { principal } of workers.value) {
-      if (principal?.kind === "worker") sessions.add(principal.session);
-    }
+    const sessions = new Set<SessionId>([...live, ...bridge.boundSessions()]);
+    for (const row of settings) if (row.enabled) sessions.add(row.session);
     const device = await root.get(OneThing, { kind: ThisDevice.name });
     const thisDevice = device.thing.value;
     for (const session of sessions) {
@@ -325,7 +287,7 @@ async function reconcile(
       }
       try {
         const snapshot = await readSessionSnapshot(root, session, root);
-        if (!shouldBind({ settings: row, snapshot, open: open.has(session), thisDevice })) {
+        if (!shouldBind({ settings: row, snapshot, thisDevice })) {
           await bridge.stop(session);
           continue;
         }
@@ -387,8 +349,6 @@ export default defineFacet((host, self) => {
     await (await ctx.get(HubStore, {})).forget({ session }, ctx);
   });
 
-  const workers = host.references(HubBroker);
-  const presence = host.references(SessionPresence);
   let wake: (() => void) | undefined;
   bridge.setKick(() => wake?.());
 
@@ -396,10 +356,6 @@ export default defineFacet((host, self) => {
     const runtime = routine.registry(ServerRuntime);
     bridge.attachRuntime(runtime);
     const store = routine.get(HubStore, {});
-    routine.on(workers, () => bridge.kick());
-    routine.on(presence, () => {
-      bridge.kick();
-    });
     routine.onLive(async (ctx) => {
       const setWake = (fn: (() => void) | undefined) => {
         wake = fn;
@@ -407,7 +363,7 @@ export default defineFacet((host, self) => {
       try {
         while (!ctx.abortSignal?.aborted) {
           try {
-            await reconcile({ bridge, runtime, store, presence, workers }, ctx);
+            await reconcile({ bridge, runtime, store }, ctx);
           } catch (error) {
             if (ctx.abortSignal?.aborted === true) return;
             const detail = error instanceof Error ? error.message : String(error);

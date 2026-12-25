@@ -10,8 +10,8 @@ import {
 import {
   HubClientError,
   HubHttpClient,
-  HubWsClient,
-  ensureHub,
+  HubMultiplexClient,
+  type HubMultiplexAgent,
   type DaemonSpawnCommand,
 } from "@agent-hub/sdk";
 
@@ -33,8 +33,8 @@ export interface HubMcpHandle {
 interface RoomSession {
   room: string;
   agent: AgentEndpoint;
-  http: HubHttpClient;
-  ws: HubWsClient;
+  handle: HubMultiplexAgent;
+  readonly http: HubHttpClient;
 }
 
 function formatJsonResult(payload: unknown) {
@@ -69,9 +69,42 @@ class RoomSessionManager {
   private readonly options: HubMcpOptions;
   private readonly sessions = new Map<string, RoomSession>();
   private readonly connecting = new Map<string, Promise<RoomSession>>();
+  private client: HubMultiplexClient | undefined;
+  private httpClient: { readonly key: string; readonly client: HubHttpClient } | undefined;
 
   constructor(options: HubMcpOptions) {
     this.options = options;
+  }
+
+  private ensureClient(): HubMultiplexClient {
+    if (this.client === undefined) {
+      this.client = new HubMultiplexClient({
+        ...(this.options.hubHome !== undefined ? { hubHome: this.options.hubHome } : {}),
+        ...(this.options.daemonEntry !== undefined
+          ? { daemonEntry: this.options.daemonEntry }
+          : {}),
+        ...(this.options.daemonCommand !== undefined
+          ? { daemonCommand: this.options.daemonCommand }
+          : {}),
+      });
+    }
+    return this.client;
+  }
+
+  private httpForConnection(): HubHttpClient {
+    const connection = this.client?.hubConnection;
+    if (connection === undefined) throw new Error("Agent Hub is not connected.");
+    const key = `${connection.baseUrl}\n${connection.metadata.token}`;
+    if (this.httpClient?.key !== key) {
+      this.httpClient = {
+        key,
+        client: new HubHttpClient({
+          baseUrl: connection.baseUrl,
+          token: connection.metadata.token,
+        }),
+      };
+    }
+    return this.httpClient.client;
   }
 
   resolveRoom(workspace?: string): string {
@@ -97,20 +130,8 @@ class RoomSessionManager {
   }
 
   private async openSession(room: string): Promise<RoomSession> {
-    const conn = await ensureHub({
-      ...(this.options.hubHome !== undefined ? { hubHome: this.options.hubHome } : {}),
-      ...(this.options.daemonEntry !== undefined ? { daemonEntry: this.options.daemonEntry } : {}),
-      ...(this.options.daemonCommand !== undefined
-        ? { daemonCommand: this.options.daemonCommand }
-        : {}),
-    });
-    const http = new HubHttpClient({ baseUrl: conn.baseUrl, token: conn.metadata.token });
-    const ws = new HubWsClient({
-      ...(this.options.hubHome !== undefined ? { hubHome: this.options.hubHome } : {}),
-      ...(this.options.daemonEntry !== undefined ? { daemonEntry: this.options.daemonEntry } : {}),
-      ...(this.options.daemonCommand !== undefined
-        ? { daemonCommand: this.options.daemonCommand }
-        : {}),
+    const client = this.ensureClient();
+    const handle = await client.register({
       registration: {
         room,
         harness: this.options.harness,
@@ -119,8 +140,17 @@ class RoomSessionManager {
         capabilities: ["mcp"],
       },
     });
-    const agent = await ws.connect();
-    const session: RoomSession = { room, agent, http, ws };
+    const agent = handle.endpoint;
+    if (agent === undefined) throw new Error("Agent Hub did not return an MCP endpoint.");
+    const http = () => this.httpForConnection();
+    const session: RoomSession = {
+      room,
+      agent,
+      handle,
+      get http() {
+        return http();
+      },
+    };
     this.sessions.set(room, session);
     return session;
   }
@@ -131,13 +161,16 @@ class RoomSessionManager {
     await Promise.all(
       active.map(async (session) => {
         try {
-          await session.http.unregisterAgent(session.agent.agentId);
+          await session.handle.unregister();
         } catch {
-          // Best-effort unregister on shutdown.
+          // Best-effort unregister on shutdown; closing the shared connection detaches the rest.
         }
-        await session.ws.close();
       }),
     );
+    const client = this.client;
+    this.client = undefined;
+    this.httpClient = undefined;
+    await client?.close();
   }
 }
 
@@ -203,7 +236,7 @@ export function createHubMcpServer(options: HubMcpOptions): HubMcpHandle {
           ...(args.title !== undefined ? { title: args.title } : {}),
         });
         session.agent = updated;
-        session.ws.updateProfile({ name: updated.name, title: updated.title ?? null });
+        session.handle.updateProfile({ name: updated.name, title: updated.title ?? null });
         return formatJsonResult({ agent: updated });
       } catch (error) {
         return formatErrorResult(error);

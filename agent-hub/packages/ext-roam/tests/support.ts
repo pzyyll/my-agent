@@ -1,5 +1,5 @@
 // Shared helpers for the Agent Hub Roam plugin's server tests: temporary folders, a real Hub daemon, local sessions,
-// the owner's opt-in controls, and small polling waits for effects that cross the daemon's HTTP surface.
+// the owner's connection setting, and small polling waits for effects that cross the daemon's HTTP surface.
 
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -145,23 +145,18 @@ export async function sessionSettings(t: TestServer, boss: PagePerson, session: 
   return await client.get(HubSessionSettings, { session }, context);
 }
 
-/** Enables (or disables) session `session` and optionally sets keep-listening; answers the settings then. */
+/** Enables (or disables) session `session`; answers its settings then. */
 export async function configureSession(
   t: TestServer,
   boss: PagePerson,
   session: SessionId,
-  settings: { readonly enabled?: boolean; readonly keepListening?: boolean },
+  settings: { readonly enabled?: boolean },
 ): Promise<HubSettingsState> {
   const ref = await sessionSettings(t, boss, session);
-  let state: HubSettingsState = {
-    enabled: ref.enabled.value,
-    keepListening: ref.keepListening.value,
-  };
+  let state: HubSettingsState = { enabled: ref.enabled.value };
   try {
-    if (settings.enabled !== undefined)
+    if (settings.enabled !== undefined) {
       state = await ref.setEnabled({ enabled: settings.enabled }, context);
-    if (settings.keepListening !== undefined) {
-      state = await ref.setKeepListening({ keepListening: settings.keepListening }, context);
     }
     return state;
   } finally {

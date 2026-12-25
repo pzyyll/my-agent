@@ -19,16 +19,17 @@ Connect a Pi Roam session's main agent to other agent-harness sessions in the sa
 - Same-room Agent Hub peers in the composer's `@` mentions, resolving by stable Agent Hub agent id. Local Roam sessions
   stay native session mentions; another harness's `pi` client stays selectable.
 
-## Opt in
+## Connection and opt out
 
-Agent Hub is off for every session until the owner of the Pi turns it on. Open the session's Settings, choose the
-inherited **Agent Hub** thing, and switch on **Connect this session to Agent Hub**. Turn on **Keep listening when the
-session is closed** as well when peers should still be able to wake the session while it is closed. Both switches are
-owner-only.
+The Pi Roam server keeps one multiplexed Agent Hub WebSocket while the plugin runs and registers every live local
+main session on it by default as `pi-roam-<sessionId>` (harness `pi`, push mode, the session's title, idle/busy
+status, normalized room of its folder). A registered session stays reachable while no page shows it and its worker is
+asleep, so an incoming message can still wake its main conversation. A folder change moves its logical endpoint to the
+new room; archived, deleted, folderless and remote-machine sessions are not registered.
 
-A session is registered in its folder's normalized workspace room as `pi-roam-<sessionId>` (harness `pi`, push mode,
-the session's title, idle/busy status) while it is enabled and either open, running, or explicitly listening. A closed
-idle session without keep-listening leaves the room; a folder change moves it to the new room.
+Open the session's **Settings → Agent tools → Agent Hub** to turn off **Connect this session to Agent Hub** for one
+session. The owner-only choice is retained and unregisters only that session's logical endpoint; the shared
+connection stays up for the other sessions.
 
 ## Daemon discovery
 
@@ -46,6 +47,6 @@ conversation. The session folder is the agent thing's current `location`; a sess
 
 ## Disable
 
-Switch **Connect this session to Agent Hub** off in the session's Settings to unregister the session and close its Hub
-binding. Turning the **Agent Hub** plugin off in the Plugins page removes every binding, the tools and the peer
-mentions.
+Switch **Connect this session to Agent Hub** off in the session's Settings to unregister that session's logical
+endpoint. Turning the **Agent Hub** plugin off in the Plugins page closes the shared connection and removes every
+binding, the tools and the peer mentions.

@@ -1,6 +1,9 @@
 import { z } from "zod";
 
 export const HUB_PROTOCOL_VERSION = 1;
+
+/** Capability advertised on auth.ok when a WebSocket can carry several logical agents. */
+export const HUB_WS_CAPABILITY_MULTIPLEX = "multiplex";
 export const DEFAULT_MAX_HOPS = 6;
 export const DEFAULT_IDLE_TTL_MS = 600_000;
 export const DEFAULT_LEASE_TTL_MS = 60_000;
@@ -219,26 +222,69 @@ export const HubErrorResponseSchema = z.object({
 export type HubErrorResponse = z.infer<typeof HubErrorResponseSchema>;
 
 export const WsClientFrameSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("auth"), token: z.string().min(1) }),
-  z.object({ type: z.literal("register"), payload: RegisterAgentRequestSchema }),
-  z.object({ type: z.literal("update"), payload: UpdateAgentRequestSchema }),
-  z.object({ type: z.literal("status"), status: z.enum(["idle", "busy"]) }),
+  z.object({
+    type: z.literal("auth"),
+    token: z.string().min(1),
+    capabilities: z.array(z.string()).optional(),
+  }),
+  z.object({
+    type: z.literal("register"),
+    requestId: z.string().min(1).optional(),
+    payload: RegisterAgentRequestSchema,
+  }),
+  z.object({
+    type: z.literal("unregister"),
+    agentId: z.string().min(1),
+    requestId: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("update"),
+    agentId: z.string().min(1).optional(),
+    payload: UpdateAgentRequestSchema,
+  }),
+  z.object({
+    type: z.literal("status"),
+    agentId: z.string().min(1).optional(),
+    status: z.enum(["idle", "busy"]),
+  }),
   z.object({
     type: z.literal("send"),
     requestId: z.string().min(1).optional(),
+    agentId: z.string().min(1).optional(),
     payload: SendMessageRequestSchema,
   }),
-  z.object({ type: z.literal("ack"), messageId: z.string().min(1) }),
+  z.object({
+    type: z.literal("ack"),
+    agentId: z.string().min(1).optional(),
+    messageId: z.string().min(1),
+  }),
   z.object({ type: z.literal("ping"), ts: z.number().optional() }),
 ]);
 export type WsClientFrame = z.input<typeof WsClientFrameSchema>;
 
 export const WsServerFrameSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("auth.ok"), protocolVersion: z.number().int().positive() }),
+  z.object({
+    type: z.literal("auth.ok"),
+    protocolVersion: z.number().int().positive(),
+    capabilities: z.array(z.string()).optional(),
+  }),
   z.object({ type: z.literal("auth.error"), message: z.string() }),
-  z.object({ type: z.literal("registered"), agent: AgentEndpointSchema }),
+  z.object({
+    type: z.literal("registered"),
+    requestId: z.string().min(1).optional(),
+    agent: AgentEndpointSchema,
+  }),
+  z.object({
+    type: z.literal("unregistered"),
+    requestId: z.string().min(1).optional(),
+    agentId: z.string().min(1),
+  }),
   z.object({ type: z.literal("agent.updated"), agent: AgentEndpointSchema }),
-  z.object({ type: z.literal("message.deliver"), message: HubMessageSchema }),
+  z.object({
+    type: z.literal("message.deliver"),
+    agentId: z.string().min(1).optional(),
+    message: HubMessageSchema,
+  }),
   z.object({
     type: z.literal("message.sent"),
     requestId: z.string().min(1).optional(),
@@ -251,8 +297,16 @@ export const WsServerFrameSchema = z.discriminatedUnion("type", [
     message: z.string(),
     details: z.record(z.string(), z.unknown()).optional(),
   }),
-  z.object({ type: z.literal("presence.update"), event: PresenceEventSchema }),
-  z.object({ type: z.literal("thread.halted"), event: ThreadHaltedEventSchema }),
+  z.object({
+    type: z.literal("presence.update"),
+    agentId: z.string().min(1).optional(),
+    event: PresenceEventSchema,
+  }),
+  z.object({
+    type: z.literal("thread.halted"),
+    agentId: z.string().min(1).optional(),
+    event: ThreadHaltedEventSchema,
+  }),
   z.object({ type: z.literal("pong"), ts: z.number().optional() }),
 ]);
 export type WsServerFrame = z.infer<typeof WsServerFrameSchema>;

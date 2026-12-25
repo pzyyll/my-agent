@@ -1,7 +1,8 @@
-// Session registration on the server: an enabled, open local session appears in its Hub room; disabled, archived,
-// folderless, unauthorised and remote cases stay out; title and busy status follow the session; a folder change
-// re-registers in the new room; keep-listening keeps a closed session bound; a daemon restart re-registers the
-// binding and refreshes stale HTTP credentials; disabling, archive, removal and shutdown unregister.
+// Session registration on the server: every enabled local session appears in its Hub room on the shared
+// connection and stays reachable without an open page; disabled, archived, folderless, unauthorised and remote
+// cases stay out; title and busy status follow the session; a folder change re-registers in the new room; a daemon
+// restart re-registers the endpoint and refreshes stale HTTP credentials; disabling, archive, removal and shutdown
+// unregister.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -96,42 +97,28 @@ async function moveLocation(
   }, context);
 }
 
-test("a closed session listens by default and leaves when keep-listening is turned off", async () => {
+test("a local session registers by default and stays bound without an open page", async () => {
   const dir = workspaceDir();
   const { session, room } = await freshSession("Worker", dir);
   const agentId = `pi-roam-${session}`;
   const client = await t.client(boss, context);
   try {
-    assert.deepEqual(await configureSession(t, boss, session, {}), {
-      enabled: true,
-      keepListening: true,
-    });
-    // Closed and idle still registers: keep-listening is on by default.
-    await waitFor(() => findOnlineAgent(daemon, room, agentId), "default listening registration");
-    await configureSession(t, boss, session, { keepListening: false });
-    await waitFor(
-      async () => ((await findOnlineAgent(daemon, room, agentId)) === undefined ? true : undefined),
-      "unregister after keep-listening is turned off",
+    assert.deepEqual(await configureSession(t, boss, session, {}), { enabled: true });
+    const agent = await waitFor(
+      () => findOnlineAgent(daemon, room, agentId),
+      "default registration",
     );
+    assert.equal(agent.harness, "pi");
+    assert.equal(agent.deliveryMode, "push");
+    assert.equal(agent.title, "Worker");
+    assert.equal(agent.room, room);
+    assert.equal(agent.status, "idle");
+    assert.deepEqual(agent.capabilities, ["code", "push"]);
+    // A page showing and then leaving the session does not change the server-held endpoint.
     const presence = await client.get(SessionPresence, { session }, context);
-    try {
-      const agent = await waitFor(
-        () => findOnlineAgent(daemon, room, agentId),
-        "session registration",
-      );
-      assert.equal(agent.harness, "pi");
-      assert.equal(agent.deliveryMode, "push");
-      assert.equal(agent.title, "Worker");
-      assert.equal(agent.room, room);
-      assert.equal(agent.status, "idle");
-      assert.deepEqual(agent.capabilities, ["code", "push"]);
-    } finally {
-      presence.release();
-    }
-    await waitFor(
-      async () => ((await findOnlineAgent(daemon, room, agentId)) === undefined ? true : undefined),
-      "unregister after close",
-    );
+    presence.release();
+    await settle(700);
+    assert.notEqual(await findOnlineAgent(daemon, room, agentId), undefined);
   } finally {
     await configureSession(t, boss, session, { enabled: false });
   }
@@ -155,39 +142,12 @@ test("a disabled session stays out even while open, and enabling while open regi
   }
 });
 
-test("keep-listening keeps a closed session bound until disabled", async () => {
-  const dir = workspaceDir();
-  const { session, room } = await freshSession("Listening", dir);
-  const agentId = `pi-roam-${session}`;
-  const client = await t.client(boss, context);
-  try {
-    await configureSession(t, boss, session, { keepListening: true });
-    const agent = await waitFor(
-      () => findOnlineAgent(daemon, room, agentId),
-      "listening registration",
-    );
-    assert.equal(agent.title, "Listening");
-    // Opening and closing the session changes nothing while explicitly listening.
-    const presence = await client.get(SessionPresence, { session }, context);
-    presence.release();
-    await settle(700);
-    assert.notEqual(await findOnlineAgent(daemon, room, agentId), undefined);
-    await configureSession(t, boss, session, { enabled: false });
-    await waitFor(
-      async () => ((await findOnlineAgent(daemon, room, agentId)) === undefined ? true : undefined),
-      "unregister after disable",
-    );
-  } finally {
-    await configureSession(t, boss, session, { enabled: false });
-  }
-});
-
 test("an archived session is unregistered", async () => {
   const dir = workspaceDir();
   const { session, room } = await freshSession("Archived", dir);
   const agentId = `pi-roam-${session}`;
   try {
-    await configureSession(t, boss, session, { enabled: true, keepListening: true });
+    await configureSession(t, boss, session, { enabled: true });
     await waitFor(() => findOnlineAgent(daemon, room, agentId), "registration before archive");
     await store.setArchived(
       { parent: store.pi, workspace: session as never, archived: true },
@@ -209,7 +169,7 @@ test("a folder change moves the binding to the new room, and a folderless sessio
   const agentId = `pi-roam-${session}`;
   const nextRoom = normalizeRoomId(second);
   try {
-    await configureSession(t, boss, session, { enabled: true, keepListening: true });
+    await configureSession(t, boss, session, { enabled: true });
     await waitFor(() => findOnlineAgent(daemon, room, agentId), "registration in the first folder");
     await moveLocation(session, agentThing, { machine: deviceId, folder: second });
     await waitFor(
@@ -238,9 +198,8 @@ test("a session on another machine is not eligible", () => {
   assert.equal(isLocalLocation(snapshot.location, "this-machine"), false);
   assert.equal(
     shouldBind({
-      settings: { session: "s1" as never, enabled: true, keepListening: true },
+      settings: { session: "s1" as never, enabled: true },
       snapshot,
-      open: true,
       thisDevice: "this-machine",
     }),
     false,
@@ -252,7 +211,7 @@ test("title and busy status follow the session", async () => {
   const { session, room } = await freshSession("Before", dir);
   const agentId = `pi-roam-${session}`;
   try {
-    await configureSession(t, boss, session, { enabled: true, keepListening: true });
+    await configureSession(t, boss, session, { enabled: true });
     const first = await waitFor(
       () => findOnlineAgent(daemon, room, agentId),
       "initial registration",
@@ -365,7 +324,7 @@ test("closing the Pi unregisters its sessions from the room", async () => {
   );
   const room = normalizeRoomId(dir);
   const agentId = `pi-roam-${session}`;
-  await configureSession(other, otherBoss, session, { enabled: true, keepListening: true });
+  await configureSession(other, otherBoss, session, { enabled: true });
   await waitFor(() => findOnlineAgent(daemon, room, agentId), "registration before shutdown");
   await other.close(context);
   await waitFor(

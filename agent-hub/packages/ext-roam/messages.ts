@@ -1,4 +1,4 @@
-// The plugin's texts people read: the tools kind's Settings page and the per-session opt-in controls.
+// The plugin's texts people read: the tools kind's Settings page and the per-session connection control.
 
 import { roamHubPlugin } from "./plugin.ts";
 
@@ -18,9 +18,6 @@ export const messages = roamHubPlugin.messages({
     toolClaim: "List, claim or release files",
     enable: "Connect this session to Agent Hub",
     enableLine: "Allow peers in this workspace room to send messages to this session's main agent.",
-    keepListening: "Keep listening when the session is closed",
-    keepListeningLine:
-      "Stay in the room while the session is closed, so a peer's message can still wake it.",
     ownerOnly: "Only the owner of this Pi can change Agent Hub settings.",
     peerMention: "Agent Hub peer",
     peerGroupTitle: "Agent Hub peers",

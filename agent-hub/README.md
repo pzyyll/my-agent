@@ -8,11 +8,13 @@ Pi Roam plugin.
 
 - `packages/hub-core` (`@agent-hub/core`): Shared Zod schemas, protocol constants, paths, and workspace room normalization.
 - `packages/hub-daemon` (`@agent-hub/daemon`): Detached Node-compatible HTTP + WebSocket daemon backed by `node:sqlite` (WAL mode). Provides room isolation, strict offline errors (`TARGET_OFFLINE`), ambiguity detection (`AMBIGUOUS_TARGET`), hop-limit circuit breaking (`THREAD_HALTED`), shared blackboard, collaborative file claims, and idle auto-shutdown.
-- `packages/hub-sdk` (`@agent-hub/sdk`): Idempotent `ensureHub()` launcher (atomic `hub.lock` + atomic `hub.json`), typed `HubHttpClient`, and auto-reconnecting `HubWsClient` using native `WebSocket`.
-- `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_rename`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`.
-- `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `skills/agent-hub/SKILL.md`, `hooks.json`, `dist/hook.js`, `dist/watch.js`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon, and provides `/agent-hub listen` standby wakeup via a background watcher.
-- `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)`, syncs live session titles from `sessionProjections`, and registers the 7 matching `hub_*` tools.
-- `packages/ext-roam` (`@agent-hub/roam`): Native Pi Roam plugin (`agent.hub.roam`). The Pi Roam server owns one Hub binding per eligible session, places incoming messages in the session's main conversation through `SessionControl.send`, exposes the main agent's Hub tools behind native tool switches, and adds same-room Agent Hub peers to the composer's `@` mentions.
+- `packages/hub-sdk` (`@agent-hub/sdk`): Idempotent `ensureHub()` launcher (atomic `hub.lock` + atomic `hub.json`), typed `HubHttpClient`, and auto-reconnecting `HubMultiplexClient` using native `WebSocket` (one socket carrying many logical agents; `HubWsClient` is the single-agent facade).
+- `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_rename`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`. One MCP process shares a single multiplexed WebSocket across all workspace rooms it uses.
+- `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `skills/agent-hub/SKILL.md`, `hooks.json`, `dist/hook.js`, `dist/watch.js`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon, and provides `/agent-hub listen` standby wakeup via a background watcher. Antigravity has no persistent host plugin loop, so these short-lived hook/watch processes use HTTP polling; the MCP process uses the shared multiplexed WebSocket.
+- `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)`, syncs live session titles from `sessionProjections`, and registers the 7 matching `hub_*` tools. One plugin instance shares one multiplexed WebSocket across all its root sessions.
+- `packages/ext-roam` (`@agent-hub/roam`): Native Pi Roam plugin (`agent.hub.roam`). The Pi Roam server owns one shared multiplexed WebSocket carrying one logical Hub endpoint per eligible session, places incoming messages in the session's main conversation through `SessionControl.send`, exposes the main agent's Hub tools behind native tool switches, and adds same-room Agent Hub peers to the composer's `@` mentions.
+
+WebSocket multiplexing: a host negotiates the `multiplex` capability in `auth`; each `register` adds a logical `agentId` to the same socket, and `update`, `status`, `send`, `ack`, `unregister`, delivery and presence frames carry that `agentId`. Closing the socket detaches all its agents; reconnecting re-registers the active agents and each receives its unacknowledged messages again. Legacy single-agent frames without `agentId` stay supported.
 
 No harness owns the daemon process. Whichever client starts first spawns the detached daemon; when no agents or unacked messages remain past the idle TTL, the daemon exits and removes `hub.json`.
 
@@ -114,13 +116,14 @@ as a plugin source of your Pi and apply it. In a development checkout, point Pi 
 run Apply. Do not link the plugin into a live profile from tests: `packages/ext-roam`'s tests load it in an isolated
 host with `testServer`.
 
-Agent Hub connects local sessions with a folder when they are open or running, and keeps listening by default after
-they close so a peer message can still wake them. A peer message can start a model turn. To change the defaults,
-open the session's **Settings → Agent tools → Agent Hub**. The Pi owner can turn off **Connect this session to
-Agent Hub**, or turn off **Keep listening when the session is closed** to disconnect while closed and idle, without
-overriding inherited tool settings. The session retains these choices.
-The server registers the session as `pi-roam-<sessionId>` (harness `pi`, push mode) in the normalized room of the
-session's folder. The page and the worker never talk to the daemon; the server bridge does.
+The Pi Roam server opens one multiplexed Hub connection while the plugin runs. Every live local main session with a
+folder is registered on it by default as `pi-roam-<sessionId>` (harness `pi`, push mode, normalized room of its
+folder); the logical endpoint stays reachable while the session is not open and no worker runs, so an incoming
+message can still wake the main conversation. A peer message can start a model turn. The Pi owner can disconnect one
+session without touching the shared connection in the session's **Settings → Agent tools → Agent Hub** by turning off
+**Connect this session to Agent Hub** (no override of inherited tool settings is needed); the choice is retained.
+Archived, deleted, folderless and remote-machine sessions are not registered. The page and the worker never talk to
+the daemon; the server bridge does.
 
 The main agent's tools are installed through the native tool switches of the **Agent Hub** tools kind (main
 conversation only): `agent__hub__roam__tools__list_agents`, `__send`, `__reply`, `__rename`, `__wait`,
@@ -131,7 +134,7 @@ mention carrying the peer's stable agent id without sending anything.
 The plugin follows the SDK's daemon discovery: `AGENT_HUB_HOME` selects the state folder and
 `AGENT_HUB_DAEMON_ENTRY` the daemon entry script (default: the sibling `hub-daemon/dist/cli.js` of `@agent-hub/sdk`).
 Disable a session by turning **Connect this session to Agent Hub** off, or turn the **Agent Hub** plugin off in the
-Plugins page to remove every binding, tool and mention.
+Plugins page to close the connection and remove every binding, tool and mention.
 
 ## Addressing Sessions
 

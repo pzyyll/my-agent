@@ -3,7 +3,7 @@
 // loaded from the same package by the page stand-ins in web.test.tsx.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
   builtInPlugin,
@@ -14,8 +14,22 @@ import {
   type TestServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import type { DaemonHandle } from "../../hub-daemon/src/index.ts";
 import { HubSessionSettings } from "../contract.ts";
-import { context, ROOT } from "./support.ts";
+import { context, removeDir, ROOT, startTestHub, tempDir } from "./support.ts";
+
+let hubHome: string;
+let daemon: DaemonHandle;
+
+before(async () => {
+  hubHome = tempDir("roam-hub-plugin-home-");
+  daemon = await startTestHub(hubHome);
+});
+
+after(async () => {
+  await daemon?.close();
+  removeDir(hubHome);
+});
 
 test("the Roam plugin loader discovers the package and serves its server facet", async () => {
   const t: TestServer = await testServer({ plugins: [ROOT], leaveOut: ["ssh"] }, context);
@@ -31,7 +45,6 @@ test("the Roam plugin loader discovers the package and serves its server facet",
     try {
       // The contract is served by the loaded server facet: a session without a row reads as enabled.
       assert.equal(ref.enabled.value, true);
-      assert.equal(ref.keepListening.value, true);
     } finally {
       ref.release();
     }

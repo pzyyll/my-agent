@@ -117,20 +117,15 @@ export function ownAgentRow(rows: readonly ThingListRow[]): ThingListRow | undef
   );
 }
 
-/**
- * Whether a session with `settings`, `snapshot` and `thisDevice` should hold a Hub binding now: enabled, a main local
- * session folder, and either open (a person has it), running, or explicitly listening while closed.
- */
+/** Whether a session with `settings`, `snapshot` and `thisDevice` should hold a Hub endpoint now. */
 export function shouldBind(input: {
   readonly settings: HubSettingsRow | undefined;
   readonly snapshot: HubSessionSnapshot | undefined;
-  readonly open: boolean;
   readonly thisDevice: string;
 }): boolean {
-  const { settings, snapshot, open, thisDevice } = input;
+  const { settings, snapshot, thisDevice } = input;
   if (settings?.enabled === false || snapshot === undefined) return false;
-  if (!isLocalLocation(snapshot.location, thisDevice)) return false;
-  return open || snapshot.running || (settings?.keepListening ?? true);
+  return isLocalLocation(snapshot.location, thisDevice);
 }
 
 /** The session a workspace id names, when it is a session: `sessionOf` for callers that already know. */

@@ -26,7 +26,6 @@ import {
 import {
   HUB_DESCRIPTION,
   HUB_SWITCHES,
-  HubBroker,
   HubPeer,
   HubPeerMention,
   HubPeers,
@@ -129,8 +128,6 @@ export function peerMentionWorker(
 export default defineFacet((host, self) => {
   // The section reads the session's settings (which conversation is main): a registry is read from an object's self.
   contribute(host, roamHubPlugin.id("guidance"), (part) => {
-    // Let the server discover running sessions without an open page.
-    part.get(HubBroker, {});
     const settings = part.registry(SessionSettings);
     part.contribute(HarnessPlugins, [
       defineExtension({ name: roamHubPlugin.id("agent"), sections: [hubSection(settings)] }),

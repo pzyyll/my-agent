@@ -8,6 +8,7 @@ import {
   DEFAULT_IDLE_TTL_MS,
   DEFAULT_LEASE_TTL_MS,
   HUB_PROTOCOL_VERSION,
+  HUB_WS_CAPABILITY_MULTIPLEX,
   HeartbeatRequestSchema,
   PatchBlackboardRequestSchema,
   RegisterAgentRequestSchema,
@@ -382,17 +383,43 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
   wss.on("connection", (ws) => {
     sockets.add(ws);
     let authenticated = false;
-    let boundAgentId: string | undefined;
+    let multiplex = false;
+    const owned = new Map<string, PushSink>();
 
-    const sink: PushSink = {
-      deliver: (message) => sendWs(ws, { type: "message.deliver", message }),
-      presence: (event) => sendWs(ws, { type: "presence.update", event }),
-      threadHalted: (event) => sendWs(ws, { type: "thread.halted", event }),
+    const send = (frame: WsServerFrame) => sendWs(ws, frame);
+    const sinkFor = (agentId: string): PushSink => ({
+      deliver: (message) => send({ type: "message.deliver", agentId, message }),
+      presence: (event) => send({ type: "presence.update", agentId, event }),
+      threadHalted: (event) => send({ type: "thread.halted", agentId, event }),
+    });
+    const agentFor = (requested: string | undefined): string | undefined => {
+      if (requested !== undefined) {
+        if (!owned.has(requested)) {
+          throw new HubError(
+            "AGENT_NOT_FOUND",
+            404,
+            `Agent "${requested}" is not registered on this connection.`,
+          );
+        }
+        return requested;
+      }
+      if (owned.size === 1) return [...owned.keys()][0];
+      if (owned.size === 0 && !multiplex) return undefined;
+      throw new HubError(
+        "INVALID_REQUEST",
+        400,
+        "agentId is required on a multiplexed WebSocket connection.",
+      );
     };
+    const authOk = () => ({
+      type: "auth.ok" as const,
+      protocolVersion: HUB_PROTOCOL_VERSION,
+      ...(multiplex ? { capabilities: [HUB_WS_CAPABILITY_MULTIPLEX] } : {}),
+    });
 
     const authTimer = setTimeout(() => {
       if (!authenticated) {
-        sendWs(ws, { type: "auth.error", message: "Authentication timeout" });
+        send({ type: "auth.error", message: "Authentication timeout" });
         ws.close(4001, "Authentication timeout");
       }
     }, WS_AUTH_TIMEOUT_MS);
@@ -402,7 +429,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
       try {
         parsedJson = JSON.parse(String(rawData));
       } catch {
-        sendWs(ws, {
+        send({
           type: "message.error",
           code: "INVALID_REQUEST",
           message: "Invalid JSON frame.",
@@ -412,7 +439,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
 
       const frameResult = WsClientFrameSchema.safeParse(parsedJson);
       if (!frameResult.success) {
-        sendWs(ws, {
+        send({
           type: "message.error",
           code: "INVALID_REQUEST",
           message: frameResult.error.issues.map((i) => i.message).join("; "),
@@ -423,62 +450,103 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
 
       if (!authenticated) {
         if (frame.type !== "auth" || !tokensEqual(frame.token, token)) {
-          sendWs(ws, { type: "auth.error", message: "Invalid authorization token" });
+          send({ type: "auth.error", message: "Invalid authorization token" });
           ws.close(4001, "Unauthorized");
           return;
         }
         authenticated = true;
+        multiplex = frame.capabilities?.includes(HUB_WS_CAPABILITY_MULTIPLEX) === true;
         clearTimeout(authTimer);
-        sendWs(ws, { type: "auth.ok", protocolVersion: HUB_PROTOCOL_VERSION });
+        send(authOk());
         return;
       }
 
       try {
         switch (frame.type) {
           case "auth":
-            sendWs(ws, { type: "auth.ok", protocolVersion: HUB_PROTOCOL_VERSION });
+            send(authOk());
             break;
           case "ping":
-            sendWs(ws, {
+            send({
               type: "pong",
               ...(frame.ts !== undefined ? { ts: frame.ts } : {}),
             });
             break;
           case "register": {
-            if (boundAgentId) {
-              service.detachPushSink(boundAgentId, sink);
+            if (!multiplex) {
+              for (const [agentId, sink] of owned) service.detachPushSink(agentId, sink);
+              owned.clear();
+            } else if (frame.payload.agentId !== undefined) {
+              const previous = owned.get(frame.payload.agentId);
+              if (previous !== undefined) {
+                service.detachPushSink(frame.payload.agentId, previous);
+                owned.delete(frame.payload.agentId);
+              }
             }
             const agent = service.registerAgent(frame.payload);
-            boundAgentId = agent.agentId;
+            const sink = sinkFor(agent.agentId);
+            owned.set(agent.agentId, sink);
             idleSince = null;
-            sendWs(ws, { type: "registered", agent });
+            send({
+              type: "registered",
+              ...(frame.requestId !== undefined ? { requestId: frame.requestId } : {}),
+              agent,
+            });
             service.attachPushSink(agent.agentId, sink);
             break;
           }
-          case "update":
-            if (boundAgentId) {
-              const agent = service.updateAgent(boundAgentId, frame.payload);
-              sendWs(ws, { type: "agent.updated", agent });
+          case "unregister": {
+            const sink = owned.get(frame.agentId);
+            if (sink !== undefined) {
+              service.detachPushSink(frame.agentId, sink);
+              owned.delete(frame.agentId);
+              idleSince = null;
+            }
+            send({
+              type: "unregistered",
+              ...(frame.requestId !== undefined ? { requestId: frame.requestId } : {}),
+              agentId: frame.agentId,
+            });
+            break;
+          }
+          case "update": {
+            const agentId = agentFor(frame.agentId);
+            if (agentId !== undefined) {
+              const agent = service.updateAgent(agentId, frame.payload);
+              send({ type: "agent.updated", agent });
             }
             break;
-          case "status":
-            if (boundAgentId) {
-              service.heartbeat(boundAgentId, frame.status);
+          }
+          case "status": {
+            const agentId = agentFor(frame.agentId);
+            if (agentId !== undefined) {
+              service.heartbeat(agentId, frame.status);
               idleSince = null;
             }
             break;
+          }
           case "send": {
             try {
+              const senderId = agentFor(
+                frame.agentId ?? (multiplex ? undefined : frame.payload.fromAgentId),
+              );
+              if (senderId === undefined || frame.payload.fromAgentId !== senderId) {
+                throw new HubError(
+                  "INVALID_REQUEST",
+                  400,
+                  "fromAgentId must match the sending connection's agent.",
+                );
+              }
               const message = service.sendMessage(frame.payload);
               idleSince = null;
-              sendWs(ws, {
+              send({
                 type: "message.sent",
                 ...(frame.requestId !== undefined ? { requestId: frame.requestId } : {}),
                 message,
               });
             } catch (error) {
               if (error instanceof HubError) {
-                sendWs(ws, {
+                send({
                   type: "message.error",
                   ...(frame.requestId !== undefined ? { requestId: frame.requestId } : {}),
                   code: error.code,
@@ -486,7 +554,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
                   ...(error.details !== undefined ? { details: error.details } : {}),
                 });
               } else {
-                sendWs(ws, {
+                send({
                   type: "message.error",
                   ...(frame.requestId !== undefined ? { requestId: frame.requestId } : {}),
                   code: "INTERNAL_ERROR",
@@ -496,12 +564,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
             }
             break;
           }
-          case "ack":
-            service.ackMessage(frame.messageId);
+          case "ack": {
+            const agentId = agentFor(frame.agentId);
+            if (agentId !== undefined || !multiplex) service.ackMessage(frame.messageId);
             break;
+          }
         }
       } catch (error) {
-        sendWs(ws, {
+        send({
           type: "message.error",
           code: error instanceof HubError ? error.code : "INTERNAL_ERROR",
           message: error instanceof Error ? error.message : String(error),
@@ -512,12 +582,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
     ws.on("close", () => {
       clearTimeout(authTimer);
       sockets.delete(ws);
-      if (boundAgentId && !closing) {
-        service.detachPushSink(boundAgentId, sink);
+      if (!closing) {
+        for (const [agentId, sink] of owned) service.detachPushSink(agentId, sink);
       }
+      owned.clear();
     });
   });
-
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(requestedPort, host, () => resolve());

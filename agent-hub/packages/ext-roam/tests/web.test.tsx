@@ -76,13 +76,9 @@ test(
                 HubSessionSettings,
                 (_params, _principal, _admitted, self) => ({
                   enabled: enabled.watch(self),
-                  keepListening: standInValue(false).watch(self),
                   setEnabled: async ({ enabled: on }) => {
                     enabled.set(on);
-                    return { enabled: on, keepListening: false };
-                  },
-                  setKeepListening: async () => {
-                    throw Error("unexpected");
+                    return { enabled: on };
                   },
                 }),
                 { admit: (_p, _caller, self) => self.derive([], () => allow({})) },

@@ -16,13 +16,13 @@ import { HubSessionSettings } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** The settings read from the session's controls. */
-const READ = ["enabled", "keepListening"] as const;
+const READ = ["enabled"] as const;
 /** What the part reads of the place it is shown at. */
 const INFO = ["info"] as const;
 
 /**
- * The per-session Agent Hub switches, drawn as the Settings part's last rows (`switchesPage`'s `more`): only where
- * the face is opened at a session (nothing on a place's or Pi's own face).
+ * The per-session Agent Hub connection switch, drawn as the Settings part's last row (`switchesPage`'s `more`): only
+ * where the face is opened at a session (nothing on a place's or Pi's own face).
  */
 export function SessionHubControls({ workspace }: ThingSettingsProps) {
   const { t } = useMessages(messages);
@@ -56,7 +56,7 @@ function SessionSwitches({ session }: { readonly session: SessionId }) {
     );
   }
   if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
-  const { enabled, keepListening } = hold.held.data;
+  const { enabled } = hold.held.data;
   return (
     <>
       <RowList>
@@ -70,19 +70,6 @@ function SessionSwitches({ session }: { readonly session: SessionId }) {
             edit === undefined
               ? undefined
               : (on) => void action.overlap((ctx) => edit.setEnabled({ enabled: on }, ctx))
-          }
-        />
-        <SwitchRow
-          checked={keepListening}
-          data={{ "data-agent-hub-keep-listening": "" }}
-          disabled={action.pending}
-          description={t("keepListeningLine")}
-          label={t("keepListening")}
-          onChange={
-            edit === undefined
-              ? undefined
-              : (on) =>
-                  void action.overlap((ctx) => edit.setKeepListening({ keepListening: on }, ctx))
           }
         />
       </RowList>

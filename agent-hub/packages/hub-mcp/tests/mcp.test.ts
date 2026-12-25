@@ -188,4 +188,37 @@ describe("hub-mcp", () => {
     });
     expect(releaseRes.isError).toBeFalsy();
   });
+
+  test("uses one shared WebSocket across workspace rooms in the MCP process", async () => {
+    const { workspace, client, peerHttp } = await setup();
+    const secondWorkspace = mkdtempSync(path.join(tmpdir(), "hub-mcp-ws2-"));
+    tempDirs.push(secondWorkspace);
+    const NativeWebSocket = globalThis.WebSocket;
+    let sockets = 0;
+    globalThis.WebSocket = class extends NativeWebSocket {
+      constructor(...args: ConstructorParameters<typeof NativeWebSocket>) {
+        super(...args);
+        sockets += 1;
+      }
+    } as typeof WebSocket;
+    try {
+      const firstRes = await client.callTool({
+        name: "hub_list_agents",
+        arguments: { workspace },
+      });
+      expect(firstRes.isError).toBeFalsy();
+      const secondRes = await client.callTool({
+        name: "hub_list_agents",
+        arguments: { workspace: secondWorkspace },
+      });
+      expect(secondRes.isError).toBeFalsy();
+      expect(sockets).toBe(1);
+      const firstAgents = await peerHttp.listAgents(workspace);
+      const secondAgents = await peerHttp.listAgents(secondWorkspace);
+      expect(firstAgents.some((a) => a.harness === "agy" && a.status !== "offline")).toBe(true);
+      expect(secondAgents.some((a) => a.harness === "agy" && a.status !== "offline")).toBe(true);
+    } finally {
+      globalThis.WebSocket = NativeWebSocket;
+    }
+  });
 });

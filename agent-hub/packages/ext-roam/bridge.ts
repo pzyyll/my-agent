@@ -1,8 +1,9 @@
-// The server-side Hub bridge: one Hub binding per eligible Roam session, owned for the server's life (never by a
-// session's worker). It registers the session in its room, keeps its title and busy status in step, places incoming
-// messages in the session's main conversation through SessionControl, and acknowledges a message only after Roam
-// accepted that placement. Hub HTTP calls refresh their client from the current SDK connection, so a daemon restart
-// with a new port or token needs no re-registration from callers.
+// The server-side Hub bridge: one shared multiplexed WebSocket for the whole Pi Roam server, carrying one logical
+// Agent Hub endpoint per eligible Roam session. The server owns the connection for its life (never a session's
+// worker); it registers each session in its room, keeps its title and busy status in step, places incoming messages
+// in the main conversation through SessionControl, and acknowledges only after Roam accepted that placement. Hub
+// HTTP calls refresh their client from the current SDK connection, so a daemon restart with a new port or token
+// needs no re-registration from callers.
 
 import type { AgentEndpoint, HubMessage } from "@agent-hub/core";
 import {
@@ -10,7 +11,8 @@ import {
   type HubConnectionInfo,
   HubClientError,
   HubHttpClient,
-  HubWsClient,
+  HubMultiplexClient,
+  type HubMultiplexAgent,
 } from "@agent-hub/sdk";
 import { BACKGROUND_CONTEXT, invalid, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
@@ -33,18 +35,17 @@ export type RoamHubBridgeOptions = {
   readonly warn?: (message: string) => void;
 };
 
-/** One session's live Hub binding. */
+/** One session's logical Hub endpoint on the server's shared connection. */
 export type RoamHubBinding = {
   readonly session: SessionId;
   readonly hubAgentId: string;
   readonly room: string;
-  readonly ws: HubWsClient;
+  readonly agent: HubMultiplexAgent;
   endpoint: AgentEndpoint;
   /** The workspace title last pushed to the Hub (a hub_rename title stands until the workspace title changes). */
   lastWorkspaceTitle: string | undefined;
   status: "idle" | "busy";
   readonly seen: Set<string>;
-  http: { readonly key: string; readonly client: HubHttpClient } | undefined;
   closed: boolean;
 };
 
@@ -61,6 +62,8 @@ export class RoamHubBridge {
   readonly #connecting = new Map<SessionId, Promise<RoamHubBinding>>();
   /** Message placements under way, by Hub message id: push and wait share one call (no double placement). */
   readonly #deliveries = new Map<string, Promise<void>>();
+  #client: HubMultiplexClient | undefined;
+  #http: { readonly key: string; readonly client: HubHttpClient } | undefined;
   #runtime: RuntimeRef | undefined;
   #disposed = false;
   #kick: (() => void) | undefined;
@@ -117,10 +120,13 @@ export class RoamHubBridge {
     };
   }
 
-  /**
-   * Makes sure `session` has a binding in `room` (opening one, or replacing a binding to another room). Returns the
-   * binding once its WebSocket registered. Serialized per session.
-   */
+  #ensureClient(): HubMultiplexClient {
+    if (this.#client === undefined) {
+      this.#client = new HubMultiplexClient(this.#hubOptions());
+    }
+    return this.#client;
+  }
+
   async ensureBinding(
     session: SessionId,
     profile: { readonly room: string; readonly title?: string },
@@ -152,18 +158,18 @@ export class RoamHubBridge {
   ): Promise<RoamHubBinding> {
     const hubAgentId = roamAgentId(session);
     const title = profile.title?.trim();
-    const options = {
-      ...this.#hubOptions(),
+    const client = this.#ensureClient();
+    const agent = await client.register({
       registration: {
         agentId: hubAgentId,
         room: profile.room,
         name: this.#options.agentName ?? "pi-roam",
         ...(title !== undefined && title.length > 0 ? { title } : {}),
-        harness: "pi" as const,
-        deliveryMode: "push" as const,
+        harness: "pi",
+        deliveryMode: "push",
         capabilities: ["code", "push"],
       },
-      onMessage: (message: HubMessage) => {
+      onMessage: (message) => {
         void this.deliverMessage(session, message).catch((error: unknown) => {
           const detail = error instanceof Error ? error.message : String(error);
           this.warn(
@@ -171,34 +177,67 @@ export class RoamHubBridge {
           );
         });
       },
-    };
-    const ws = new HubWsClient(options);
-    const endpoint = await ws.connect();
+    });
     if (this.#disposed) {
       try {
-        await ws.close();
+        await agent.unregister();
       } catch {
-        // Best-effort close of a binding opened during disposal.
+        // Best-effort unregister of a binding opened during disposal.
       }
       throw new Error("agent-hub: the bridge is disposed");
     }
+    const endpoint = agent.endpoint;
+    if (endpoint === undefined) throw new Error("agent-hub: the Hub did not return an endpoint.");
     const binding: RoamHubBinding = {
       session,
-      hubAgentId,
+      hubAgentId: endpoint.agentId,
       room: profile.room,
-      ws,
+      agent,
       endpoint,
       lastWorkspaceTitle: title !== undefined && title.length > 0 ? title : undefined,
       status: "idle",
       seen: new Set(),
-      http: undefined,
       closed: false,
     };
     this.#bindings.set(session, binding);
     return binding;
   }
 
-  /** Closes `session`'s binding: unregisters it from the room and closes its WebSocket. Safe to repeat. */
+  #clientFor(connection: HubConnectionInfo): HubHttpClient {
+    const key = `${connection.baseUrl}\n${connection.metadata.token}`;
+    if (this.#http?.key !== key) {
+      this.#http = {
+        key,
+        client: new HubHttpClient({
+          baseUrl: connection.baseUrl,
+          token: connection.metadata.token,
+        }),
+      };
+    }
+    return this.#http.client;
+  }
+
+  async #withHttp<T>(
+    _binding: RoamHubBinding,
+    fn: (http: HubHttpClient) => Promise<T>,
+  ): Promise<T> {
+    const connection = this.#client?.hubConnection ?? (await ensureHub(this.#hubOptions()));
+    const client = this.#clientFor(connection);
+    try {
+      return await fn(client);
+    } catch (error) {
+      if (!isStaleConnection(error)) throw error;
+      const refreshed = await ensureHub(this.#hubOptions());
+      return await fn(this.#clientFor(refreshed));
+    }
+  }
+
+  /** Runs a Hub HTTP call as `session`'s binding, refreshing stale credentials once. */
+  async http<T>(session: SessionId, fn: (http: HubHttpClient) => Promise<T>): Promise<T> {
+    return this.#withHttp(this.requireBinding(session), fn);
+  }
+
+  /** Closes `session`'s logical binding without closing the shared server connection. Safe to repeat. */
   async stop(session: SessionId): Promise<void> {
     const inflight = this.#connecting.get(session);
     if (inflight !== undefined) {
@@ -213,22 +252,21 @@ export class RoamHubBridge {
     this.#bindings.delete(session);
     binding.closed = true;
     try {
-      await this.#withHttp(binding, (http) => http.unregisterAgent(binding.hubAgentId));
+      await binding.agent.unregister();
     } catch {
-      // Best-effort unregister; closing the socket also marks the agent offline.
-    }
-    try {
-      await binding.ws.close();
-    } catch {
-      // Best-effort close.
+      // Best-effort unregister; a connection close also marks every agent on it offline.
     }
   }
 
-  /** Stops every binding; the bridge is unusable afterwards. */
+  /** Stops every binding and closes the shared connection; the bridge is unusable afterwards. */
   async dispose(): Promise<void> {
     this.#disposed = true;
     const sessions = new Set<SessionId>([...this.#bindings.keys(), ...this.#connecting.keys()]);
     await Promise.all([...sessions].map((session) => this.stop(session)));
+    const client = this.#client;
+    this.#client = undefined;
+    this.#http = undefined;
+    await client?.close();
   }
 
   /** Pushes `title` to the Hub when the workspace title differs from the one last pushed. */
@@ -239,7 +277,7 @@ export class RoamHubBridge {
     const next = normalized.length > 0 ? normalized : undefined;
     if (binding.lastWorkspaceTitle === next) return;
     binding.lastWorkspaceTitle = next;
-    binding.ws.updateProfile({ title: next ?? null });
+    binding.agent.updateProfile({ title: next ?? null });
     const endpoint: AgentEndpoint = { ...binding.endpoint };
     if (next !== undefined) endpoint.title = next;
     else delete endpoint.title;
@@ -253,51 +291,13 @@ export class RoamHubBridge {
     const status = busy ? "busy" : "idle";
     if (binding.status === status) return;
     binding.status = status;
-    binding.ws.setStatus(status);
+    binding.agent.setStatus(status);
   }
 
   /** Records an endpoint the Hub returned for this binding (a rename or list refresh). */
   syncEndpoint(session: SessionId, endpoint: AgentEndpoint): void {
     const binding = this.#bindings.get(session);
     if (binding !== undefined) binding.endpoint = endpoint;
-  }
-
-  /** Runs `fn` with an HTTP client for `binding`, refreshing it from the SDK's current connection when it changed. */
-  async #withHttp<T>(binding: RoamHubBinding, fn: (http: HubHttpClient) => Promise<T>): Promise<T> {
-    let client: HubHttpClient;
-    const connection = binding.ws.hubConnection;
-    if (connection !== undefined) {
-      client = this.#clientFor(binding, connection);
-    } else {
-      client = this.#clientFor(binding, await ensureHub(this.#hubOptions()));
-    }
-    try {
-      return await fn(client);
-    } catch (error) {
-      if (!isStaleConnection(error)) throw error;
-      const refreshed = await ensureHub(this.#hubOptions());
-      return await fn(this.#clientFor(binding, refreshed));
-    }
-  }
-
-  /** The HTTP client of `binding` at `connection`, kept while its address and token stay the same. */
-  #clientFor(binding: RoamHubBinding, connection: HubConnectionInfo): HubHttpClient {
-    const key = `${connection.baseUrl}\n${connection.metadata.token}`;
-    if (binding.http?.key !== key) {
-      binding.http = {
-        key,
-        client: new HubHttpClient({
-          baseUrl: connection.baseUrl,
-          token: connection.metadata.token,
-        }),
-      };
-    }
-    return binding.http.client;
-  }
-
-  /** Runs a Hub HTTP call as `session`'s binding, refreshing stale credentials once. */
-  async http<T>(session: SessionId, fn: (http: HubHttpClient) => Promise<T>): Promise<T> {
-    return this.#withHttp(this.requireBinding(session), fn);
   }
 
   /** Looks up the binding for a direct call from server code (no refusal): `undefined` when not bound. */
@@ -319,7 +319,7 @@ export class RoamHubBridge {
           if (oldest !== undefined) binding.seen.delete(oldest);
         }
       }
-      await this.#ack(binding, id);
+      binding.agent.ack(id);
     })().finally(() => {
       if (this.#deliveries.get(id) === task) this.#deliveries.delete(id);
     });
@@ -348,20 +348,10 @@ export class RoamHubBridge {
       );
     }, BACKGROUND_CONTEXT);
   }
-
-  /** Acknowledges a placed message; a failure is logged and left for the Hub's redelivery (placement is idempotent). */
-  async #ack(binding: RoamHubBinding, messageId: string): Promise<void> {
-    try {
-      await this.#withHttp(binding, (http) => http.ackMessage(messageId));
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      this.warn(`agent-hub: could not acknowledge message ${messageId}: ${detail}`);
-    }
-  }
 }
 
 /** The bridge's public shape for callers that only need Hub calls (broker, tests). */
 export type BridgeLike = Pick<
   RoamHubBridge,
-  "requireBinding" | "bindingOf" | "http" | "deliverMessage" | "syncEndpoint" | "warn"
+  "requireBinding" | "bindingOf" | "deliverMessage" | "syncEndpoint" | "warn"
 >;

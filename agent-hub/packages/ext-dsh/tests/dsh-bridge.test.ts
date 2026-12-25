@@ -351,4 +351,81 @@ describe("agy <-> hub-daemon <-> ext-dsh end-to-end", () => {
     expect(offlineIsError).toBe(true);
     expect(offlineText).toContain("TARGET_OFFLINE");
   });
+
+  test("carries several dsh sessions over one shared WebSocket", async () => {
+    const hubHome = mkdtempSync(path.join(tmpdir(), "hub-e2e-shared-home-"));
+    const workspace = mkdtempSync(path.join(tmpdir(), "hub-e2e-shared-ws-"));
+    tempDirs.push(hubHome, workspace);
+    const daemon: DaemonHandle = await startDaemon({ hubHome, writeMetadata: true });
+    cleanups.push(() => daemon.close());
+
+    const NativeWebSocket = globalThis.WebSocket;
+    let sockets = 0;
+    globalThis.WebSocket = class extends NativeWebSocket {
+      constructor(...args: ConstructorParameters<typeof NativeWebSocket>) {
+        super(...args);
+        sockets += 1;
+      }
+    } as typeof WebSocket;
+
+    const first = createFakeAgent("session-dsh-a", workspace);
+    const second = createFakeAgent("session-dsh-b", workspace);
+    const fakeDsh = createFakeDshContext([first.agent, second.agent], {
+      "session-dsh-a": "First session",
+      "session-dsh-b": "Second session",
+    });
+    try {
+      apply(fakeDsh.ctx, { hubHome, agentName: "dsh" });
+      cleanups.push(() => fakeDsh.dispose());
+      const list = async () => {
+        const res = await fetch(
+          `${daemon.baseUrl}/v1/rooms/agents?room=${encodeURIComponent(workspace)}`,
+          {
+            headers: { Authorization: `Bearer ${daemon.token}` },
+          },
+        );
+        const body = (await res.json()) as {
+          agents: Array<{ agentId: string; status: string; title?: string }>;
+        };
+        return body.agents;
+      };
+      let bothOnline = false;
+      const readyDeadline = Date.now() + 3_000;
+      while (Date.now() < readyDeadline) {
+        const agents = await list();
+        const online = agents.filter(
+          (a) => a.agentId.startsWith("dsh-session-dsh-") && a.status !== "offline",
+        );
+        if (
+          online.length === 2 &&
+          online.some((a) => a.title === "First session") &&
+          online.some((a) => a.title === "Second session")
+        ) {
+          bothOnline = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(bothOnline).toBe(true);
+      expect(sockets).toBe(1);
+      fakeDsh.removeAgent(first.agent.id);
+      await fakeDsh.emit("agent/disposed", { agent: first.agent });
+      let secondOnline = false;
+      const deadline = Date.now() + 3_000;
+      while (Date.now() < deadline) {
+        const agents = await list();
+        const a = agents.find((agent) => agent.agentId === "dsh-session-dsh-a");
+        const b = agents.find((agent) => agent.agentId === "dsh-session-dsh-b");
+        if (a?.status === "offline" && b?.status !== "offline") {
+          secondOnline = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(secondOnline).toBe(true);
+      expect(sockets).toBe(1);
+    } finally {
+      globalThis.WebSocket = NativeWebSocket;
+    }
+  });
 });

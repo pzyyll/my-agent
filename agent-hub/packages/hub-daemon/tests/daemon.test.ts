@@ -580,4 +580,135 @@ describe("hub-daemon", () => {
     expect(existsSync(metaPath)).toBe(false);
     daemons.pop();
   });
+
+  test("multiplexes several logical agents over one WebSocket with routed delivery, status and unregister", async () => {
+    const { daemon } = await makeDaemon();
+    const client = await openWsClient(daemon);
+    const agy = await registerPullAgent(daemon, { room: "f:/repo", harness: "agy" });
+    const sendFrame = (frame: unknown) => client.ws.send(JSON.stringify(frame));
+    try {
+      sendFrame({ type: "auth", token: daemon.token, capabilities: ["multiplex"] });
+      const auth = await client.waitForFrame((f) => f.type === "auth.ok");
+      expect(auth.type === "auth.ok" ? auth.capabilities : undefined).toContain("multiplex");
+
+      sendFrame({
+        type: "register",
+        requestId: "reg-a",
+        payload: {
+          agentId: "shared-a",
+          room: "f:/repo",
+          name: "alpha",
+          harness: "dsh",
+          deliveryMode: "push",
+        },
+      });
+      const regA = await client.waitForFrame(
+        (f) => f.type === "registered" && f.requestId === "reg-a",
+      );
+      expect(regA.type === "registered" ? regA.agent.agentId : undefined).toBe("shared-a");
+      sendFrame({
+        type: "register",
+        requestId: "reg-b",
+        payload: {
+          agentId: "shared-b",
+          room: "f:/repo",
+          name: "beta",
+          harness: "pi",
+          deliveryMode: "push",
+        },
+      });
+      await client.waitForFrame((f) => f.type === "registered" && f.requestId === "reg-b");
+
+      let online = daemon.service.listRoomAgents("f:/repo").filter((a) => a.status !== "offline");
+      expect(online.map((a) => a.agentId).sort()).toEqual(
+        [agy.agentId, "shared-a", "shared-b"].sort(),
+      );
+
+      const sentA = await fetch(`${daemon.baseUrl}/v1/messages`, {
+        method: "POST",
+        headers: authHeaders(daemon.token),
+        body: JSON.stringify({
+          fromAgentId: agy.agentId,
+          to: "shared-a",
+          summary: "For alpha",
+          body: "Only alpha gets this.",
+        }),
+      });
+      expect(sentA.status).toBe(201);
+      const bodyA = (await sentA.json()) as { message: HubMessage };
+      const deliveredA = await client.waitForFrame(
+        (f) => f.type === "message.deliver" && f.message.messageId === bodyA.message.messageId,
+      );
+      expect(deliveredA.type === "message.deliver" ? deliveredA.agentId : undefined).toBe(
+        "shared-a",
+      );
+
+      const sentB = await fetch(`${daemon.baseUrl}/v1/messages`, {
+        method: "POST",
+        headers: authHeaders(daemon.token),
+        body: JSON.stringify({
+          fromAgentId: agy.agentId,
+          to: "shared-b",
+          summary: "For beta",
+          body: "Only beta gets this.",
+        }),
+      });
+      expect(sentB.status).toBe(201);
+      const bodyB = (await sentB.json()) as { message: HubMessage };
+      const deliveredB = await client.waitForFrame(
+        (f) => f.type === "message.deliver" && f.message.messageId === bodyB.message.messageId,
+      );
+      expect(deliveredB.type === "message.deliver" ? deliveredB.agentId : undefined).toBe(
+        "shared-b",
+      );
+
+      sendFrame({ type: "status", agentId: "shared-a", status: "busy" });
+      sendFrame({
+        type: "update",
+        agentId: "shared-b",
+        payload: { title: "Beta title" },
+      });
+      await client.waitForFrame(
+        (f) => f.type === "agent.updated" && f.agent.agentId === "shared-b",
+      );
+      online = daemon.service.listRoomAgents("f:/repo").filter((a) => a.status !== "offline");
+      expect(online.find((a) => a.agentId === "shared-a")?.status).toBe("busy");
+      expect(online.find((a) => a.agentId === "shared-a")?.title).toBeUndefined();
+      expect(online.find((a) => a.agentId === "shared-b")?.title).toBe("Beta title");
+      expect(online.find((a) => a.agentId === "shared-b")?.status).toBe("idle");
+
+      sendFrame({ type: "ack", agentId: "shared-a", messageId: bodyA.message.messageId });
+      const deadline = Date.now() + 1_500;
+      while (
+        daemon.service
+          .listInbox("shared-a", { unackedOnly: true })
+          .some((m) => m.messageId === bodyA.message.messageId)
+      ) {
+        if (Date.now() > deadline) throw new Error("Timed out waiting for routed ack");
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(
+        daemon.service
+          .listInbox("shared-b", { unackedOnly: true })
+          .some((m) => m.messageId === bodyB.message.messageId),
+      ).toBe(true);
+
+      sendFrame({ type: "unregister", agentId: "shared-a", requestId: "unreg-a" });
+      await client.waitForFrame((f) => f.type === "unregistered" && f.requestId === "unreg-a");
+      online = daemon.service.listRoomAgents("f:/repo").filter((a) => a.status !== "offline");
+      expect(online.map((a) => a.agentId).sort()).toEqual([agy.agentId, "shared-b"].sort());
+
+      sendFrame({ type: "update", agentId: "shared-a", payload: { title: "Not owned" } });
+      await client.waitForFrame((f) => f.type === "message.error" && f.code === "AGENT_NOT_FOUND");
+
+      const closed = new Promise<void>((resolve) => client.ws.once("close", () => resolve()));
+      client.ws.close();
+      await closed;
+      await new Promise((r) => setTimeout(r, 30));
+      online = daemon.service.listRoomAgents("f:/repo").filter((a) => a.status !== "offline");
+      expect(online.map((a) => a.agentId)).toEqual([agy.agentId]);
+    } finally {
+      client.ws.close();
+    }
+  });
 });

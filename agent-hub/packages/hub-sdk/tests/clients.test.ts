@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HubMessage } from "@agent-hub/core";
 import { startDaemon, type DaemonHandle } from "../../hub-daemon/src/index.ts";
-import { HubClientError, HubHttpClient, HubWsClient } from "../src/index.ts";
+import { HubClientError, HubHttpClient, HubMultiplexClient, HubWsClient } from "../src/index.ts";
 
 const tempDirs: string[] = [];
 const daemons: DaemonHandle[] = [];
@@ -111,5 +111,109 @@ describe("HubHttpClient and HubWsClient", () => {
     } finally {
       await ws.close();
     }
+  });
+
+  test("multiplexes several logical agents over one client with routed delivery and independent unregister", async () => {
+    const { dir, daemon } = await makeDaemon();
+    const http = new HubHttpClient({ baseUrl: daemon.baseUrl, token: daemon.token });
+    const sender = await http.registerAgent({
+      room: "f:/repo",
+      harness: "agy",
+      name: "sender",
+      deliveryMode: "pull",
+    });
+    const NativeWebSocket = globalThis.WebSocket;
+    let sockets = 0;
+    globalThis.WebSocket = class extends NativeWebSocket {
+      constructor(...args: ConstructorParameters<typeof NativeWebSocket>) {
+        super(...args);
+        sockets += 1;
+      }
+    } as typeof WebSocket;
+    const client = new HubMultiplexClient({ hubHome: dir });
+    const received: Array<{ agentId: string; messageId: string }> = [];
+    try {
+      const first = await client.register({
+        registration: {
+          agentId: "shared-first",
+          room: "f:/repo",
+          name: "first",
+          harness: "dsh",
+          deliveryMode: "push",
+        },
+        onMessage: (message, agent) => {
+          received.push({ agentId: agent.agentId ?? "", messageId: message.messageId });
+          agent.ack(message.messageId);
+        },
+      });
+      const second = await client.register({
+        registration: {
+          agentId: "shared-second",
+          room: "f:/repo",
+          name: "second",
+          harness: "pi",
+          deliveryMode: "push",
+        },
+        onMessage: (message, agent) => {
+          received.push({ agentId: agent.agentId ?? "", messageId: message.messageId });
+          agent.ack(message.messageId);
+        },
+      });
+      expect(sockets).toBe(1);
+      first.setStatus("busy");
+      second.updateProfile({ title: "Second title" });
+      const listed = await http.listAgents("f:/repo");
+      expect(listed.find((a) => a.agentId === "shared-first")?.status).toBe("busy");
+      expect(listed.find((a) => a.agentId === "shared-second")?.title).toBe("Second title");
+
+      const toFirst = await http.sendMessage({
+        fromAgentId: sender.agentId,
+        to: "shared-first",
+        summary: "For first",
+        body: "First only.",
+      });
+      const toSecond = await http.sendMessage({
+        fromAgentId: sender.agentId,
+        to: "shared-second",
+        summary: "For second",
+        body: "Second only.",
+      });
+      const deadline = Date.now() + 2_000;
+      while (received.length < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(received).toEqual(
+        expect.arrayContaining([
+          { agentId: "shared-first", messageId: toFirst.messageId },
+          { agentId: "shared-second", messageId: toSecond.messageId },
+        ]),
+      );
+
+      await first.unregister();
+      const afterUnregister = await http.listAgents("f:/repo");
+      expect(afterUnregister.find((a) => a.agentId === "shared-first")?.status).toBe("offline");
+      expect(afterUnregister.find((a) => a.agentId === "shared-second")?.status).not.toBe(
+        "offline",
+      );
+      const third = await http.sendMessage({
+        fromAgentId: sender.agentId,
+        to: "shared-second",
+        summary: "Still there",
+        body: "Second remains reachable.",
+      });
+      const secondDeadline = Date.now() + 2_000;
+      while (
+        !received.some((entry) => entry.messageId === third.messageId) &&
+        Date.now() < secondDeadline
+      ) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(received.some((entry) => entry.messageId === third.messageId)).toBe(true);
+    } finally {
+      await client.close();
+      globalThis.WebSocket = NativeWebSocket;
+    }
+    const afterClose = await http.listAgents("f:/repo");
+    expect(afterClose.find((a) => a.agentId === "shared-second")?.status).toBe("offline");
   });
 });

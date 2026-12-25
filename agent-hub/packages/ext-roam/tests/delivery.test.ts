@@ -26,6 +26,7 @@ import { roamHubPlugin } from "../plugin.ts";
 import {
   configureSession,
   context,
+  findOnlineAgent,
   hubApi,
   makeLocalSession,
   removeDir,
@@ -104,7 +105,7 @@ async function preparedSession(name: string, dir: string, script: readonly strin
       listed.release();
     }
   }, context);
-  await configureSession(t, boss, made.session, { enabled: true, keepListening: true });
+  await configureSession(t, boss, made.session, { enabled: true });
   const room = normalizeRoomId(dir);
   await waitFor(async () => {
     const agent = (await hubApi(daemon).listAgents(room)).find(
@@ -398,7 +399,10 @@ test("a bridge keeps a message unacknowledged when placement fails, then places 
     assert.equal(await acked(agentId, sent.messageId), false);
     fake.state.fail = false;
     await bridge.deliverMessage(session, sent);
-    assert.equal(await acked(agentId, sent.messageId), true);
+    await waitFor(
+      async () => ((await acked(agentId, sent.messageId)) ? true : undefined),
+      "acknowledgement after retry",
+    );
     // One accepted placement: the failed attempt placed nothing, the retry placed once.
     const messageId = (fake.calls[0] as { requestId: string }).requestId;
     assert.equal(messageId, sent.messageId);
@@ -426,23 +430,15 @@ test("a lost ACK is replayed without a second placement", async () => {
   const api = hubApi(daemon);
   await api.register({ agentId: "dsh-ack", room, name: "dsh", harness: "dsh" });
   const fake = standInControl();
-  const warnings: string[] = [];
-  const bridge = new RoamHubBridge({ warn: (line) => warnings.push(line) });
+  const bridge = new RoamHubBridge();
   bridge.attachRuntime(fake.runtime as never);
   try {
     const binding = await bridge.ensureBinding(session, { room, title: "Bridge Ack" });
-    // Populate the binding's HTTP client, then make its acknowledgement fail: the first ACK is lost.
-    await bridge.http(session, (http) => http.listAgents(room));
-    const real = binding.http;
-    assert.ok(real !== undefined);
-    binding.http = {
-      key: real.key,
-      client: {
-        ...real.client,
-        ackMessage: async () => {
-          throw new TypeError("ack lost");
-        },
-      } as never,
+    const agent = binding.agent;
+    const realAck = agent.ack.bind(agent);
+    let dropAck = true;
+    agent.ack = (messageId: string) => {
+      if (!dropAck) realAck(messageId);
     };
     const sent = await api.send({
       fromAgentId: "dsh-ack",
@@ -451,18 +447,62 @@ test("a lost ACK is replayed without a second placement", async () => {
       summary: "Ack me",
       body: "Body.",
     });
-    await waitFor(
-      async () => (warnings.length > 0 ? true : undefined),
-      "lost acknowledgement warning",
-    );
+    await waitFor(async () => ((await fake.calls.length) === 1 ? true : undefined), "placement");
     assert.equal(await acked(agentId, sent.messageId), false);
     assert.equal(fake.calls.length, 1);
-    // Redelivery: the acknowledgement goes through; the message is not placed again.
-    binding.http = undefined;
+    // Redelivery with ACK working: the message is not placed again, only acknowledged.
+    dropAck = false;
     await bridge.deliverMessage(session, sent);
-    assert.equal(await acked(agentId, sent.messageId), true);
+    await waitFor(
+      async () => ((await acked(agentId, sent.messageId)) ? true : undefined),
+      "acknowledgement after redelivery",
+    );
     assert.equal(fake.calls.length, 1);
   } finally {
     await bridge.dispose();
+  }
+});
+
+test("one bridge carries several sessions over one WebSocket", async () => {
+  const dir = workspaceDir();
+  const room = normalizeRoomId(dir);
+  const sessionA = "bridge-shared-a" as SessionId;
+  const sessionB = "bridge-shared-b" as SessionId;
+  const NativeWebSocket = globalThis.WebSocket;
+  let sockets = 0;
+  globalThis.WebSocket = class extends NativeWebSocket {
+    constructor(...args: ConstructorParameters<typeof NativeWebSocket>) {
+      super(...args);
+      sockets += 1;
+    }
+  } as typeof WebSocket;
+  const fake = standInControl();
+  const bridge = new RoamHubBridge({ warn: () => {} });
+  bridge.attachRuntime(fake.runtime as never);
+  try {
+    await bridge.ensureBinding(sessionA, { room, title: "Shared A" });
+    await bridge.ensureBinding(sessionB, { room, title: "Shared B" });
+    assert.equal(sockets, 1);
+    await waitFor(
+      async () =>
+        (await findOnlineAgent(daemon, room, `pi-roam-${sessionA}`)) &&
+        (await findOnlineAgent(daemon, room, `pi-roam-${sessionB}`))
+          ? true
+          : undefined,
+      "two logical agents online",
+    );
+    await bridge.stop(sessionA);
+    await waitFor(
+      async () =>
+        (await findOnlineAgent(daemon, room, `pi-roam-${sessionA}`)) === undefined &&
+        (await findOnlineAgent(daemon, room, `pi-roam-${sessionB}`)) !== undefined
+          ? true
+          : undefined,
+      "one logical agent removed while the other stays online",
+    );
+    assert.equal(sockets, 1);
+  } finally {
+    await bridge.dispose();
+    globalThis.WebSocket = NativeWebSocket;
   }
 });

@@ -36,13 +36,13 @@ export const HUB_SWITCHES = [
 export const HubToolsKind = roamHubPlugin.thing("tools", toolSwitches(HUB_SWITCHES, "Agent Hub"));
 
 /** A per-session opt-in row: whether Agent Hub is on for the session, and whether it stays listening when closed. */
-export const HubSettingsRow = obj({ session: SessionId, enabled: bool(), keepListening: bool() });
+export const HubSettingsRow = obj({ session: SessionId, enabled: bool() });
 
 /** A per-session opt-in row (see HubSettingsRow). */
 export type HubSettingsRow = Static<typeof HubSettingsRow>;
 
 /** The settings of one session as its controls show them. */
-export const HubSettingsState = obj({ enabled: bool(), keepListening: bool() });
+export const HubSettingsState = obj({ enabled: bool() });
 
 /** The settings of one session (see HubSettingsState). */
 export type HubSettingsState = Static<typeof HubSettingsState>;
@@ -169,7 +169,6 @@ export const HubStore = roamHubPlugin.local("store", {
     read: method(obj({ session: SessionId }), union([HubSettingsRow, nul()])),
     list: method(obj({}), arr(HubSettingsRow)),
     setEnabled: method(obj({ session: SessionId, enabled: bool() }), HubSettingsRow),
-    setKeepListening: method(obj({ session: SessionId, keepListening: bool() }), HubSettingsRow),
     forget: method(obj({ session: SessionId })),
   },
 });
@@ -180,10 +179,9 @@ export const HubSessionSettings = roamHubPlugin.remote("settings", {
   params: { session: SessionId },
   hostAddress: () => Server(),
   admission: obj({}),
-  state: { enabled: bool(), keepListening: bool() },
+  state: { enabled: bool() },
   methods: {
     setEnabled: method(obj({ enabled: bool() }), HubSettingsState),
-    setKeepListening: method(obj({ keepListening: bool() }), HubSettingsState),
   },
 });
 
