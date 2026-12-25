@@ -9,7 +9,7 @@ This MVP wires Antigravity (`agy`) via MCP and DeepSeek Harness (`dsh`) via a na
 - `packages/hub-daemon` (`@agent-hub/daemon`): Detached Node-compatible HTTP + WebSocket daemon backed by `node:sqlite` (WAL mode). Provides room isolation, strict offline errors (`TARGET_OFFLINE`), ambiguity detection (`AMBIGUOUS_TARGET`), hop-limit circuit breaking (`THREAD_HALTED`), shared blackboard, collaborative file claims, and idle auto-shutdown.
 - `packages/hub-sdk` (`@agent-hub/sdk`): Idempotent `ensureHub()` launcher (atomic `hub.lock` + atomic `hub.json`), typed `HubHttpClient`, and auto-reconnecting `HubWsClient` using native `WebSocket`.
 - `packages/hub-mcp` (`@agent-hub/mcp`): Stdio MCP server exposing `hub_list_agents`, `hub_rename`, `hub_send`, `hub_reply`, `hub_wait`, `hub_blackboard`, and `hub_claim`.
-- `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `rules/AGENTS.md`, `hooks.json`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon.
+- `packages/ext-agy` (`@agent-hub/agy`): Antigravity plugin bundle (`plugin.json`, `mcp_config.json`, `skills/agent-hub/SKILL.md`, `hooks.json`, and `assets/logo.svg`). Runs `PreInvocation` and `Stop` hooks to inject unread hub messages without spawning a daemon.
 - `packages/ext-dsh` (`@agent-hub/dsh`): Native DeepSeek Harness Cordis plugin that pushes incoming messages into root sessions via `agent.followup(...)`, syncs live session titles from `sessionProjections`, and registers the 7 matching `hub_*` tools.
 
 No harness owns the daemon process. Whichever client starts first spawns the detached daemon; when no agents or unacked messages remain past the idle TTL, the daemon exits and removes `hub.json`.
@@ -55,8 +55,7 @@ The plugin bundles:
 
 - `plugin.json` and `assets/logo.svg`: Plugin metadata for the Antigravity Plugins page.
 - `mcp_config.json`: Launches `packages/hub-mcp/dist/cli.js --harness agy --name agy` while the plugin is enabled.
-- `skills/agent-hub/SKILL.md`: Adds the `/agent-hub` slash command to list and interactively pick an online peer session.
-- `rules/AGENTS.md`: Routing rules for delegating work, handling `TARGET_OFFLINE` / `AMBIGUOUS_TARGET`, replying via `hub_reply`, and claiming shared files.
+- `skills/agent-hub/SKILL.md`: Adds the `/agent-hub` session picker and on-demand coordination rules (zero always-on rule context load).
 - `hooks.json`: `PreInvocation` (only when `invocationNum == 0`) and `Stop` (only when `continuationActive == false` and `terminationReason == "NO_TOOL_CALL"`) hooks running `node ./dist/hook.js` to check the workspace inbox and inject unread messages.
 
 Antigravity plugins cannot run persistent in-process push loops, so hooks only poll when a turn starts or finishes. If you prefer standalone MCP without plugin rules or hooks, add `agent-hub` directly to `~/.gemini/config/mcp_config.json` instead.
