@@ -1,6 +1,6 @@
 [tools]
 bun = "1.5.0"
-node = "24.22.3"
+node = "26.15.1"
 
 [tasks.install]
 description = "Install workspace dependencies"
@@ -31,8 +31,12 @@ description = "Run all tests after building dist bundles"
 depends = ["build"]
 run = "bun run test"
 
+[tasks."check:roam"]
+description = "Run Pi Roam plugin checks and ext-roam tests"
+run = "bun run check:roam"
+
 [tasks.check]
-description = "Run format check, lint, typecheck, build, and tests"
+description = "Run format check, lint, typecheck, build, tests, and check:roam"
 run = "bun run check"
 
 [tasks.daemon]

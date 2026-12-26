@@ -22,7 +22,7 @@ No harness owns the daemon process. Whichever client starts first spawns the det
 
 Run from `agent-hub/`.
 
-With `mise` (pins `bun 1.5.0` and `node 24.22.3` to match the `dsh` runtime):
+With `mise` (pins `bun 1.5.0` and `node 26.15.1`, required by `pi-roam` / `check:roam`):
 
 ```bash
 mise trust
