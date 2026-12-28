@@ -13,29 +13,36 @@ import (
 
 // Config is the runtime configuration. Secrets come only from the environment and are never logged.
 type Config struct {
-	Env                         string
-	HTTPAddr                    string
-	DatabaseURL                 string
-	MasterKey                   []byte
-	PublicBaseURL               string
-	LeaseTTL                    time.Duration
-	MaxAttempts                 int
-	RetryBase                   time.Duration
-	RetryMax                    time.Duration
-	ClaimDefaultWait            time.Duration
-	ClaimMaxWait                time.Duration
-	ClaimDefaultLimit           int
-	ClaimMaxLimit               int
-	BodyLimitBytes              int64
-	AcknowledgedRetention       time.Duration
-	GitHubAPIBaseURL            string
-	GitHubToken                 string
-	WatcherPollInterval         time.Duration
-	CleanupInterval             time.Duration
-	ShutdownTimeout             time.Duration
-	LogLevel                    string
-	BootstrapAdminName          string
-	BootstrapAdminKey           string
+	Env                       string
+	HTTPAddr                  string
+	DatabaseURL               string
+	MasterKey                 []byte
+	PublicBaseURL             string
+	LeaseTTL                  time.Duration
+	MaxAttempts               int
+	RetryBase                 time.Duration
+	RetryMax                  time.Duration
+	ClaimDefaultWait          time.Duration
+	ClaimMaxWait              time.Duration
+	ClaimDefaultLimit         int
+	ClaimMaxLimit             int
+	BodyLimitBytes            int64
+	AcknowledgedRetention     time.Duration
+	GitHubAPIBaseURL          string
+	GitHubToken               string
+	WatcherPollInterval       time.Duration
+	CleanupInterval           time.Duration
+	ShutdownTimeout           time.Duration
+	LogLevel                  string
+	BootstrapAdminName        string
+	BootstrapAdminKey         string
+	RateLimitEnabled          bool
+	RateLimitGlobalPerMinute  int
+	RateLimitGlobalBurst      int
+	RateLimitAPIPerMinute     int
+	RateLimitAPIBurst         int
+	RateLimitWebhookPerMinute int
+	RateLimitWebhookBurst     int
 }
 
 // Load reads configuration from environment variables prefixed EVENT_CENTER_ (plus an optional .env file).
@@ -73,30 +80,44 @@ func Load() (Config, error) {
 	v.SetDefault("log_level", "info")
 	v.SetDefault("bootstrap_admin_name", "")
 	v.SetDefault("bootstrap_admin_key", "")
+	v.SetDefault("rate_limit_enabled", true)
+	v.SetDefault("rate_limit_global_per_minute", 1200)
+	v.SetDefault("rate_limit_global_burst", 300)
+	v.SetDefault("rate_limit_api_per_minute", 240)
+	v.SetDefault("rate_limit_api_burst", 60)
+	v.SetDefault("rate_limit_webhook_per_minute", 300)
+	v.SetDefault("rate_limit_webhook_burst", 100)
 
 	cfg := Config{
-		Env:                     v.GetString("env"),
-		HTTPAddr:                v.GetString("http_addr"),
-		DatabaseURL:             v.GetString("database_url"),
-		PublicBaseURL:           strings.TrimRight(v.GetString("public_base_url"), "/"),
-		LeaseTTL:                time.Duration(v.GetInt("lease_ttl_seconds")) * time.Second,
-		MaxAttempts:             v.GetInt("max_attempts"),
-		RetryBase:               time.Duration(v.GetInt("retry_base_seconds")) * time.Second,
-		RetryMax:                time.Duration(v.GetInt("retry_max_seconds")) * time.Second,
-		ClaimDefaultWait:        time.Duration(v.GetInt("claim_default_wait_seconds")) * time.Second,
-		ClaimMaxWait:            time.Duration(v.GetInt("claim_max_wait_seconds")) * time.Second,
-		ClaimDefaultLimit:       v.GetInt("claim_default_limit"),
-		ClaimMaxLimit:           v.GetInt("claim_max_limit"),
-		BodyLimitBytes:          int64(v.GetInt("body_limit_bytes")),
-		AcknowledgedRetention:   time.Duration(v.GetInt("acknowledged_retention_days")) * 24 * time.Hour,
-		GitHubAPIBaseURL:        strings.TrimRight(v.GetString("github_api_base_url"), "/"),
-		GitHubToken:             v.GetString("github_token"),
-		WatcherPollInterval:     time.Duration(v.GetInt("watcher_poll_interval_seconds")) * time.Second,
-		CleanupInterval:         time.Duration(v.GetInt("cleanup_interval_seconds")) * time.Second,
-		ShutdownTimeout:         time.Duration(v.GetInt("shutdown_timeout_seconds")) * time.Second,
-		LogLevel:                v.GetString("log_level"),
-		BootstrapAdminName:      v.GetString("bootstrap_admin_name"),
-		BootstrapAdminKey:       v.GetString("bootstrap_admin_key"),
+		Env:                       v.GetString("env"),
+		HTTPAddr:                  v.GetString("http_addr"),
+		DatabaseURL:               v.GetString("database_url"),
+		PublicBaseURL:             strings.TrimRight(v.GetString("public_base_url"), "/"),
+		LeaseTTL:                  time.Duration(v.GetInt("lease_ttl_seconds")) * time.Second,
+		MaxAttempts:               v.GetInt("max_attempts"),
+		RetryBase:                 time.Duration(v.GetInt("retry_base_seconds")) * time.Second,
+		RetryMax:                  time.Duration(v.GetInt("retry_max_seconds")) * time.Second,
+		ClaimDefaultWait:          time.Duration(v.GetInt("claim_default_wait_seconds")) * time.Second,
+		ClaimMaxWait:              time.Duration(v.GetInt("claim_max_wait_seconds")) * time.Second,
+		ClaimDefaultLimit:         v.GetInt("claim_default_limit"),
+		ClaimMaxLimit:             v.GetInt("claim_max_limit"),
+		BodyLimitBytes:            int64(v.GetInt("body_limit_bytes")),
+		AcknowledgedRetention:     time.Duration(v.GetInt("acknowledged_retention_days")) * 24 * time.Hour,
+		GitHubAPIBaseURL:          strings.TrimRight(v.GetString("github_api_base_url"), "/"),
+		GitHubToken:               v.GetString("github_token"),
+		WatcherPollInterval:       time.Duration(v.GetInt("watcher_poll_interval_seconds")) * time.Second,
+		CleanupInterval:           time.Duration(v.GetInt("cleanup_interval_seconds")) * time.Second,
+		ShutdownTimeout:           time.Duration(v.GetInt("shutdown_timeout_seconds")) * time.Second,
+		LogLevel:                  v.GetString("log_level"),
+		BootstrapAdminName:        v.GetString("bootstrap_admin_name"),
+		BootstrapAdminKey:         v.GetString("bootstrap_admin_key"),
+		RateLimitEnabled:          v.GetBool("rate_limit_enabled"),
+		RateLimitGlobalPerMinute:  v.GetInt("rate_limit_global_per_minute"),
+		RateLimitGlobalBurst:      v.GetInt("rate_limit_global_burst"),
+		RateLimitAPIPerMinute:     v.GetInt("rate_limit_api_per_minute"),
+		RateLimitAPIBurst:         v.GetInt("rate_limit_api_burst"),
+		RateLimitWebhookPerMinute: v.GetInt("rate_limit_webhook_per_minute"),
+		RateLimitWebhookBurst:     v.GetInt("rate_limit_webhook_burst"),
 	}
 	rawKey := v.GetString("master_key")
 	if rawKey == "" {
@@ -112,6 +133,9 @@ func Load() (Config, error) {
 	}
 	if cfg.LeaseTTL <= 0 || cfg.MaxAttempts <= 0 || cfg.RetryBase <= 0 || cfg.RetryMax < cfg.RetryBase {
 		return Config{}, errors.New("invalid lease/retry settings")
+	}
+	if cfg.RateLimitEnabled && (cfg.RateLimitGlobalPerMinute <= 0 || cfg.RateLimitGlobalBurst <= 0 || cfg.RateLimitAPIPerMinute <= 0 || cfg.RateLimitAPIBurst <= 0 || cfg.RateLimitWebhookPerMinute <= 0 || cfg.RateLimitWebhookBurst <= 0) {
+		return Config{}, errors.New("rate limit settings must be positive when enabled")
 	}
 	return cfg, nil
 }

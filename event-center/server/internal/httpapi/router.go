@@ -43,7 +43,10 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		c.Set("server", srv)
 		c.Next()
 	})
+	limiters := newRateLimiters(srv.cfg)
+	r.Use(limiters.globalMiddleware())
 	r.Use(authMiddleware())
+	r.Use(limiters.keyMiddleware())
 	r.Use(managementMiddleware(srv))
 	r.Use(hookBodyMiddleware(srv.cfg.BodyLimitBytes))
 	registerRoutes(r, srv)
@@ -115,35 +118,35 @@ func hookBodyMiddleware(limit int64) gin.HandlerFunc {
 }
 
 var scopeByRoute = map[string]string{
-	"GET /api/v1/sources":                          "sources:read",
-	"POST /api/v1/sources":                         "sources:write",
-	"GET /api/v1/sources/:id":                      "sources:read",
-	"PATCH /api/v1/sources/:id":                    "sources:write",
-	"DELETE /api/v1/sources/:id":                   "sources:write",
-	"GET /api/v1/sources/:id/webhook":              "sources:read",
+	"GET /api/v1/sources":                            "sources:read",
+	"POST /api/v1/sources":                           "sources:write",
+	"GET /api/v1/sources/:id":                        "sources:read",
+	"PATCH /api/v1/sources/:id":                      "sources:write",
+	"DELETE /api/v1/sources/:id":                     "sources:write",
+	"GET /api/v1/sources/:id/webhook":                "sources:read",
 	"POST /api/v1/sources/:id/webhook/rotate-secret": "sources:write",
-	"POST /api/v1/sources/:id/webhook/verify":      "sources:write",
-	"GET /api/v1/sources/:id/watcher":              "sources:read",
-	"PATCH /api/v1/sources/:id/watcher":            "sources:write",
-	"POST /api/v1/sources/:id/watcher/check":       "sources:write",
-	"GET /api/v1/consumers":                        "consumers:read",
-	"POST /api/v1/consumers":                       "consumers:write",
-	"GET /api/v1/consumers/:id":                    "consumers:read",
-	"PATCH /api/v1/consumers/:id":                  "consumers:write",
-	"POST /api/v1/consumers/:id/keys":              "keys:manage",
-	"DELETE /api/v1/keys/:id":                      "keys:manage",
-	"GET /api/v1/subscriptions":                    "subscriptions:read",
-	"POST /api/v1/subscriptions":                   "subscriptions:write",
-	"GET /api/v1/subscriptions/:id":                "subscriptions:read",
-	"PATCH /api/v1/subscriptions/:id":              "subscriptions:write",
-	"DELETE /api/v1/subscriptions/:id":             "subscriptions:write",
-	"GET /api/v1/events":                           "events:read",
-	"GET /api/v1/events/:id":                       "events:read",
-	"GET /api/v1/deliveries":                       "events:read",
-	"POST /api/v1/deliveries/claim":                "deliveries:consume",
-	"POST /api/v1/deliveries/:id/ack":              "deliveries:consume",
-	"POST /api/v1/deliveries/:id/nack":             "deliveries:consume",
-	"POST /api/v1/deliveries/:id/replay":           "deliveries:replay",
+	"POST /api/v1/sources/:id/webhook/verify":        "sources:write",
+	"GET /api/v1/sources/:id/watcher":                "sources:read",
+	"PATCH /api/v1/sources/:id/watcher":              "sources:write",
+	"POST /api/v1/sources/:id/watcher/check":         "sources:write",
+	"GET /api/v1/consumers":                          "consumers:read",
+	"POST /api/v1/consumers":                         "consumers:write",
+	"GET /api/v1/consumers/:id":                      "consumers:read",
+	"PATCH /api/v1/consumers/:id":                    "consumers:write",
+	"POST /api/v1/consumers/:id/keys":                "keys:manage",
+	"DELETE /api/v1/keys/:id":                        "keys:manage",
+	"GET /api/v1/subscriptions":                      "subscriptions:read",
+	"POST /api/v1/subscriptions":                     "subscriptions:write",
+	"GET /api/v1/subscriptions/:id":                  "subscriptions:read",
+	"PATCH /api/v1/subscriptions/:id":                "subscriptions:write",
+	"DELETE /api/v1/subscriptions/:id":               "subscriptions:write",
+	"GET /api/v1/events":                             "events:read",
+	"GET /api/v1/events/:id":                         "events:read",
+	"GET /api/v1/deliveries":                         "events:read",
+	"POST /api/v1/deliveries/claim":                  "deliveries:consume",
+	"POST /api/v1/deliveries/:id/ack":                "deliveries:consume",
+	"POST /api/v1/deliveries/:id/nack":               "deliveries:consume",
+	"POST /api/v1/deliveries/:id/replay":             "deliveries:replay",
 }
 
 func authMiddleware() gin.HandlerFunc {

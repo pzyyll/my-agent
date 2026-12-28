@@ -30,3 +30,16 @@ A River periodic job deletes acknowledged deliveries older than `EVENT_CENTER_AC
 - Alert on repeated `dead_letter` deliveries and on webhook 4xx/5xx responses.
 - Rotate a webhook signing secret with `POST /api/v1/sources/{id}/webhook/rotate-secret`, then update the external sender.
 - Revoke a leaked API key with `DELETE /api/v1/keys/{id}`; revocation is immediate.
+
+## Application rate limits
+
+The Go server limits `/api/v1/*` and `/hooks/*` in process with token buckets from `golang.org/x/time/rate`. Health and readiness endpoints are exempt. Over-limit requests receive HTTP `429`, `Retry-After`, and an RFC 9457 `rate_limited` Problem response.
+
+| Environment variable | Default | Bucket |
+| --- | ---: | --- |
+| `EVENT_CENTER_RATE_LIMIT_ENABLED` | `true` | Set `false` only for tests or when an upstream limiter is proven sufficient |
+| `EVENT_CENTER_RATE_LIMIT_GLOBAL_PER_MINUTE` / `_BURST` | `1200` / `300` | Process-wide backstop for invalid credentials and rotating endpoint ids; also covers valid traffic |
+| `EVENT_CENTER_RATE_LIMIT_API_PER_MINUTE` / `_BURST` | `240` / `60` | Authenticated API-key id, after authentication |
+| `EVENT_CENTER_RATE_LIMIT_WEBHOOK_PER_MINUTE` / `_BURST` | `300` / `100` | Webhook endpoint public id in `/hooks/<id>` |
+
+Per-key buckets are bounded to 4096 entries and idle buckets expire after ten minutes. The limiter does not trust forwarded client-IP headers: behind `nginx-proxy` and Cloudflare those are not reliable bucket identities. Invalid API credentials consume only the global bucket. All values are single-instance, in-memory limits; use Cloudflare/Nginx rate limiting for edge protection and distributed deployments. When enabled, every rate and burst must be positive.
