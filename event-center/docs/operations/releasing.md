@@ -10,6 +10,8 @@ Event Center uses [Release Please](https://github.com/googleapis/release-please)
 - `event-center/adapters/pi-roam/package.json`
 - `event-center/adapters/pi-roam/plugin.json`
 
+After merging a Release PR in a checkout that runs the linked Pi Roam plugin, run `bun install` in `event-center/adapters` to synchronize the workspace version in `bun.lock`, then run `pi-roam apply`. The Docker build does not depend on the Bun lockfile.
+
 `event-center/api/openapi.yaml` keeps its own API contract version. Go dependencies in `go.mod` and `go.sum` are not application versions. The root `release-please-config.json` and `.release-please-manifest.json` scope releases to the `event-center/` path. The manifest starts at `0.1.0`, matching the existing version files.
 
 ## Release flow
