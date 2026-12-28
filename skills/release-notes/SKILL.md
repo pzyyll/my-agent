@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Write concise English user-facing release notes for a PR or release from the previous release tag to final code, with related commit hashes ranked by relevance. Use when asked to summarize a release or PR, draft release notes or a changelog entry, or explain what changed and what users must do since the previous release.
+description: Write user-facing release notes for a PR or release from the previous release tag to final code, with related commit hashes ranked by relevance. Use when asked to summarize a release or PR, draft release notes or a changelog entry, or explain what changed and what users must do since the previous release.
 ---
 
 # Release Notes
