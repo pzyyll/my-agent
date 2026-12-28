@@ -44,6 +44,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 		c.Next()
 	})
 	r.Use(authMiddleware())
+	r.Use(managementMiddleware(srv))
 	r.Use(hookBodyMiddleware(srv.cfg.BodyLimitBytes))
 	registerRoutes(r, srv)
 	return r
