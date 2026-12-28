@@ -95,7 +95,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=Event Center
             org.opencontainers.image.description=Event Center for GitHub webhook events, release monitoring and agent delivery
-            org.opencontainers.image.version=${{ needs.release-please.outputs.version }}
+            org.opencontainers.image.version=${{ inputs.version || needs.release-please.outputs.version }}
 
       - name: Build and push multi-architecture image
         uses: docker/build-push-action@v7
