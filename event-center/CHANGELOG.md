@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.4.0...event-center-v0.5.0) (2026-12-28)
+
+
+### Features
+
+* **event-center:** adopt sqlc-generated PostgreSQL queries with explicit transaction and lease boundaries
+* **event-center:** generate TypeScript SDK and types from OpenAPI with Hey API
+* **event-center:** validate API requests at runtime against the OpenAPI contract with kin-openapi
+
 ## [0.4.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.3.0...event-center-v0.4.0) (2026-12-28)
 
 
