@@ -131,7 +131,7 @@ describe("Event Center rework", () => {
     }) as any;
     const ghFetch = (async (url: string, init: any = {}) => {
       const u = new URL(url); const method = init.method ?? "GET"; calls.push(method + " " + u.pathname);
-      if (method === "POST" && u.pathname === "/repos/acme/repo/hooks") { hookPosts++; ghHook = { id: 77, active: true, config: { url: "https://events.test/hooks/wh_1" } }; return Response.json({ id: 77 }, { status: 201 }); }
+      if (method === "POST" && u.pathname === "/repos/acme/repo/hooks") { hookPosts++; ghHook = { id: 77, active: true, events: ["issues", "pull_request", "release", "ping"], config: { url: "https://events.test/hooks/wh_1" } }; return Response.json({ id: 77 }, { status: 201 }); }
       if (method === "GET" && u.pathname === "/repos/acme/repo/hooks") return Response.json(ghHook ? [ghHook] : []);
       return new Response("not found", { status: 404 });
     }) as any;
@@ -224,6 +224,128 @@ describe("Event Center rework", () => {
     expect(second.subscription.id).toBe("sub-rel-1");
     expect(subPosts).toBe(1);
     expect(subscriptions).toHaveLength(1);
+  });
+
+  test("reused hooks must match URL, active state and requested events; registerEvents is honored and mismatches are pending_repair", async () => {
+    const defaultEvents = ["issues", "pull_request", "release", "ping"];
+    const source = { id: "src-1", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: { github_hook_id: 5 } };
+    const webhook = { source_id: "src-1", url: "https://events.test/hooks/wh_1" };
+    const runCase = async (hook: any, registerEvents?: string[]) => {
+      let registerCalls = 0, patchCalls = 0;
+      const client: any = {
+        async createSource() { throw Object.assign(new (await import("../src/client.ts")).EventCenterError(409, { title: "Conflict" })); },
+        async listSources() { return { items: [{ source: { ...source }, webhook }] }; },
+        async listSubscriptions() { return { items: [] }; },
+        async createSubscription(body: any) { return { id: "sub-1", ...body }; },
+        async getSource() { return { source, webhook }; },
+        async patchSource(id: string, body: any) { patchCalls++; return { source: { ...source, metadata: body.metadata } }; },
+        async rotateWebhookSecret() { throw new Error("must not rotate"); },
+      };
+      const registrar: any = {
+        async list() { return hook ? [hook] : []; },
+        async register(input: any) { registerCalls++; return { id: 99, input }; },
+      };
+      const tools = createAgentTools({ client, registerGitHubWebhook: registrar, consumerId: "cons-1" });
+      const result: any = await tools.events_watch_github_repository({ repository: "acme/repo", register: true, ...(registerEvents ? { registerEvents } : {}) });
+      return { result, registerCalls, patchCalls };
+    };
+    const inactive = await runCase({ id: 5, url: webhook.url, active: false, events: defaultEvents });
+    expect(inactive.result.pending_repair.reason).toContain("github_hook_inactive");
+    expect(inactive.registerCalls).toBe(0);
+    expect(inactive.patchCalls).toBe(0);
+
+    const wrongUrl = await runCase({ id: 5, url: "https://evil.test/hooks/other", active: true, events: defaultEvents });
+    expect(wrongUrl.result.pending_repair.reason).toContain("github_hook_url_mismatch");
+    expect(wrongUrl.registerCalls).toBe(0);
+    expect(wrongUrl.patchCalls).toBe(0);
+
+    const missingEvent = await runCase({ id: 5, url: webhook.url, active: true, events: ["issues"] }, ["issues", "pull_request"]);
+    expect(missingEvent.result.pending_repair.reason).toContain("github_hook_events_mismatch");
+    expect(missingEvent.registerCalls).toBe(0);
+    expect(missingEvent.patchCalls).toBe(0);
+
+    // A matching active hook with all requested events is reused and metadata is kept.
+    const matching = await runCase({ id: 5, url: webhook.url, active: true, events: ["issues", "pull_request", "workflow_run"] }, ["issues", "pull_request"]);
+    expect(matching.result.pending_repair).toBeUndefined();
+    expect(matching.result.registration.id).toBe(5);
+    expect(matching.registerCalls).toBe(0);
+
+    // No existing hook: register receives the caller's registerEvents rather than a fixed default list.
+    let registeredWith: any;
+    const clientNew: any = {
+      async createSource() { return { source: { id: "src-new", metadata: {} }, webhook: { url: "https://events.test/hooks/wh_new" }, webhook_secret: "whsec_NEW" }; },
+      async listSubscriptions() { return { items: [] }; },
+      async createSubscription(body: any) { return { id: "sub-new", ...body }; },
+      async patchSource(id: string, body: any) { return { source: { id, metadata: body.metadata } }; },
+    };
+    const registrarNew: any = { async list() { return []; }, async register(input: any) { registeredWith = input; return { id: 101 }; } };
+    const toolsNew = createAgentTools({ client: clientNew, registerGitHubWebhook: registrarNew, consumerId: "cons-1" });
+    const created: any = await toolsNew.events_watch_github_repository({ repository: "acme/new", register: true, registerEvents: ["issues", "workflow_run"] });
+    expect(created.pending_repair).toBeUndefined();
+    expect(registeredWith.events).toEqual(["issues", "workflow_run"]);
+  });
+
+  test("authorization is enforced before any source, GitHub write, secret rotation or subscription call", async () => {
+    let createCalls = 0, listCalls = 0, registerCalls = 0, rotateCalls = 0, subListCalls = 0, reuseSource = false;
+    const client: any = {
+      async createSource() { createCalls++; if (reuseSource) throw new (await import("../src/client.ts")).EventCenterError(409, { title: "Conflict" }); return { source: { id: "src-x", metadata: {} }, webhook: { url: "https://events.test/hooks/wh_x" }, webhook_secret: "s" }; },
+      async listSources() { listCalls++; return { items: [{ source: { id: "src-x", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: {} }, webhook: { url: "https://events.test/hooks/wh_x" } }] }; },
+      async listSubscriptions() { subListCalls++; return { items: [] }; },
+      async createSubscription() { subListCalls++; return { id: "sub-x" }; },
+      async rotateWebhookSecret() { rotateCalls++; return { secret: "rotated", url: "https://events.test/hooks/wh_x" }; },
+      async patchSource() { throw new Error("must not patch"); },
+    };
+    const registrar: any = { async list() { listCalls++; return []; }, async register() { registerCalls++; return { id: 1 }; } };
+    const deniedTools = createAgentTools({ client, registerGitHubWebhook: registrar, consumerId: "cons", authorize: async (req) => { throw new Error("no approval for " + req.operation); } });
+    await expect(deniedTools.events_watch_github_repository({ repository: "acme/repo", register: true })).rejects.toThrow(/approv|authorized/i);
+    expect([createCalls, listCalls, registerCalls, rotateCalls, subListCalls]).toEqual([0, 0, 0, 0, 0]);
+
+    // Allowing watch + register but NOT rotate_secret must stop before rotating a secret on a reused source.
+    const allowedOps: string[] = ["watch_github_repository", "register_hook"];
+    reuseSource = true;
+    const partialTools = createAgentTools({ client, registerGitHubWebhook: registrar, consumerId: "cons", authorize: async (req) => { if (!allowedOps.includes(req.operation)) throw new Error("operation not approved: " + req.operation); } });
+    await expect(partialTools.events_watch_github_repository({ repository: "acme/repo", register: true })).rejects.toThrow(/not approved|not authorized/);
+    expect(rotateCalls).toBe(0);
+    expect(registerCalls).toBe(0);
+    expect(subListCalls).toBe(0);
+  });
+
+  test("existing disabled or filter-mismatched subscriptions are reported as pending_repair and never overwritten", async () => {
+    const source = { id: "src-sub", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: {} };
+    const webhook = { source_id: "src-sub", url: "https://events.test/hooks/wh_sub" };
+    let createSubCalls = 0, patchSubCalls = 0, patchSourceCalls = 0;
+    let subscription: any = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", enabled: false, filter: { types: ["github.issue.opened", "github.pull_request.opened", "github.pull_request.ready_for_review", "github.pull_request.review_requested"] } };
+    const client: any = {
+      async createSource(body: any) { if (body.kind === "watcher") return { source: { ...source, id: "src-sub", kind: "watcher" } }; return { source, webhook }; },
+      async listSubscriptions() { return { items: [subscription] }; },
+      async createSubscription(body: any) { createSubCalls++; return { id: "sub-new", ...body }; },
+      async patchSubscription() { patchSubCalls++; throw new Error("must not overwrite user subscription"); },
+      async patchSource() { patchSourceCalls++; throw new Error("must not patch"); },
+    };
+    const tools = createAgentTools({ client, consumerId: "cons-1" });
+    const disabled: any = await tools.events_watch_github_repository({ repository: "acme/repo" });
+    expect(disabled.pending_repair.reason).toContain("subscription_disabled");
+    expect(disabled.subscription.id).toBe("sub-existing");
+    expect(disabled.subscription.enabled).toBe(false);
+    expect(createSubCalls).toBe(0);
+    expect(patchSubCalls).toBe(0);
+    const releaseDisabled: any = await tools.events_watch_github_releases({ repository: "acme/repo" });
+    expect(releaseDisabled.pending_repair.reason).toContain("subscription_disabled");
+    expect(releaseDisabled.subscription.enabled).toBe(false);
+    expect(createSubCalls).toBe(0);
+    expect(patchSubCalls).toBe(0);
+
+    subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", enabled: true, filter: { types: ["github.issue.opened"] } };
+    const mismatch: any = await tools.events_watch_github_repository({ repository: "acme/repo" });
+    expect(mismatch.pending_repair.reason).toContain("subscription_filter_mismatch");
+    expect(mismatch.subscription.filter.types).toEqual(["github.issue.opened"]);
+    expect(createSubCalls).toBe(0);
+    expect(patchSubCalls).toBe(0);
+    const releaseMismatch: any = await tools.events_watch_github_releases({ repository: "acme/repo" });
+    expect(releaseMismatch.pending_repair.reason).toContain("subscription_filter_mismatch");
+    expect(createSubCalls).toBe(0);
+    expect(patchSubCalls).toBe(0);
+    expect(patchSourceCalls).toBe(0);
   });
 
 });

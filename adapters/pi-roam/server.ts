@@ -3,12 +3,13 @@
 // transport failures, and leave refused inputs unacknowledged (NACK) for redelivery/recovery.
 import { type Admit, type Admission, allow, contribute, defineFacet, deny, type PiRoamPrincipal, sleep } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from "./contract.ts";
+import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterGrants, EventCenterToolsKind } from "./contract.ts";
 import { eventCenterPlugin } from "./plugin.ts";
-import { EventCenterClient, createAgentTools, createGitHubRegistrar } from "@event-center/sdk";
+import { AuthorizationError, EventCenterClient, createAgentTools, createGitHubRegistrar } from "@event-center/sdk";
 
 type Delivery = {
   delivery_id: string;
@@ -95,8 +96,10 @@ const TOOL_DENY: Admission<Record<string, never>> = deny("event-center: manageme
 const admitWorker: Admit<typeof EventCenterAdmin, PiRoamPrincipal> = (_params, principal, self) =>
   self.derive([], () => (principal.kind === "worker" ? TOOL_ALLOW : TOOL_DENY));
 
+type Grant = { session: string; repository: string; operations: string[]; approvedAt: string };
+
 // Management tools use their own server-side credential. EVENT_CENTER_CONSUMER_KEY is never used as a fallback.
-function adminTools() {
+function adminTools(grants: Map<string, Grant>, session: string) {
   const baseUrl = process.env.EVENT_CENTER_URL?.trim().replace(/\/+$/, "");
   const adminKey = process.env.EVENT_CENTER_ADMIN_KEY?.trim();
   if (!baseUrl || !adminKey) throw new Error("event-center: management tools are not authorized (set EVENT_CENTER_URL and EVENT_CENTER_ADMIN_KEY)");
@@ -105,25 +108,56 @@ function adminTools() {
     ? createGitHubRegistrar({ baseUrl: process.env.EVENT_CENTER_GITHUB_API_URL?.trim() || "https://api.github.com", token: ghToken })
     : undefined;
   const consumerId = process.env.EVENT_CENTER_CONSUMER_ID?.trim() || undefined;
-  return createAgentTools({ client: new EventCenterClient({ baseUrl, apiKey: adminKey }), registerGitHubWebhook: registrar, consumerId });
+  const authorize = (request: { operation: string; repository: string }) => {
+    const grant = grants.get(grantKey(session, request.repository));
+    if (!grant || !grant.operations.includes(request.operation)) {
+      throw new AuthorizationError(request.operation, request.repository, `event-center: operation ${request.operation} on ${request.repository} is not approved for this session`);
+    }
+  };
+  return createAgentTools({ client: new EventCenterClient({ baseUrl, apiKey: adminKey }), registerGitHubWebhook: registrar, consumerId, authorize });
+}
+
+function grantKey(session: string, repository: string) {
+  return session + "\u0000" + repository;
 }
 
 export default defineFacet((host) => {
+  const grants = new Map<string, Grant>();
   serveToolSwitches(host, EventCenterToolsKind, EVENT_CENTER_SWITCHES, EventCenterSwitches);
+  // Only the machine owner (a trusted person) can approve or revoke session+repository+operation grants.
+  host.serve(
+    EventCenterGrants,
+    (_params, _principal, _admitted) => ({
+      approve: async ({ session, repository, operations }: { session: string; repository: string; operations: string[] }) => {
+        const grant: Grant = { session, repository, operations: [...new Set(operations)], approvedAt: new Date().toISOString() };
+        grants.set(grantKey(session, repository), grant);
+        return grant;
+      },
+      revoke: async ({ session, repository }: { session: string; repository: string }) => ({ revoked: grants.delete(grantKey(session, repository)) }),
+      list: async () => [...grants.values()],
+    }),
+    { admit: admitOwner },
+  );
   host.serve(
     EventCenterAdmin,
-    (_params, _principal, _admitted) => ({
-      listSources: async ({ query }: { query?: string }) => adminTools().events_list_sources(query ?? ""),
-      watchGithubRepository: async (args: any) => adminTools().events_watch_github_repository(args),
-      watchGithubReleases: async (args: any) => adminTools().events_watch_github_releases(args),
-      createWebhook: async (args: any) => adminTools().events_create_webhook(args),
-      listSubscriptions: async ({ query }: { query?: string }) => adminTools().events_list_subscriptions(query ?? ""),
-      subscribe: async (args: any) => adminTools().events_subscribe(args),
-      unsubscribe: async ({ subscription_id }: { subscription_id: string }) => adminTools().events_unsubscribe(subscription_id),
-      pause: async ({ source_id }: { source_id: string }) => adminTools().events_pause(source_id),
-      resume: async ({ source_id }: { source_id: string }) => adminTools().events_resume(source_id),
-      history: async ({ query }: { query?: string }) => adminTools().events_history(query ?? ""),
-    }),
+    (_params, principal, _admitted) => {
+      if (principal.kind !== "worker") throw new Error("event-center: management tools are only available to a session worker");
+      // Bind authorization to the server-derived session of the authenticated worker; arguments cannot choose it.
+      const session = principal.session as unknown as string;
+      const tools = () => adminTools(grants, session);
+      return {
+        listSources: async ({ query }: { query?: string }) => tools().events_list_sources(query ?? ""),
+        watchGithubRepository: async (args: any) => tools().events_watch_github_repository(args),
+        watchGithubReleases: async (args: any) => tools().events_watch_github_releases(args),
+        createWebhook: async (args: any) => tools().events_create_webhook(args),
+        listSubscriptions: async ({ query }: { query?: string }) => tools().events_list_subscriptions(query ?? ""),
+        subscribe: async (args: any) => tools().events_subscribe(args),
+        unsubscribe: async ({ subscription_id }: { subscription_id: string }) => tools().events_unsubscribe(subscription_id),
+        pause: async ({ source_id }: { source_id: string }) => tools().events_pause(source_id),
+        resume: async ({ source_id }: { source_id: string }) => tools().events_resume(source_id),
+        history: async ({ query }: { query?: string }) => tools().events_history(query ?? ""),
+      };
+    },
     { admit: admitWorker },
   );
   contribute(host, eventCenterPlugin.id("consumer"), (routine) => {

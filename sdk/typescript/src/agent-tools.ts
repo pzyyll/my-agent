@@ -9,7 +9,22 @@ export type GitHubRegistrar = {
   register(input: { repository: string; webhookUrl: string; secret: string; events: string[] }): Promise<{ id?: string | number }>;
   list(repository: string): Promise<GitHubHookInfo[]>;
 };
-export type PendingRepair = { repository: string; sourceId: string; reason: string; webhookUrl: string };
+export type PendingRepair = { repository: string; sourceId: string; reason: string; webhookUrl: string; subscriptionId?: string };
+export type AgentToolOperation =
+  | "list_sources"
+  | "watch_github_repository"
+  | "register_hook"
+  | "rotate_secret"
+  | "watch_github_releases"
+  | "create_webhook"
+  | "list_subscriptions"
+  | "subscribe"
+  | "unsubscribe"
+  | "pause"
+  | "resume"
+  | "history";
+export type AuthorizationRequest = { operation: AgentToolOperation; repository: string };
+export type Authorize = (request: AuthorizationRequest) => void | Promise<void>;
 export type GitHubRegistrarOptions = { baseUrl?: string; token: string; fetch?: typeof fetch };
 
 /** A GitHub REST failure reduced to operation and status; response bodies are never copied into errors. */
@@ -78,10 +93,35 @@ function nextLink(link: string | null, base: string): string | undefined {
   return undefined;
 }
 
+/** Authorization refusal: never downgraded to pending_repair and never followed by any write. */
+export class AuthorizationError extends Error {
+  readonly operation: string;
+  readonly repository: string;
+  constructor(operation: string, repository: string, message?: string) {
+    super(message ?? `event-center: operation ${operation} on ${repository} is not approved for this session`);
+    this.name = "AuthorizationError";
+    this.operation = operation;
+    this.repository = repository;
+  }
+}
+
+/** A verified-state mismatch that must surface as pending_repair instead of being overwritten. */
+class ToolStateError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.name = "ToolStateError";
+    this.code = code;
+  }
+}
+
+const SAFE_REASONS = new Set(["registrar_not_configured", "webhook_url_missing", "hook_id_missing", "hook_list_invalid", "register_events_invalid"]);
+
 function repairReason(error: unknown): string {
+  if (error instanceof ToolStateError) return error.code;
   if (error instanceof GitHubApiError) return `github_${error.operation}_http_${error.status}`;
   if (error instanceof EventCenterError) return `event_center_http_${error.status}`;
-  if (error instanceof Error && ["registrar_not_configured", "webhook_url_missing", "hook_id_missing", "hook_list_invalid"].includes(error.message)) return error.message;
+  if (error instanceof Error && SAFE_REASONS.has(error.message)) return error.message;
   return "registration_failed";
 }
 
@@ -131,21 +171,55 @@ async function findSubscription(client: EventCenterClient, consumerId: string, s
   return items.find((s) => s?.consumer_id === consumerId && s?.source_id === sourceId);
 }
 
-async function ensureSubscription(client: EventCenterClient, consumerId: string, sourceId: string, filter: Record<string, unknown>): Promise<any> {
+function filterSatisfies(existingFilter: any, requestedFilter: Record<string, unknown>): boolean {
+  const requested = (requestedFilter as any)?.types;
+  if (!Array.isArray(requested) || requested.length === 0) return true;
+  const existing = existingFilter?.types;
+  if (existing === undefined || existing === null) return true; // no type whitelist means every event type
+  if (!Array.isArray(existing)) return false;
+  return requested.every((type) => existing.includes(type));
+}
+
+type EnsureSubscriptionResult = { subscription: any; pendingReason?: string };
+
+async function ensureSubscription(client: EventCenterClient, consumerId: string, sourceId: string, filter: Record<string, unknown>): Promise<EnsureSubscriptionResult> {
+  const check = (existing: any): EnsureSubscriptionResult => {
+    if (existing?.enabled === false) return { subscription: existing, pendingReason: "subscription_disabled" };
+    if (!filterSatisfies(existing?.filter, filter)) return { subscription: existing, pendingReason: "subscription_filter_mismatch" };
+    return { subscription: existing };
+  };
   const existing = await findSubscription(client, consumerId, sourceId);
-  if (existing) return existing;
+  if (existing) return check(existing);
   try {
-    return await client.createSubscription({ consumer_id: consumerId, source_id: sourceId, filter });
+    return { subscription: await client.createSubscription({ consumer_id: consumerId, source_id: sourceId, filter }) };
   } catch (error) {
     if (error instanceof EventCenterError && error.status === 409) {
       const again = await findSubscription(client, consumerId, sourceId);
-      if (again) return again;
+      if (again) return check(again);
     }
     throw error;
   }
 }
 
-async function ensureGitHubHook(client: EventCenterClient, registrar: GitHubRegistrar, repository: string, source: any, webhookUrl: string, freshSecret: string | undefined): Promise<{ id: string | number; recovered?: boolean }> {
+function normalizeRegisterEvents(input: string[] | undefined): string[] {
+  if (input === undefined) return [...DEFAULT_REGISTER_EVENTS];
+  if (!Array.isArray(input)) throw new ToolStateError("register_events_invalid");
+  const events = [...new Set(input.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean))];
+  if (events.length === 0) throw new ToolStateError("register_events_invalid");
+  return events;
+}
+
+async function ensureGitHubHook(
+  client: EventCenterClient,
+  registrar: GitHubRegistrar,
+  repository: string,
+  source: any,
+  webhookUrl: string,
+  freshSecret: string | undefined,
+  requestedEvents: string[],
+  authorize: Authorize,
+): Promise<{ id: string | number; recovered?: boolean }> {
+  await authorize({ operation: "register_hook", repository });
   const hooks = await registrar.list(repository);
   const storedId = source.metadata?.github_hook_id;
   const stored = storedId !== undefined ? hooks.find((h) => String(h.id) === String(storedId)) : undefined;
@@ -153,22 +227,29 @@ async function ensureGitHubHook(client: EventCenterClient, registrar: GitHubRegi
   let hookId: string | number;
   let recovered = false;
   if (matching) {
+    if (matching.url !== webhookUrl) throw new ToolStateError("github_hook_url_mismatch");
+    if (matching.active !== true) throw new ToolStateError("github_hook_inactive");
+    const currentEvents = Array.isArray(matching.events) ? matching.events : [];
+    if (!requestedEvents.every((event) => currentEvents.includes(event))) throw new ToolStateError("github_hook_events_mismatch");
     hookId = matching.id;
     recovered = stored === undefined;
   } else {
     let secret = freshSecret;
     if (!secret) {
+      // Rotation is a distinct, explicitly approved operation: permission to register a hook never implies it.
+      await authorize({ operation: "rotate_secret", repository });
       const rotated = await client.rotateWebhookSecret(source.id);
       secret = rotated?.secret;
       if (!secret) throw new Error("registration_failed");
       if (rotated?.url) webhookUrl = rotated.url;
     }
-    const created = await registrar.register({ repository, webhookUrl, secret, events: DEFAULT_REGISTER_EVENTS });
+    const created = await registrar.register({ repository, webhookUrl, secret, events: requestedEvents });
     if (created?.id === undefined || created.id === null || created.id === "") throw new Error("hook_id_missing");
     hookId = created.id;
   }
   const already = source.metadata?.github_hook_id !== undefined && String(source.metadata.github_hook_id) === String(hookId);
   if (!already) {
+    // Persist the verified hook id only after the hook matched (or was freshly registered with the requested events).
     const patched = await client.patchSource(source.id, { metadata: { ...(source.metadata ?? {}), github_hook_id: hookId } });
     source.metadata = patched?.source?.metadata ?? { ...(source.metadata ?? {}), github_hook_id: hookId };
   }
@@ -181,7 +262,7 @@ export function redactCreatedSource<T extends Record<string, unknown>>(created: 
   return safe;
 }
 
-export type AgentToolsOptions = { client: EventCenterClient; registerGitHubWebhook?: GitHubRegistrar; pending?: PendingRepair[]; consumerId?: string };
+export type AgentToolsOptions = { client: EventCenterClient; registerGitHubWebhook?: GitHubRegistrar; pending?: PendingRepair[]; consumerId?: string; authorize?: Authorize };
 
 export function createAgentTools(options: AgentToolsOptions) {
   const { client } = options;
@@ -189,9 +270,27 @@ export function createAgentTools(options: AgentToolsOptions) {
   const clearPending = (sourceId: string) => {
     for (let i = pending.length - 1; i >= 0; i--) if (pending[i]!.sourceId === sourceId) pending.splice(i, 1);
   };
+  const authorize: Authorize = async (request) => {
+    if (!options.authorize) return;
+    try {
+      await options.authorize(request);
+    } catch (error) {
+      if (error instanceof AuthorizationError) throw error;
+      throw new AuthorizationError(request.operation, request.repository);
+    }
+  };
+  const recordPending = (repair: PendingRepair) => {
+    clearPending(repair.sourceId);
+    pending.push(repair);
+    return repair;
+  };
   return {
-    async events_list_sources(query = "") { return (await client.listSources(query)).items ?? []; },
+    async events_list_sources(query = "") {
+      await authorize({ operation: "list_sources", repository: "*" });
+      return (await client.listSources(query)).items ?? [];
+    },
     async events_watch_github_repository(input: { repository: string; name?: string; register?: boolean; consumer_id?: string; registerEvents?: string[] }) {
+      await authorize({ operation: "watch_github_repository", repository: input.repository });
       const body = { name: input.name ?? `GitHub ${input.repository}`, kind: "webhook", provider: "github", external_id: input.repository };
       let created: any;
       let existing: any;
@@ -207,30 +306,41 @@ export function createAgentTools(options: AgentToolsOptions) {
       }
       const source = created ? created.source : existing.source;
       let webhookUrl: string | undefined = created?.webhook?.url ?? existing?.webhook?.url;
+      if (!created && source.status === "paused") {
+        const pendingRepair = recordPending({ repository: input.repository, sourceId: source.id, reason: "source_paused", webhookUrl: webhookUrl ?? "" });
+        return { source, created: false, pending_repair: pendingRepair };
+      }
       const freshSecret: string | undefined = created?.webhook_secret;
+      const reasons: string[] = [];
       let registration: { id: string | number; recovered?: boolean } | undefined;
-      let pendingRepair: PendingRepair | undefined;
       if (input.register) {
         try {
           const registrar = options.registerGitHubWebhook;
           if (!registrar) throw new Error("registrar_not_configured");
+          const requestedEvents = normalizeRegisterEvents(input.registerEvents);
           if (!webhookUrl) {
             const detail = await client.getSource(source.id);
             webhookUrl = detail?.webhook?.url;
             if (detail?.source?.metadata && !source.metadata) source.metadata = detail.source.metadata;
           }
           if (!webhookUrl) throw new Error("webhook_url_missing");
-          registration = await ensureGitHubHook(client, registrar, input.repository, source, webhookUrl, freshSecret);
-          clearPending(source.id);
+          registration = await ensureGitHubHook(client, registrar, input.repository, source, webhookUrl, freshSecret, requestedEvents, authorize);
         } catch (error) {
-          pendingRepair = { repository: input.repository, sourceId: source.id, reason: repairReason(error), webhookUrl: webhookUrl ?? "" };
-          clearPending(source.id);
-          pending.push(pendingRepair);
+          if (error instanceof AuthorizationError) throw error;
+          reasons.push(repairReason(error));
         }
       }
       const consumerId = input.consumer_id ?? options.consumerId;
       let subscription: any;
-      if (consumerId) subscription = await ensureSubscription(client, consumerId, source.id, { types: REPO_SUBSCRIPTION_TYPES });
+      if (consumerId) {
+        const ensured = await ensureSubscription(client, consumerId, source.id, { types: REPO_SUBSCRIPTION_TYPES });
+        subscription = ensured.subscription;
+        if (ensured.pendingReason) reasons.push(ensured.pendingReason);
+      }
+      const pendingRepair = reasons.length > 0
+        ? recordPending({ repository: input.repository, sourceId: source.id, reason: [...new Set(reasons)].join(","), webhookUrl: webhookUrl ?? "", ...(subscription?.id ? { subscriptionId: subscription.id } : {}) })
+        : undefined;
+      if (!pendingRepair && input.register && registration) clearPending(source.id);
       return {
         source,
         created: Boolean(created),
@@ -240,6 +350,7 @@ export function createAgentTools(options: AgentToolsOptions) {
       };
     },
     async events_watch_github_releases(input: { repository: string; name?: string; interval_seconds?: number; include_prereleases?: boolean; consumer_id?: string }) {
+      await authorize({ operation: "watch_github_releases", repository: input.repository });
       const body = { name: input.name ?? `Release ${input.repository}`, kind: "watcher", provider: "github", config: { repository: input.repository, interval_seconds: input.interval_seconds ?? 900, include_prereleases: input.include_prereleases ?? false } };
       let created: any;
       let existing: any;
@@ -254,28 +365,60 @@ export function createAgentTools(options: AgentToolsOptions) {
         }
       }
       const source = created ? created.source : existing.source;
+      if (!created && source.status === "paused") {
+        const pendingRepair = recordPending({ repository: input.repository, sourceId: source.id, reason: "source_paused", webhookUrl: "" });
+        return { source, ...(existing.watcher ? { watcher: existing.watcher } : {}), created: false, pending_repair: pendingRepair };
+      }
       const consumerId = input.consumer_id ?? options.consumerId;
       let subscription: any;
-      if (consumerId) subscription = await ensureSubscription(client, consumerId, source.id, { types: RELEASE_SUBSCRIPTION_TYPES });
-      if (created) return redactCreatedSource({ ...created, created: true, ...(subscription ? { subscription } : {}) });
-      return { source, ...(existing.watcher ? { watcher: existing.watcher } : {}), created: false, ...(subscription ? { subscription } : {}) };
+      let pendingReason: string | undefined;
+      if (consumerId) {
+        const ensured = await ensureSubscription(client, consumerId, source.id, { types: RELEASE_SUBSCRIPTION_TYPES });
+        subscription = ensured.subscription;
+        pendingReason = ensured.pendingReason;
+      }
+      let pendingRepair: PendingRepair | undefined;
+      if (pendingReason) pendingRepair = recordPending({ repository: input.repository, sourceId: source.id, reason: pendingReason, webhookUrl: "", ...(subscription?.id ? { subscriptionId: subscription.id } : {}) });
+      else clearPending(source.id);
+      if (created) return redactCreatedSource({ ...created, created: true, ...(subscription ? { subscription } : {}), ...(pendingRepair ? { pending_repair: pendingRepair } : {}) });
+      return { source, ...(existing.watcher ? { watcher: existing.watcher } : {}), created: false, ...(subscription ? { subscription } : {}), ...(pendingRepair ? { pending_repair: pendingRepair } : {}) };
     },
     async events_create_webhook(input: { name: string; verification_type?: "hmac_sha256" | "bearer" }) {
+      await authorize({ operation: "create_webhook", repository: "*" });
       const created = await client.createSource({ name: input.name, kind: "webhook", provider: "generic", config: { verification_type: input.verification_type ?? "hmac_sha256" } });
       return redactCreatedSource(created);
     },
-    async events_list_subscriptions(query = "") { return (await client.listSubscriptions(query)).items ?? []; },
+    async events_list_subscriptions(query = "") {
+      await authorize({ operation: "list_subscriptions", repository: "*" });
+      return (await client.listSubscriptions(query)).items ?? [];
+    },
     async events_subscribe(input: Record<string, unknown>) {
+      await authorize({ operation: "subscribe", repository: "*" });
       if (typeof input.consumer_id === "string" && typeof input.source_id === "string") {
         const filter = (input.filter && typeof input.filter === "object" ? input.filter : {}) as Record<string, unknown>;
-        return ensureSubscription(client, input.consumer_id, input.source_id, filter);
+        const ensured = await ensureSubscription(client, input.consumer_id, input.source_id, filter);
+        if (ensured.pendingReason) return { subscription: ensured.subscription, pending_repair: { repository: "*", sourceId: input.source_id, reason: ensured.pendingReason, webhookUrl: "", ...(ensured.subscription?.id ? { subscriptionId: ensured.subscription.id } : {}) } };
+        return ensured.subscription;
       }
       return client.createSubscription(input);
     },
-    async events_unsubscribe(subscriptionId: string) { await client.deleteSubscription(subscriptionId); return { unsubscribed: subscriptionId }; },
-    async events_pause(sourceId: string) { return (await client.patchSource(sourceId, { status: "paused" })).source; },
-    async events_resume(sourceId: string) { return (await client.patchSource(sourceId, { status: "active" })).source; },
-    async events_history(query = "") { return (await client.listEvents(query)).items ?? []; },
+    async events_unsubscribe(subscriptionId: string) {
+      await authorize({ operation: "unsubscribe", repository: "*" });
+      await client.deleteSubscription(subscriptionId);
+      return { unsubscribed: subscriptionId };
+    },
+    async events_pause(sourceId: string) {
+      await authorize({ operation: "pause", repository: "*" });
+      return (await client.patchSource(sourceId, { status: "paused" })).source;
+    },
+    async events_resume(sourceId: string) {
+      await authorize({ operation: "resume", repository: "*" });
+      return (await client.patchSource(sourceId, { status: "active" })).source;
+    },
+    async events_history(query = "") {
+      await authorize({ operation: "history", repository: "*" });
+      return (await client.listEvents(query)).items ?? [];
+    },
     pendingRepairs() { return pending.slice(); },
   };
 }

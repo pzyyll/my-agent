@@ -19,7 +19,7 @@ import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { AgentConversation, AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { builtInPlugin, ids, owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore, type PagePerson, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { EventCenterToolsKind } from "../contract.ts";
+import { EventCenterGrants, EventCenterToolsKind } from "../contract.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SERVER_DIR = fileURLToPath(new URL("../../../server/", import.meta.url));
@@ -183,6 +183,12 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       location: { machine: deviceId as never, folder: ids.folder(workspaceDir) },
     }, context);
     process.env.EVENT_CENTER_SESSION = h.session;
+    // The trusted owner explicitly approves this session, repository and the exact operations.
+    const ownerClient = await t.client(boss, context);
+    const grants = await ownerClient.get(EventCenterGrants, {}, context);
+    try {
+      await grants.approve({ session: h.session, repository: "acme/real", operations: ["watch_github_repository", "register_hook"] }, context);
+    } finally { grants.release(); }
 
     // 1) Instruction -> real tool -> real Go server creates source + subscription + local fake GitHub hook.
     const watchTool = agentTool(EventCenterToolsKind.name, "watch_github_repository");
