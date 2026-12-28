@@ -97,7 +97,6 @@ export function LoginPage() {
             <Zap className="w-5 h-5" aria-hidden="true" />
           </div>
           <h1 className="text-xl font-extrabold">登录 Event Center</h1>
-          <p className="text-xs text-[var(--color-muted)]">使用管理员账号密码，或 Passkey 一键免密登录</p>
         </div>
         <ProblemAlert error={error} />
         <form
@@ -172,9 +171,6 @@ export function LoginPage() {
           <Fingerprint className="w-4 h-4" aria-hidden="true" />
           {passkeyBusy ? "等待设备确认…" : "使用 Passkey 免密登录"}
         </button>
-        <p className="text-xs text-center text-[var(--color-muted)]">
-          管理后台认证独立于 Consumer 消费凭据；Consumer API Key 无法登录后台。
-        </p>
       </div>
     </AuthLayout>
   );
