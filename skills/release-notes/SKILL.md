@@ -5,7 +5,7 @@ description: Write user-facing release notes for a PR or release from the previo
 
 # Release Notes
 
-Produce only the Markdown release-note body. Explain user-visible changes since the previous release and what users must do; commit hashes substantiate those claims at the end of each bullet.
+Write English release notes that explain what changed for users since the previous release and what they must do. Support each outcome with commit hashes.
 
 ## 1. Anchor the release range
 
@@ -46,53 +46,34 @@ Each bullet ends with the hashes of the commits whose final changes substantiate
 
 ## 5. Write the output
 
-Return only the Markdown body. Use these section headings in this order, and omit empty sections. Include no title, version heading, introduction, summary paragraph, or closing note.
+For a standalone draft or changelog entry, return only the Markdown sections below in this order. Omit empty sections and all surrounding text. For a release-please PR body, insert the same sections into the existing body as described in section 6.
 
+~~~markdown
 ### Features
 
 * **Short outcome name:** What users can now do, plus any required action or limit. (abc1234, def5678)
 
 ### Improvements
 
-* **Short outcome name:** What existing behavior is better. (abc1234)
+* **Short outcome name:** What existing behavior is better. (cde3456)
 
 ### Bug Fixes
 
-* **Short outcome name:** What was broken in the previous release and now works. (abc1234)
-
-Start each bullet with a short, bold, user-facing name followed by a colon. Keep the description concise and in one paragraph, then put the parenthesized hashes at the very end. Write the release notes and changelog entries in English, regardless of the language of the request, discussion, commits, or UI text.
+* **Short outcome name:** What was broken in the previous release and now works. (fed9876)
+~~~
 
 ## 6. Editing a release-please pull request
 
-A release-please release PR is recognized by its body, not its title. If you rewrite the body and drop the structure below, release-please treats the PR as an ordinary pull request: merging it creates no release and no tag, and the next run re-proposes every unreleased commit as a new, higher version. Keep the wrapper exactly, and replace only the release notes between the version heading and the closing delimiter.
+Identify a release-please PR by its existing body. Release automation depends on the wrapper. Replace only the notes between the target version heading and the closing delimiter.
 
-```markdown
-:robot: I have created a release *beep* *boop*
----
+Compare the edited body with the original. Preserve all text and spacing outside the notes, including:
 
+- The opening line `:robot: I have created a release *beep* *boop*` and the first `---` delimiter.
+- The complete `##` version heading, including the comparison link and date when present.
+- The closing `---` delimiter and the original Release Please footer.
 
-## [1.2.3](https://github.com/owner/repo/compare/pkg-v1.2.2...pkg-v1.2.3) (2026-12-28)
+If you cannot identify the target section, ask for the missing body or version before editing. Never reconstruct the wrapper from an example.
 
+## Final check
 
-### Features
-
-* **Short outcome name:** What users can now do. (abc1234)
-
----
-This PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).
-```
-
-Required, in this order:
-
-- The opening line `:robot: I have created a release *beep* *boop*`.
-- A `---` delimiter line, then a blank line.
-- The version heading copied from the existing body, starting with `##` and containing the `x.y.z` version. Do not reword, translate, or drop it.
-- The rewritten release notes.
-- A closing `---` delimiter line.
-- The closing line `This PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).`
-
-The changelog file in the repository is separate from the PR body and does not need this wrapper. After editing the PR body, confirm it still parses: both delimiter lines, the version heading, and both wrapper lines are present and unchanged.
-
-## Final gate
-
-Before replying, confirm that every bullet is supported by the final code, describes one outcome, is concise and free of implementation detail or cosmetic-only changes, is written in English, and appears in one section only. Confirm each hash set is ordered by relevance and that every listed commit's change is present in the target. Retain every required user action, security warning, and compatibility limit. Return only the release notes.
+Check each outcome against the previous release and target code. Verify that each hash is unique across bullets, supports the final behavior, and appears in relevance order. Check that each required action, security warning, and compatibility limit stays with its outcome.
