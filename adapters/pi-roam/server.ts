@@ -99,6 +99,10 @@ const admitWorker: Admit<typeof EventCenterAdmin, PiRoamPrincipal> = (_params, p
 type Grant = { session: string; repository: string; operations: string[]; approvedAt: string };
 
 // Management tools use their own server-side credential. EVENT_CENTER_CONSUMER_KEY is never used as a fallback.
+function receiverSession(): string {
+  return process.env.EVENT_CENTER_SESSION?.trim() || "";
+}
+
 function adminTools(grants: Map<string, Grant>, session: string) {
   const baseUrl = process.env.EVENT_CENTER_URL?.trim().replace(/\/+$/, "");
   const adminKey = process.env.EVENT_CENTER_ADMIN_KEY?.trim();
@@ -109,6 +113,10 @@ function adminTools(grants: Map<string, Grant>, session: string) {
     : undefined;
   const consumerId = process.env.EVENT_CENTER_CONSUMER_ID?.trim() || undefined;
   const authorize = (request: { operation: string; repository: string }) => {
+    if (session === receiverSession()) {
+      // The Event Center receiving session is isolated: external events can never borrow a standing grant to write.
+      throw new AuthorizationError(request.operation, request.repository, `event-center: operation ${request.operation} on ${request.repository} is denied because the Event Center receiving session is isolated from management tools`);
+    }
     const grant = grants.get(grantKey(session, request.repository));
     if (!grant || !grant.operations.includes(request.operation)) {
       throw new AuthorizationError(request.operation, request.repository, `event-center: operation ${request.operation} on ${request.repository} is not approved for this session`);
@@ -129,6 +137,9 @@ export default defineFacet((host) => {
     EventCenterGrants,
     (_params, _principal, _admitted) => ({
       approve: async ({ session, repository, operations }: { session: string; repository: string; operations: string[] }) => {
+        if (session === receiverSession()) {
+          throw new Error("event-center: the Event Center receiving session is isolated and cannot be granted management operations");
+        }
         const grant: Grant = { session, repository, operations: [...new Set(operations)], approvedAt: new Date().toISOString() };
         grants.set(grantKey(session, repository), grant);
         return grant;

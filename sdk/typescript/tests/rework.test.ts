@@ -348,4 +348,36 @@ describe("Event Center rework", () => {
     expect(patchSourceCalls).toBe(0);
   });
 
+  test("register:true checks register_hook before createSource, so a watch-only grant performs zero writes", async () => {
+    const calls: string[] = [];
+    const client: any = {
+      async createSource() { calls.push("createSource"); return { source: { id: "src-1" }, webhook: { url: "https://events.test/hooks/wh_1" }, webhook_secret: "s" }; },
+      async listSources() { calls.push("listSources"); return { items: [] }; },
+      async listSubscriptions() { calls.push("listSubscriptions"); return { items: [] }; },
+      async createSubscription() { calls.push("createSubscription"); return { id: "sub-1" }; },
+      async rotateWebhookSecret() { calls.push("rotateWebhookSecret"); return { secret: "r", url: "https://events.test/hooks/wh_1" }; },
+      async patchSource() { calls.push("patchSource"); return {}; },
+    };
+    const registrar: any = {
+      async list() { calls.push("github.list"); return []; },
+      async register() { calls.push("github.register"); return { id: 1 }; },
+    };
+    const tools = createAgentTools({
+      client,
+      registerGitHubWebhook: registrar,
+      consumerId: "cons",
+      authorize: async (req) => { if (req.operation !== "watch_github_repository") throw new Error("not approved"); },
+    });
+    await expect(tools.events_watch_github_repository({ repository: "acme/repo", register: true })).rejects.toThrow(/approv|authorized/);
+    expect(calls).toEqual([]);
+
+    // Without register:true the same watch-only grant is sufficient and creates the source.
+    const readOnly: any = await tools.events_watch_github_repository({ repository: "acme/repo" });
+    expect(readOnly.source.id).toBe("src-1");
+    expect(readOnly.pending_repair).toBeUndefined();
+    expect(calls).toContain("createSource");
+    expect(calls).not.toContain("github.list");
+    expect(calls).not.toContain("github.register");
+  });
+
 });

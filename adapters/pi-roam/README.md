@@ -12,11 +12,21 @@ Additional tool environment: `EVENT_CENTER_ADMIN_KEY` (management, required for 
 
 ## Owner approval for management operations
 
-Management calls are denied by default. The trusted machine owner (a Pi Roam owner person, not a worker) must explicitly approve one session, one repository (or `*` for generic tools) and the exact operations through the plugin's owner-only `event-center.grants` remote API:
+Management calls are denied by default. The trusted machine owner (a Pi Roam owner person, not a worker) must explicitly approve one session, one repository (or `*` for generic tools) and the exact operations.
 
-- `approve({ session, repository, operations })` replaces the grant for that session+repository; `revoke` removes it; `list` shows current grants.
-- A repository watch needs `watch_github_repository`; `register: true` additionally needs `register_hook`; a reused source that has no matching hook and needs a fresh secret additionally needs `rotate_secret`.
-- Tool visibility, native switches and a model passing `register: true` never grant permission. Another session, another repository or an external Event Center input cannot widen a grant.
+### Operating the approval entry (no Web Admin)
+
+Open the Event Center tools Settings page in Pi Roam (Plugins → Event Center → Settings for its tools kind, or the Event Center Settings part at Pi/a place). Below the native tool switches, the owner-only **Owner approvals** panel provides the minimal native entry:
+
+- Enter **Session id**, **Repository** (`owner/name`, or `*` for repository-independent tools) and comma-separated **Operations**, then press **Approve grant**. The session membership list shows each grant's session, repository, operations and approval time.
+- Press **Revoke** on a row to remove that session+repository grant; **Refresh grants** reloads the list.
+- Non-owners see only the owner-only note; the underlying remote `EventCenterGrants` admits only the Pi owner (`list`, `approve({ session, repository, operations })`, `revoke({ session, repository })`).
+
+Rules:
+
+- A repository watch needs `watch_github_repository`; `register: true` additionally needs `register_hook` and is checked before any source creation/lookup. Reusing a source with no matching hook and no fresh secret needs `rotate_secret` as a separate operation.
+- Tool visibility, native switches and a model passing `register: true` never grant permission. Another session or another repository cannot widen a grant.
+- The configured Event Center receiving session (`EVENT_CENTER_SESSION`) is isolated: it cannot be approved for management operations, and any pre-existing grant for that session is ignored while it is the receiver. Run management tools from a separate control session; external Event Center inputs therefore cannot borrow a standing grant to write.
 - Grants live in server memory only; a restart returns to default deny.
 
 Reuse verification is strict: existing hooks must match the webhook URL, be active and include all requested events (`registerEvents` is honored); existing subscriptions must be enabled and their filter must include the required event types. Mismatches (including a paused source) return an explicit `pending_repair` reason and are never overwritten, auto-enabled or replaced.

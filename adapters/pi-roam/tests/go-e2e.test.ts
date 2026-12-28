@@ -78,7 +78,9 @@ async function jsonBody(req: any): Promise<any> {
 test("real Go Event Center -> Pi test host: instruction creates subscription and signed webhook is delivered and ACKed", async () => {
   const tempRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "event-center-go-pi-")));
   const workspaceDir = path.join(tempRoot, "workspace");
+  const inboxDir = path.join(tempRoot, "inbox");
   mkdirSync(workspaceDir, { recursive: true });
+  mkdirSync(inboxDir, { recursive: true });
   const container = "ec-pi-e2e-" + randomUUID().slice(0, 8);
   const dbPort = await freePort();
   const apiPort = await freePort();
@@ -110,6 +112,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
   let goLogs = "";
   let t: TestServer | undefined;
   let h: Awaited<ReturnType<typeof testHarness>> | undefined;
+  let inbox: Awaited<ReturnType<typeof testHarness>> | undefined;
   let dockerStarted = false;
   try {
     execFileSync("docker", ["run", "--rm", "-d", "--name", container,
@@ -182,8 +185,13 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       plugins: [ROOT, builtInPlugin("mentions")],
       location: { machine: deviceId as never, folder: ids.folder(workspaceDir) },
     }, context);
-    process.env.EVENT_CENTER_SESSION = h.session;
-    // The trusted owner explicitly approves this session, repository and the exact operations.
+    // The management session (h) holds the approved tools; deliveries go to a separate isolated inbox session.
+    inbox = await testHarness(t, {
+      plugins: [ROOT, builtInPlugin("mentions")],
+      location: { machine: deviceId as never, folder: ids.folder(inboxDir) },
+    }, context);
+    process.env.EVENT_CENTER_SESSION = inbox.session;
+    // The trusted owner explicitly approves the management session, repository and the exact operations.
     const ownerClient = await t.client(boss, context);
     const grants = await ownerClient.get(EventCenterGrants, {}, context);
     try {
@@ -248,17 +256,17 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
 
     // The event was placed in the real Pi session's main conversation with plugin author + untrusted framing.
     const main = await t.host.root(async (root) => {
-      const listed = await root.get(ThingsList, { workspace: h!.session, kind: AgentKind.name, from: "" });
+      const listed = await root.get(ThingsList, { workspace: inbox!.session, kind: AgentKind.name, from: "" });
       try {
         const w = await listed.list.watch(root);
         const row = w.value.rows.find((r) => r.from === null && r.kind === AgentKind.name)!;
         await w.stop();
-        const agent = await root.get(AgentKind.contract, { workspace: h!.session, thing: idOf(AgentKind, row)! });
+        const agent = await root.get(AgentKind.contract, { workspace: inbox!.session, thing: idOf(AgentKind, row)! });
         try { return (await until(agent.main, (v) => v !== null, context))!; } finally { agent.release(); }
       } finally { listed.release(); }
     }, context);
     const client = await t.client(boss, context);
-    const conv = await client.get(AgentConversation, { session: h.session as SessionId, conversation: main }, context);
+    const conv = await client.get(AgentConversation, { session: inbox.session as SessionId, conversation: main }, context);
     try {
       const inputText = await waitFor(async () => {
         const view = conv.view?.value as { entries?: Array<{ data?: any; model?: Array<{ role?: string; content?: unknown }> }> } | null | undefined;
@@ -275,6 +283,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       assert.match(inputText, /Real Go to Pi issue/);
     } finally { conv.release(); }
   } finally {
+    await inbox?.close(context).catch(() => {});
     await h?.close(context).catch(() => {});
     await t?.close(context).catch(() => {});
     if (goProcess) await waitExit(goProcess);

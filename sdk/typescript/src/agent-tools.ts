@@ -291,6 +291,9 @@ export function createAgentTools(options: AgentToolsOptions) {
     },
     async events_watch_github_repository(input: { repository: string; name?: string; register?: boolean; consumer_id?: string; registerEvents?: string[] }) {
       await authorize({ operation: "watch_github_repository", repository: input.repository });
+      // Authorization for a GitHub write is checked before any source creation/lookup: a watch-only grant cannot
+      // create a source or touch GitHub merely because the model passed register:true.
+      if (input.register) await authorize({ operation: "register_hook", repository: input.repository });
       const body = { name: input.name ?? `GitHub ${input.repository}`, kind: "webhook", provider: "github", external_id: input.repository };
       let created: any;
       let existing: any;
