@@ -17,6 +17,8 @@ Produce only the Markdown release-note body. Explain user-visible changes since 
 
 - Trace every candidate to the final implementation. Keep only behavior present in the target tree; omit reverted work, superseded intermediate designs, and claims the code does not support.
 - Describe effects users can observe or actions they must take. Omit internal refactors, tests, CI, and implementation detail unless they change a user outcome.
+- Be concise: one or two plain sentences per bullet that state the outcome, not the mechanics. Do not enumerate every screen, endpoint, parameter, error code, or setting; keep only what users need to use the change or act on it.
+- Omit insignificant changes. Leave out cosmetic or visual tweaks (theme polish, hover or press effects, spacing, label alignment), copy edits, and similar minor adjustments unless they are the main point of the release.
 - Keep security warnings, compatibility limits, and required user actions in the bullet for the change they belong to. Never expose credentials or other private data.
 
 ## 3. Group by user outcome
@@ -58,8 +60,8 @@ Return only the Markdown body. Use these section headings in this order, and omi
 
 * **Short outcome name:** What was broken in the previous release and now works. (abc1234)
 
-Start each bullet with a short, bold, user-facing name followed by a colon. Keep the description in one paragraph, then put the parenthesized hashes at the very end. Match the user's requested language, or the project's user-facing language by default.
+Start each bullet with a short, bold, user-facing name followed by a colon. Keep the description concise and in one paragraph, then put the parenthesized hashes at the very end. Write the release notes and changelog entries in English, regardless of the language of the request, discussion, commits, or UI text.
 
 ## Final gate
 
-Before replying, confirm that every bullet is supported by the final code, describes one outcome, and appears in one section only. Confirm each hash set is ordered by relevance and that every listed commit's change is present in the target. Retain every required user action, security warning, and compatibility limit. Return only the release notes.
+Before replying, confirm that every bullet is supported by the final code, describes one outcome, is concise and free of implementation detail or cosmetic-only changes, is written in English, and appears in one section only. Confirm each hash set is ordered by relevance and that every listed commit's change is present in the target. Retain every required user action, security warning, and compatibility limit. Return only the release notes.
