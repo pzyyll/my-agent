@@ -9,6 +9,15 @@ on:
       - release-please-config.json
       - .release-please-manifest.json
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: Existing release tag to publish (skips Release Please when set)
+        required: false
+        type: string
+      version:
+        description: Semver for an existing tag (required with publish_tag)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -20,6 +29,7 @@ concurrency:
 jobs:
   release-please:
     name: Prepare or publish Event Center release
+    if: ${{ inputs.publish_tag == '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -41,7 +51,7 @@ jobs:
   publish-image:
     name: Publish Event Center container image
     needs: release-please
-    if: ${{ needs.release-please.outputs.released == 'true' }}
+    if: ${{ !cancelled() && (needs.release-please.outputs.released == 'true' || inputs.publish_tag != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -51,7 +61,7 @@ jobs:
       - name: Check out release tag
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.tag }}
+          ref: ${{ inputs.publish_tag || needs.release-please.outputs.tag }}
           persist-credentials: false
 
       - name: Choose lowercase image name
@@ -79,8 +89,8 @@ jobs:
         with:
           images: ${{ steps.image.outputs.name }}
           tags: |
-            type=semver,pattern={{version}},value=${{ needs.release-please.outputs.version }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-please.outputs.version }}
+            type=semver,pattern={{version}},value=${{ inputs.version || needs.release-please.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version || needs.release-please.outputs.version }}
             type=raw,value=latest
           labels: |
             org.opencontainers.image.title=Event Center
