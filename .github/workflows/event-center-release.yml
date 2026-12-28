@@ -1,0 +1,100 @@
+name: Event Center release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - event-center/**
+      - .github/workflows/event-center-release.yml
+      - release-please-config.json
+      - .release-please-manifest.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: event-center-release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Prepare or publish Event Center release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      released: "${{ steps.release.outputs['event-center--release_created'] }}"
+      version: "${{ steps.release.outputs['event-center--version'] }}"
+      tag: "${{ steps.release.outputs['event-center--tag_name'] }}"
+    steps:
+      - name: Update release PR or create release
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish-image:
+    name: Publish Event Center container image
+    needs: release-please
+    if: ${{ needs.release-please.outputs.released == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+
+      - name: Choose lowercase image name
+        id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "name=ghcr.io/${OWNER,,}/event-center" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU for cross-platform builds
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.release-please.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release-please.outputs.version }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=Event Center
+            org.opencontainers.image.description=Event Center for GitHub webhook events, release monitoring and agent delivery
+            org.opencontainers.image.version=${{ needs.release-please.outputs.version }}
+
+      - name: Build and push multi-architecture image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./event-center/server
+          file: ./event-center/server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=event-center
+          cache-to: type=gha,mode=max,scope=event-center
