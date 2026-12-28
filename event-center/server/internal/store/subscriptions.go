@@ -9,28 +9,38 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/czllo/event-center/server/internal/store/generated"
 )
 
 // SubscriptionRow is a stored subscription.
 type SubscriptionRow struct {
-	ID           uuid.UUID
-	ConsumerID   uuid.UUID
-	SourceID     uuid.UUID
-	Enabled      bool
-	Filter       json.RawMessage
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID         uuid.UUID
+	ConsumerID uuid.UUID
+	SourceID   uuid.UUID
+	Enabled    bool
+	Filter     json.RawMessage
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
-const subColumns = `id,consumer_id,source_id,enabled,filter,created_at,updated_at`
-
-func scanSub(row pgx.Row) (SubscriptionRow, error) {
-	var s SubscriptionRow
-	err := row.Scan(&s.ID, &s.ConsumerID, &s.SourceID, &s.Enabled, &s.Filter, &s.CreatedAt, &s.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return SubscriptionRow{}, fmt.Errorf("%w: subscription", ErrNotFound)
+func subscriptionFromGenerated(r generated.Subscription) SubscriptionRow {
+	return SubscriptionRow{
+		ID:         r.ID,
+		ConsumerID: r.ConsumerID,
+		SourceID:   r.SourceID,
+		Enabled:    r.Enabled,
+		Filter:     json.RawMessage(r.Filter),
+		CreatedAt:  r.CreatedAt,
+		UpdatedAt:  r.UpdatedAt,
 	}
-	return s, err
+}
+
+func subscriptionNotFound(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: subscription", ErrNotFound)
+	}
+	return err
 }
 
 // CreateSubscription inserts a subscription after verifying consumer and source exist (FK violations map to ErrNotFound).
@@ -39,55 +49,57 @@ func (s *Store) CreateSubscription(ctx context.Context, consumerID, sourceID uui
 	if len(row.Filter) == 0 {
 		row.Filter = json.RawMessage(`{}`)
 	}
-	err := s.pool.QueryRow(ctx, `INSERT INTO subscriptions(id,consumer_id,source_id,enabled,filter) VALUES($1,$2,$3,$4,$5) RETURNING created_at, updated_at`,
-		row.ID, row.ConsumerID, row.SourceID, row.Enabled, []byte(row.Filter)).Scan(&row.CreatedAt, &row.UpdatedAt)
+	created, err := s.queries.CreateSubscription(ctx, generated.CreateSubscriptionParams{
+		ID:         row.ID,
+		ConsumerID: row.ConsumerID,
+		SourceID:   row.SourceID,
+		Enabled:    row.Enabled,
+		Filter:     []byte(row.Filter),
+	})
 	if pgconnErr(err) == "23503" {
 		return SubscriptionRow{}, fmt.Errorf("%w: consumer or source", ErrNotFound)
+	}
+	if err == nil {
+		row.CreatedAt = created.CreatedAt
+		row.UpdatedAt = created.UpdatedAt
 	}
 	return row, err
 }
 
 // GetSubscription reads a subscription.
 func (s *Store) GetSubscription(ctx context.Context, id uuid.UUID) (SubscriptionRow, error) {
-	return scanSub(s.pool.QueryRow(ctx, `SELECT `+subColumns+` FROM subscriptions WHERE id=$1`, id))
+	r, err := s.queries.GetSubscription(ctx, id)
+	if err != nil {
+		return SubscriptionRow{}, subscriptionNotFound(err)
+	}
+	return subscriptionFromGenerated(r), nil
 }
 
 // ListSubscriptions lists subscriptions newest first with optional filters.
 func (s *Store) ListSubscriptions(ctx context.Context, limit int, cursor string, consumerID, sourceID *uuid.UUID) ([]SubscriptionRow, *string, error) {
-	args := []any{}
-	conds := []string{"1=1"}
-	if consumerID != nil {
-		args = append(args, *consumerID)
-		conds = append(conds, fmt.Sprintf("consumer_id=$%d", len(args)))
-	}
-	if sourceID != nil {
-		args = append(args, *sourceID)
-		conds = append(conds, fmt.Sprintf("source_id=$%d", len(args)))
-	}
+	var cursorAt *time.Time
+	var cursorID *uuid.UUID
 	if cursor != "" {
 		t, id, err := decodeCursor(cursor)
 		if err != nil {
 			return nil, nil, err
 		}
-		args = append(args, t, id)
-		conds = append(conds, fmt.Sprintf("(created_at, id) < ($%d, $%d)", len(args)-1, len(args)))
+		cursorAt = &t
+		cursorID = &id
 	}
-	args = append(args, limit+1)
-	rows, err := s.pool.Query(ctx, fmt.Sprintf(`SELECT %s FROM subscriptions WHERE %s ORDER BY created_at DESC, id DESC LIMIT $%d`, subColumns, joinAnd(conds), len(args)), args...)
+	rows, err := s.queries.ListSubscriptions(ctx, generated.ListSubscriptionsParams{
+		ConsumerID: consumerID,
+		SourceID:   sourceID,
+		CursorAt:   cursorAt,
+		CursorID:   cursorID,
+		Limit:      int64(limit + 1),
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 	var out []SubscriptionRow
-	for rows.Next() {
-		var r SubscriptionRow
-		if err := rows.Scan(&r.ID, &r.ConsumerID, &r.SourceID, &r.Enabled, &r.Filter, &r.CreatedAt, &r.UpdatedAt); err != nil {
-			return nil, nil, err
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
+	for _, row := range rows {
+		out = append(out, subscriptionFromGenerated(row))
 	}
 	items, next := encodeNextCursor(out, limit, func(r SubscriptionRow) (time.Time, uuid.UUID) { return r.CreatedAt, r.ID })
 	return items, next, nil
@@ -105,17 +117,25 @@ func (s *Store) PatchSubscription(ctx context.Context, id uuid.UUID, enabled *bo
 	if filter != nil {
 		cur.Filter = filter
 	}
-	err = s.pool.QueryRow(ctx, `UPDATE subscriptions SET enabled=$2, filter=$3, updated_at=now() WHERE id=$1 RETURNING updated_at`, id, cur.Enabled, []byte(cur.Filter)).Scan(&cur.UpdatedAt)
-	return cur, err
+	updatedAt, err := s.queries.PatchSubscription(ctx, generated.PatchSubscriptionParams{
+		ID:      id,
+		Enabled: cur.Enabled,
+		Filter:  []byte(cur.Filter),
+	})
+	if err != nil {
+		return SubscriptionRow{}, err
+	}
+	cur.UpdatedAt = updatedAt
+	return cur, nil
 }
 
 // DeleteSubscription removes a subscription (deliveries cascade).
 func (s *Store) DeleteSubscription(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM subscriptions WHERE id=$1`, id)
+	rows, err := s.queries.DeleteSubscription(ctx, id)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if rows == 0 {
 		return fmt.Errorf("%w: subscription", ErrNotFound)
 	}
 	return nil

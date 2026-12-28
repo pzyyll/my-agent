@@ -43,3 +43,9 @@ The Go server limits `/api/v1/*` and `/hooks/*` in process with token buckets fr
 | `EVENT_CENTER_RATE_LIMIT_WEBHOOK_PER_MINUTE` / `_BURST` | `300` / `100` | Webhook endpoint public id in `/hooks/<id>` |
 
 Per-key buckets are bounded to 4096 entries and idle buckets expire after ten minutes. The limiter does not trust forwarded client-IP headers: behind `nginx-proxy` and Cloudflare those are not reliable bucket identities. Invalid API credentials consume only the global bucket. All values are single-instance, in-memory limits; use Cloudflare/Nginx rate limiting for edge protection and distributed deployments. When enabled, every rate and burst must be positive.
+
+## OpenAPI request validation
+
+The server validates requests against its embedded OpenAPI contract at runtime with `kin-openapi`, using `oapi-codegen/gin-middleware`. It runs after API authentication, per-key rate limiting and idempotency/body-size handling, so missing credentials still return `401`, an oversized webhook still returns `413`, and webhook HMAC verification still receives the original bytes. Invalid paths, query parameters and JSON bodies return RFC 9457 Problem Details (`invalid_request`, HTTP 400). Health and readiness endpoints, and unknown routes, are unaffected.
+
+`EVENT_CENTER_REQUEST_VALIDATION_ENABLED` defaults to `true`; disable it only for a controlled diagnostic comparison. Contract tests validate the embedded specification and HTTP tests cover missing fields, wrong types, length/range limits and malformed JSON.

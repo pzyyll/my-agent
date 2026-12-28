@@ -2,19 +2,19 @@
 
 Event Center V0.1 is a self-hosted event hub for AI agents. It receives external events (GitHub and generic webhooks, GitHub release polling), stores them in PostgreSQL, matches subscriptions and delivers them to local agent clients over HTTPS long polling with leases and acknowledgements.
 
-The implementation follows `docs/plans/` decisions: Go + Gin + oapi-codegen Strict Server, PostgreSQL with pgx and Goose migrations, River background jobs, a TypeScript SDK and a Pi Roam adapter. The web admin is V0.2 (M7).
+The implementation follows `docs/plans/` decisions: Go + Gin + oapi-codegen Strict Server with kin-openapi runtime request validation, PostgreSQL with pgx, sqlc-generated queries and Goose migrations, River background jobs, a Hey API-generated TypeScript SDK, and a Pi Roam adapter. The web admin is V0.2 (M7).
 
 ## Development
 
 ```bash
 mise install
-mise run generate:api
+mise run generate   # OpenAPI server types, sqlc store, Hey API SDK
 mise run lint
 mise run test
 mise run check   # generate + lint + all tests (server, SDK, adapter) + build
 ```
 
-Integration tests start a real PostgreSQL 18 container through Testcontainers and require a running Docker daemon. The SDK tests run with `cd sdk/typescript && bun test`. The adapter dependencies are a Bun workspace at `adapters/`: run `cd adapters && bun install` once. The adapter suite includes Pi host tests and a real Go server + PostgreSQL + Pi host end-to-end test (requires Docker and Go).
+Integration tests start a real PostgreSQL 18 container through Testcontainers and require a running Docker daemon. Install SDK development dependencies with `cd sdk/typescript && bun install`. Regenerate the SDK with `mise run generate:sdk`; do not edit `src/generated/`. The SDK tests run with `cd sdk/typescript && bun test`. The adapter dependencies are a Bun workspace at `adapters/`: run `cd adapters && bun install` once. The adapter suite includes Pi host tests and a real Go server + PostgreSQL + Pi host end-to-end test (requires Docker and Go).
 
 ## Pi Roam adapter
 

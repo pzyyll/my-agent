@@ -4,11 +4,19 @@ bun = "1.5.0"
 
 [tasks.generate]
 description = "Run all code generation"
-run = ["mise run generate:api"]
+run = ["mise run generate:api", "mise run generate:store", "mise run generate:sdk"]
 
 [tasks."generate:api"]
 description = "Generate the Gin strict server from api/openapi.yaml"
 run = "cd server && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml"
+
+[tasks."generate:store"]
+description = "Generate the sqlc PostgreSQL store (sqlc v1.31.1)"
+run = "cd server && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate"
+
+[tasks."generate:sdk"]
+description = "Generate the TypeScript SDK and types from OpenAPI with Hey API"
+run = "cd sdk/typescript && bun run generate"
 
 [tasks."lint:api"]
 description = "Validate OpenAPI contract and regenerate the strict server"

@@ -1,62 +1,289 @@
-// Minimal typed HTTP client for the Event Center V0.1 OpenAPI surface (fetch + Bearer API keys).
+// Thin typed adapter over the @hey-api/openapi-ts generated fetch SDK.
+import {
+  ackDelivery,
+  claimDeliveries,
+  createConsumer as createConsumerOperation,
+  createConsumerKey as createConsumerKeyOperation,
+  createSource as createSourceOperation,
+  createSubscription as createSubscriptionOperation,
+  deleteSubscription as deleteSubscriptionOperation,
+  getSource as getSourceOperation,
+  listConsumers as listConsumersOperation,
+  listEvents as listEventsOperation,
+  listSources as listSourcesOperation,
+  listSubscriptions as listSubscriptionsOperation,
+  nackDelivery,
+  patchSource as patchSourceOperation,
+  replayDelivery,
+  rotateWebhookSecret as rotateWebhookSecretOperation,
+  type ApiKeyCreated,
+  type ClaimResponse,
+  type Consumer,
+  type ConsumerList,
+  type CreateSourceRequest,
+  type CreateSubscriptionRequest,
+  type Delivery,
+  type EventList,
+  type ListConsumersData,
+  type ListEventsData,
+  type ListSourcesData,
+  type ListSubscriptionsData,
+  type PatchSourceRequest,
+  type SourceList,
+  type SourceWithWebhook,
+  type Subscription,
+  type SubscriptionList,
+  type WebhookSecretResponse,
+} from "./generated/index.ts";
+import {
+  createClient,
+  createConfig,
+  type Auth,
+  type Client,
+} from "./generated/client/index.ts";
+
+export type * from "./generated/index.ts";
+
 export type EventCenterOptions = { baseUrl: string; apiKey?: string; fetch?: typeof fetch };
+export type EventCenterProblem = {
+  title?: string;
+  detail?: string;
+  type?: string;
+  status?: number;
+  instance?: string;
+  request_id?: string;
+  [key: string]: unknown;
+};
+
 export class EventCenterError extends Error {
   readonly status: number;
-  readonly problem: { title?: string; detail?: string; type?: string };
-  constructor(status: number, problem: { title?: string; detail?: string; type?: string }, message?: string) {
+  readonly problem: EventCenterProblem;
+  constructor(status: number, problem: EventCenterProblem, message?: string) {
     super(message ?? problem.detail ?? problem.title ?? `HTTP ${status}`);
     this.status = status;
     this.problem = problem;
   }
 }
-export class EventCenterClient {
-  private readonly baseUrl: string;
-  private readonly apiKey?: string;
-  private readonly fetchImpl: typeof fetch;
-  constructor(options: EventCenterOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.apiKey = options.apiKey;
-    this.fetchImpl = options.fetch ?? fetch;
+
+type GeneratedResult = { data?: unknown; error?: unknown; response?: Response };
+
+const BEARER_SECURITY: ReadonlyArray<Auth> = [{ scheme: "bearer", type: "http" }];
+
+const HEADER_CASE: Record<string, string> = {
+  authorization: "Authorization",
+  "content-type": "Content-Type",
+  "idempotency-key": "Idempotency-Key",
+};
+
+function canonicalHeaderName(name: string): string {
+  const known = HEADER_CASE[name.toLowerCase()];
+  if (known) return known;
+  return name
+    .split("-")
+    .map((part) => (part ? part[0]!.toUpperCase() + part.slice(1).toLowerCase() : part))
+    .join("-");
+}
+
+function headersToRecord(headers: Headers): Record<string, string> {
+  const record: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    record[canonicalHeaderName(key)] = value;
+  });
+  return record;
+}
+
+// The generated fetch client passes a Request to fetch. Keep the existing SDK contract of calling custom fetch
+// implementations with (url, init) and a plain headers object.
+function createLegacyFetch(fetchImpl: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    if (!(input instanceof Request)) return fetchImpl(input, init);
+    const requestInit: RequestInit = {
+      method: input.method,
+      headers: headersToRecord(input.headers),
+      signal: input.signal,
+    };
+    if (input.body !== null) requestInit.body = await input.text();
+    return fetchImpl(input.url, requestInit);
+  };
+}
+
+function parseQuery(query: string): Record<string, string> | undefined {
+  if (!query) return undefined;
+  const params = new URLSearchParams(query);
+  const parsed: Record<string, string> = {};
+  let found = false;
+  for (const [key, value] of params) {
+    parsed[key] = value;
+    found = true;
   }
+  return found ? parsed : undefined;
+}
+
+export class EventCenterClient {
+  private readonly api: Client;
+
+  constructor(options: EventCenterOptions) {
+    const baseUrl = options.baseUrl.replace(/\/+$/, "");
+    const fetchImpl = options.fetch ?? fetch;
+    this.api = createClient(
+      createConfig({
+        baseUrl,
+        fetch: createLegacyFetch(fetchImpl),
+        // Remove the generator's default JSON Content-Type; operations that send a body set it explicitly.
+        headers: { "Content-Type": null },
+        parseAs: "json",
+        ...(options.apiKey ? { auth: options.apiKey } : {}),
+      }),
+    );
+  }
+
+  private unwrap<T>(result: GeneratedResult): T {
+    if (result.response?.ok) {
+      if (result.response.status === 204) return undefined as T;
+      return result.data as T;
+    }
+    if (result.response) {
+      const problem: EventCenterProblem =
+        typeof result.error === "object" && result.error !== null
+          ? (result.error as EventCenterProblem)
+          : {};
+      const message = typeof problem.detail === "string" ? problem.detail : undefined;
+      throw new EventCenterError(result.response.status, problem, message);
+    }
+    if (result.error instanceof Error) throw result.error;
+    throw new Error(result.error === undefined ? "event-center: request failed" : String(result.error));
+  }
+
+  private async finish<T>(request: Promise<GeneratedResult>): Promise<T> {
+    return this.unwrap<T>(await request);
+  }
+
   async request<T>(method: string, path: string, body?: unknown, init: RequestInit = {}): Promise<T> {
-    const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined) };
-    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await this.fetchImpl(this.baseUrl + path, { ...init, method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-    if (res.status === 204) return undefined as T;
-    const text = await res.text();
-    let data: any = undefined;
-    try { data = text ? JSON.parse(text) : undefined; } catch { data = undefined; }
-    if (!res.ok) throw new EventCenterError(res.status, data ?? {}, typeof data?.detail === "string" ? data.detail : undefined);
-    return data as T;
+    const { headers, method: _method, body: _body, ...rest } = init;
+    const requestHeaders = new Headers(headers);
+    if (body !== undefined) requestHeaders.set("Content-Type", "application/json");
+    const requestOptions = {
+      ...rest,
+      url: path,
+      method: method.toUpperCase(),
+      body,
+      headers: requestHeaders,
+      security: BEARER_SECURITY,
+    } as Parameters<Client["request"]>[0];
+    return this.unwrap<T>(await this.api.request(requestOptions));
   }
   get<T>(path: string, init?: RequestInit) { return this.request<T>("GET", path, undefined, init); }
   post<T>(path: string, body?: unknown, init?: RequestInit) { return this.request<T>("POST", path, body, init); }
   patch<T>(path: string, body?: unknown, init?: RequestInit) { return this.request<T>("PATCH", path, body, init); }
   delete<T>(path: string, init?: RequestInit) { return this.request<T>("DELETE", path, undefined, init); }
 
-  listConsumers(query = "") { return this.get<any>(`/api/v1/consumers${query}`); }
-  createConsumer(input: { name: string }) { return this.post<any>("/api/v1/consumers", input); }
-  createConsumerKey(id: string, input: { name: string }) { return this.post<any>(`/api/v1/consumers/${encodeURIComponent(id)}/keys`, input); }
-  listSources(query = "") { return this.get<any>(`/api/v1/sources${query}`); }
-  createSource(input: Record<string, unknown>, idempotencyKey?: string) {
-    return this.request<any>("POST", "/api/v1/sources", input, idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {});
+  listConsumers(query = ""): Promise<ConsumerList> {
+    return this.finish<ConsumerList>(
+      listConsumersOperation({
+        client: this.api,
+        query: parseQuery(query) as ListConsumersData["query"],
+      }),
+    );
   }
-  getSource(id: string) { return this.get<any>(`/api/v1/sources/${encodeURIComponent(id)}`); }
-  patchSource(id: string, input: Record<string, unknown>) { return this.patch<any>(`/api/v1/sources/${encodeURIComponent(id)}`, input); }
-  listSubscriptions(query = "") { return this.get<any>(`/api/v1/subscriptions${query}`); }
-  createSubscription(input: Record<string, unknown>) { return this.post<any>("/api/v1/subscriptions", input); }
-  rotateWebhookSecret(id: string) { return this.post<any>(`/api/v1/sources/${encodeURIComponent(id)}/webhook/rotate-secret`, {}); }
-  deleteSubscription(id: string) { return this.delete<void>(`/api/v1/subscriptions/${encodeURIComponent(id)}`); }
-  listEvents(query = "") { return this.get<any>(`/api/v1/events${query}`); }
-  claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal) {
-    return this.post<any>("/api/v1/deliveries/claim", input, signal ? { signal } : {});
+  createConsumer(input: { name: string }): Promise<Consumer> {
+    return this.finish<Consumer>(createConsumerOperation({ client: this.api, body: input }));
   }
-  ack(deliveryId: string, leaseToken: string) { return this.post<any>(`/api/v1/deliveries/${encodeURIComponent(deliveryId)}/ack`, { lease_token: leaseToken }); }
-  nack(deliveryId: string, leaseToken: string, error?: string) { return this.post<any>(`/api/v1/deliveries/${encodeURIComponent(deliveryId)}/nack`, { lease_token: leaseToken, ...(error ? { error } : {}) }); }
-  replay(deliveryId: string) { return this.post<any>(`/api/v1/deliveries/${encodeURIComponent(deliveryId)}/replay`); }
-}
-export interface ClaimedDelivery {
-  delivery_id: string; lease_token: string; lease_expires_at: string;
-  event: { id: string; type: string; source_id: string; external_id: string; subject?: string; payload: Record<string, unknown>; occurred_at: string; received_at: string; cloudevent: Record<string, unknown> };
+  createConsumerKey(id: string, input: { name: string }): Promise<ApiKeyCreated> {
+    return this.finish<ApiKeyCreated>(
+      createConsumerKeyOperation({ client: this.api, path: { id }, body: input }),
+    );
+  }
+  listSources(query = ""): Promise<SourceList> {
+    return this.finish<SourceList>(
+      listSourcesOperation({
+        client: this.api,
+        query: parseQuery(query) as ListSourcesData["query"],
+      }),
+    );
+  }
+  createSource(input: Record<string, unknown>, idempotencyKey?: string): Promise<SourceWithWebhook> {
+    return this.finish<SourceWithWebhook>(
+      createSourceOperation({
+        client: this.api,
+        body: input as CreateSourceRequest,
+        ...(idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {}),
+      }),
+    );
+  }
+  getSource(id: string): Promise<SourceWithWebhook> {
+    return this.finish<SourceWithWebhook>(
+      getSourceOperation({ client: this.api, path: { id } }),
+    );
+  }
+  patchSource(id: string, input: Record<string, unknown>): Promise<SourceWithWebhook> {
+    return this.finish<SourceWithWebhook>(
+      patchSourceOperation({ client: this.api, path: { id }, body: input as PatchSourceRequest }),
+    );
+  }
+  listSubscriptions(query = ""): Promise<SubscriptionList> {
+    return this.finish<SubscriptionList>(
+      listSubscriptionsOperation({
+        client: this.api,
+        query: parseQuery(query) as ListSubscriptionsData["query"],
+      }),
+    );
+  }
+  createSubscription(input: Record<string, unknown>): Promise<Subscription> {
+    return this.finish<Subscription>(
+      createSubscriptionOperation({
+        client: this.api,
+        body: input as CreateSubscriptionRequest,
+      }),
+    );
+  }
+  rotateWebhookSecret(id: string): Promise<WebhookSecretResponse> {
+    return this.finish<WebhookSecretResponse>(
+      rotateWebhookSecretOperation({ client: this.api, path: { id } }),
+    );
+  }
+  deleteSubscription(id: string): Promise<void> {
+    return this.finish<void>(
+      deleteSubscriptionOperation({ client: this.api, path: { id } }),
+    );
+  }
+  listEvents(query = ""): Promise<EventList> {
+    return this.finish<EventList>(
+      listEventsOperation({
+        client: this.api,
+        query: parseQuery(query) as ListEventsData["query"],
+      }),
+    );
+  }
+  claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal): Promise<ClaimResponse> {
+    return this.finish<ClaimResponse>(
+      claimDeliveries({
+        client: this.api,
+        body: input,
+        ...(signal ? { signal } : {}),
+      }),
+    );
+  }
+  ack(deliveryId: string, leaseToken: string): Promise<Delivery> {
+    return this.finish<Delivery>(
+      ackDelivery({
+        client: this.api,
+        path: { id: deliveryId },
+        body: { lease_token: leaseToken },
+      }),
+    );
+  }
+  nack(deliveryId: string, leaseToken: string, error?: string): Promise<Delivery> {
+    return this.finish<Delivery>(
+      nackDelivery({
+        client: this.api,
+        path: { id: deliveryId },
+        body: { lease_token: leaseToken, ...(error ? { error } : {}) },
+      }),
+    );
+  }
+  replay(deliveryId: string): Promise<Delivery> {
+    return this.finish<Delivery>(
+      replayDelivery({ client: this.api, path: { id: deliveryId } }),
+    );
+  }
 }

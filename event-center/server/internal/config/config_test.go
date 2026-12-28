@@ -18,6 +18,9 @@ func TestRateLimitDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !cfg.RequestValidationEnabled {
+		t.Fatal("OpenAPI request validation should be enabled by default")
+	}
 	if !cfg.RateLimitEnabled || cfg.RateLimitGlobalPerMinute != 1200 || cfg.RateLimitGlobalBurst != 300 || cfg.RateLimitAPIPerMinute != 240 || cfg.RateLimitAPIBurst != 60 || cfg.RateLimitWebhookPerMinute != 300 || cfg.RateLimitWebhookBurst != 100 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}

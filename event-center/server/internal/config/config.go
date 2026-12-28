@@ -43,6 +43,7 @@ type Config struct {
 	RateLimitAPIBurst         int
 	RateLimitWebhookPerMinute int
 	RateLimitWebhookBurst     int
+	RequestValidationEnabled  bool
 }
 
 // Load reads configuration from environment variables prefixed EVENT_CENTER_ (plus an optional .env file).
@@ -87,6 +88,7 @@ func Load() (Config, error) {
 	v.SetDefault("rate_limit_api_burst", 60)
 	v.SetDefault("rate_limit_webhook_per_minute", 300)
 	v.SetDefault("rate_limit_webhook_burst", 100)
+	v.SetDefault("request_validation_enabled", true)
 
 	cfg := Config{
 		Env:                       v.GetString("env"),
@@ -118,6 +120,7 @@ func Load() (Config, error) {
 		RateLimitAPIBurst:         v.GetInt("rate_limit_api_burst"),
 		RateLimitWebhookPerMinute: v.GetInt("rate_limit_webhook_per_minute"),
 		RateLimitWebhookBurst:     v.GetInt("rate_limit_webhook_burst"),
+		RequestValidationEnabled:  v.GetBool("request_validation_enabled"),
 	}
 	rawKey := v.GetString("master_key")
 	if rawKey == "" {

@@ -72,7 +72,7 @@ func TestMain(m *testing.M) {
 		PublicBaseURL: "https://events.test", LeaseTTL: 3 * time.Second, MaxAttempts: 2, RetryBase: 200 * time.Millisecond, RetryMax: 500 * time.Millisecond,
 		ClaimDefaultWait: 500 * time.Millisecond, ClaimMaxWait: 5 * time.Second, ClaimDefaultLimit: 10, ClaimMaxLimit: 100, BodyLimitBytes: 4096,
 		AcknowledgedRetention: 24 * time.Hour, GitHubAPIBaseURL: fakeGH.URL, WatcherPollInterval: 200 * time.Millisecond, CleanupInterval: time.Hour,
-		ShutdownTimeout: 2 * time.Second, LogLevel: "error",
+		ShutdownTimeout: 2 * time.Second, LogLevel: "error", RequestValidationEnabled: true,
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	a, err := app.New(runCtx, cfg, zap.NewNop())

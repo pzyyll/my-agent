@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/czllo/event-center/server/internal/store/generated"
 )
 
 // ConsumerRow is a stored consumer.
@@ -20,50 +22,59 @@ type ConsumerRow struct {
 	UpdatedAt time.Time
 }
 
+func consumerFromGenerated(c generated.Consumer) ConsumerRow {
+	return ConsumerRow{ID: c.ID, Name: c.Name, Status: c.Status, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+}
+
 // CreateConsumer inserts a consumer; duplicate name is ErrConflict.
 func (s *Store) CreateConsumer(ctx context.Context, name string) (ConsumerRow, error) {
 	c := ConsumerRow{ID: uuid.New(), Name: name, Status: "active"}
-	err := s.pool.QueryRow(ctx, `INSERT INTO consumers(id,name,status) VALUES($1,$2,$3) RETURNING created_at, updated_at`, c.ID, c.Name, c.Status).Scan(&c.CreatedAt, &c.UpdatedAt)
+	row, err := s.queries.CreateConsumer(ctx, generated.CreateConsumerParams{ID: c.ID, Name: c.Name, Status: c.Status})
 	if pgconnErr(err) == "23505" {
 		return ConsumerRow{}, fmt.Errorf("%w: consumer name exists", ErrConflict)
+	}
+	if err == nil {
+		c.CreatedAt = row.CreatedAt
+		c.UpdatedAt = row.UpdatedAt
 	}
 	return c, err
 }
 
 // GetConsumer reads one consumer.
 func (s *Store) GetConsumer(ctx context.Context, id uuid.UUID) (ConsumerRow, error) {
-	var c ConsumerRow
-	err := s.pool.QueryRow(ctx, `SELECT id,name,status,created_at,updated_at FROM consumers WHERE id=$1`, id).Scan(&c.ID, &c.Name, &c.Status, &c.CreatedAt, &c.UpdatedAt)
+	c, err := s.queries.GetConsumer(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ConsumerRow{}, fmt.Errorf("%w: consumer", ErrNotFound)
 	}
-	return c, err
+	if err != nil {
+		return ConsumerRow{}, err
+	}
+	return consumerFromGenerated(c), nil
 }
 
 // ListConsumers lists consumers newest first with keyset cursor.
 func (s *Store) ListConsumers(ctx context.Context, limit int, cursor string) ([]ConsumerRow, *string, error) {
-	args := []any{limit + 1}
-	where := ""
+	var cursorAt *time.Time
+	var cursorID *uuid.UUID
 	if cursor != "" {
 		t, id, err := decodeCursor(cursor)
 		if err != nil {
 			return nil, nil, err
 		}
-		args = append(args, t, id)
-		where = fmt.Sprintf("WHERE (created_at, id) < ($%d, $%d)", len(args)-1, len(args))
+		cursorAt = &t
+		cursorID = &id
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,name,status,created_at,updated_at FROM consumers `+where+` ORDER BY created_at DESC, id DESC LIMIT $1`, args...)
+	rows, err := s.queries.ListConsumers(ctx, generated.ListConsumersParams{
+		CursorAt: cursorAt,
+		CursorID: cursorID,
+		Limit:    int64(limit + 1),
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 	var out []ConsumerRow
-	for rows.Next() {
-		var c ConsumerRow
-		if err := rows.Scan(&c.ID, &c.Name, &c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, nil, err
-		}
-		out = append(out, c)
+	for _, row := range rows {
+		out = append(out, consumerFromGenerated(row))
 	}
 	items, next := encodeNextCursor(out, limit, func(c ConsumerRow) (time.Time, uuid.UUID) { return c.CreatedAt, c.ID })
 	return items, next, nil
@@ -81,9 +92,12 @@ func (s *Store) PatchConsumer(ctx context.Context, id uuid.UUID, name, status *s
 	if status != nil {
 		c.Status = *status
 	}
-	err = s.pool.QueryRow(ctx, `UPDATE consumers SET name=$2, status=$3, updated_at=now() WHERE id=$1 RETURNING updated_at`, id, c.Name, c.Status).Scan(&c.UpdatedAt)
+	updatedAt, err := s.queries.PatchConsumer(ctx, generated.PatchConsumerParams{ID: id, Name: c.Name, Status: c.Status})
 	if pgconnErr(err) == "23505" {
 		return ConsumerRow{}, fmt.Errorf("%w: consumer name exists", ErrConflict)
+	}
+	if err == nil {
+		c.UpdatedAt = updatedAt
 	}
 	return c, err
 }
@@ -95,4 +109,3 @@ func pgconnErr(err error) string {
 	}
 	return ""
 }
-

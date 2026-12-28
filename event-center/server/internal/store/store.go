@@ -1,11 +1,10 @@
-// Package store holds Event Center's PostgreSQL access and row mapping. SQL stays explicit so each transaction boundary
-// (event + dispatch job, claim leases, delivery transitions) is visible in one place.
+// Package store holds Event Center's PostgreSQL access and row mapping. SQL lives in queries/*.sql and is compiled by
+// sqlc; transaction boundaries (event + dispatch job, claim leases, delivery transitions) remain explicit here.
 package store
 
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/czllo/event-center/server/internal/store/generated"
 )
 
 // Sentinel errors mapped to HTTP responses by the API layer.
@@ -26,11 +27,14 @@ var (
 
 // Store is the PostgreSQL-backed repository.
 type Store struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	queries *generated.Queries
 }
 
 // New wraps a pgx pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+func New(pool *pgxpool.Pool) *Store {
+	return &Store{pool: pool, queries: generated.New(pool)}
+}
 
 // Pool exposes the pool for transactions shared with River job insertion.
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
@@ -47,8 +51,6 @@ func (s *Store) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	}
 	return tx.Commit(ctx)
 }
-
-func scanTimePtr(v *time.Time) *time.Time { return v }
 
 func encodeCursor(t time.Time, id uuid.UUID) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(t.UTC().Format(time.RFC3339Nano) + "|" + id.String()))
@@ -73,26 +75,6 @@ func decodeCursor(cursor string) (time.Time, uuid.UUID, error) {
 	}
 	return t, id, nil
 }
-
-func jsonBytes(v any, fallback string) []byte {
-	if v == nil {
-		return []byte(fallback)
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return []byte(fallback)
-	}
-	return b
-}
-
-func nullableString(v *string) any {
-	if v == nil {
-		return nil
-	}
-	return *v
-}
-
-func ptrString(v string) *string { if v == "" { return nil }; return &v }
 
 func encodeNextCursor[T any](rows []T, limit int, at func(T) (time.Time, uuid.UUID)) ([]T, *string) {
 	if len(rows) > limit {

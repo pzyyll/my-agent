@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/czllo/event-center/server/internal/store/generated"
 )
 
 // IdempotencyRecord is a stored management response keyed by Idempotency-Key.
@@ -24,20 +26,38 @@ type IdempotencyRecord struct {
 
 // GetIdempotency reads a stored record; ErrNotFound when absent.
 func (s *Store) GetIdempotency(ctx context.Context, principalID uuid.UUID, key string) (IdempotencyRecord, error) {
-	var r IdempotencyRecord
-	err := s.pool.QueryRow(ctx, `SELECT principal_id,key,method,path,request_hash,status,content_type,response_body,created_at FROM idempotency_keys WHERE principal_id=$1 AND key=$2`, principalID, key).
-		Scan(&r.PrincipalID, &r.Key, &r.Method, &r.Path, &r.RequestHash, &r.Status, &r.ContentType, &r.ResponseBody, &r.CreatedAt)
+	row, err := s.queries.GetIdempotency(ctx, generated.GetIdempotencyParams{PrincipalID: principalID, Key: key})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return IdempotencyRecord{}, ErrNotFound
 	}
-	return r, err
+	if err != nil {
+		return IdempotencyRecord{}, err
+	}
+	return IdempotencyRecord{
+		PrincipalID:  row.PrincipalID,
+		Key:          row.Key,
+		Method:       row.Method,
+		Path:         row.Path,
+		RequestHash:  row.RequestHash,
+		Status:       int(row.Status),
+		ContentType:  row.ContentType,
+		ResponseBody: row.ResponseBody,
+		CreatedAt:    row.CreatedAt,
+	}, nil
 }
 
 // PutIdempotency stores a response record once per key.
 func (s *Store) PutIdempotency(ctx context.Context, r IdempotencyRecord) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO idempotency_keys(principal_id,key,method,path,request_hash,status,content_type,response_body) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (principal_id,key) DO NOTHING`,
-		r.PrincipalID, r.Key, r.Method, r.Path, r.RequestHash, r.Status, r.ContentType, r.ResponseBody)
-	return err
+	return s.queries.PutIdempotency(ctx, generated.PutIdempotencyParams{
+		PrincipalID:  r.PrincipalID,
+		Key:          r.Key,
+		Method:       r.Method,
+		Path:         r.Path,
+		RequestHash:  r.RequestHash,
+		Status:       int32(r.Status),
+		ContentType:  r.ContentType,
+		ResponseBody: r.ResponseBody,
+	})
 }
 
 // AuditEntry is one redacted management audit row (never contains headers, bodies or secrets).
@@ -57,7 +77,15 @@ func (s *Store) InsertAudit(ctx context.Context, e AuditEntry) error {
 	if len(e.Metadata) == 0 {
 		e.Metadata = []byte(`{}`)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO audit_logs(actor_key_id,actor_name,action,resource_type,resource_id,request_id,status,metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-		e.ActorKeyID, e.ActorName, e.Action, e.Resource, e.ResourceID, e.RequestID, e.Status, e.Metadata)
-	return err
+	actorKeyID := e.ActorKeyID
+	return s.queries.InsertAudit(ctx, generated.InsertAuditParams{
+		ActorKeyID:   &actorKeyID,
+		ActorName:    e.ActorName,
+		Action:       e.Action,
+		ResourceType: e.Resource,
+		ResourceID:   e.ResourceID,
+		RequestID:    e.RequestID,
+		Status:       int32(e.Status),
+		Metadata:     e.Metadata,
+	})
 }

@@ -9,6 +9,11 @@
     "./pi-roam": "./src/pi-roam-adapter.ts"
   },
   "scripts": {
+    "generate": "openapi-ts -f openapi-ts.config.ts",
     "test": "bun test"
+  },
+  "devDependencies": {
+    "@hey-api/openapi-ts": "0.99.0",
+    "typescript": "6.0.3"
   }
 }

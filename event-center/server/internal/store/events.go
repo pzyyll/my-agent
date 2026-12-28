@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/czllo/event-center/server/internal/store/generated"
 )
 
 // EventRow is a stored normalized event.
@@ -24,25 +26,31 @@ type EventRow struct {
 	ReceivedAt time.Time
 }
 
-const eventColumns = `id,source_id,external_id,type,subject,payload,source_uri,occurred_at,received_at`
+func eventFromGenerated(e generated.Event) EventRow {
+	out := EventRow{
+		ID:         e.ID,
+		SourceID:   e.SourceID,
+		ExternalID: e.ExternalID,
+		Type:       e.Type,
+		Subject:    e.Subject,
+		SourceURI:  e.SourceUri,
+		OccurredAt: e.OccurredAt,
+		ReceivedAt: e.ReceivedAt,
+	}
+	if len(e.Payload) > 0 {
+		_ = json.Unmarshal(e.Payload, &out.Payload)
+	}
+	if out.Payload == nil {
+		out.Payload = map[string]any{}
+	}
+	return out
+}
 
-func scanEvent(row pgx.Row) (EventRow, error) {
-	var e EventRow
-	var payload []byte
-	err := row.Scan(&e.ID, &e.SourceID, &e.ExternalID, &e.Type, &e.Subject, &payload, &e.SourceURI, &e.OccurredAt, &e.ReceivedAt)
+func eventNotFound(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return EventRow{}, fmt.Errorf("%w: event", ErrNotFound)
+		return fmt.Errorf("%w: event", ErrNotFound)
 	}
-	if err != nil {
-		return EventRow{}, err
-	}
-	if len(payload) > 0 {
-		_ = json.Unmarshal(payload, &e.Payload)
-	}
-	if e.Payload == nil {
-		e.Payload = map[string]any{}
-	}
-	return e, nil
+	return err
 }
 
 // InsertEventTx inserts an event once per (source_id, external_id). On a duplicate it returns the existing row with
@@ -58,76 +66,80 @@ func (s *Store) InsertEventTx(ctx context.Context, tx pgx.Tx, e EventRow) (Event
 		e.Payload = map[string]any{}
 	}
 	payload, _ := json.Marshal(e.Payload)
-	var out EventRow
-	var raw []byte
-	err := tx.QueryRow(ctx, `INSERT INTO events(id,source_id,external_id,type,subject,payload,source_uri,occurred_at,received_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (source_id, external_id) DO NOTHING RETURNING `+eventColumns,
-		e.ID, e.SourceID, e.ExternalID, e.Type, e.Subject, payload, e.SourceURI, e.OccurredAt, e.ReceivedAt).
-		Scan(&out.ID, &out.SourceID, &out.ExternalID, &out.Type, &out.Subject, &raw, &out.SourceURI, &out.OccurredAt, &out.ReceivedAt)
+	q := s.queries.WithTx(tx)
+	inserted, err := q.InsertEvent(ctx, generated.InsertEventParams{
+		ID:         e.ID,
+		SourceID:   e.SourceID,
+		ExternalID: e.ExternalID,
+		Type:       e.Type,
+		Subject:    e.Subject,
+		Payload:    payload,
+		SourceUri:  e.SourceURI,
+		OccurredAt: e.OccurredAt,
+		ReceivedAt: e.ReceivedAt,
+	})
 	if err == nil {
-		_ = json.Unmarshal(raw, &out.Payload)
-		if out.Payload == nil {
-			out.Payload = map[string]any{}
-		}
-		return out, true, nil
+		return eventFromGenerated(inserted), true, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return EventRow{}, false, err
 	}
-	out, err = scanEvent(tx.QueryRow(ctx, `SELECT `+eventColumns+` FROM events WHERE source_id=$1 AND external_id=$2`, e.SourceID, e.ExternalID))
-	return out, false, err
+	existing, err := q.GetEventBySourceExternal(ctx, generated.GetEventBySourceExternalParams{
+		SourceID:   e.SourceID,
+		ExternalID: e.ExternalID,
+	})
+	if err != nil {
+		return EventRow{}, false, eventNotFound(err)
+	}
+	return eventFromGenerated(existing), false, nil
 }
 
 // GetEvent reads an event.
 func (s *Store) GetEvent(ctx context.Context, id uuid.UUID) (EventRow, error) {
-	return scanEvent(s.pool.QueryRow(ctx, `SELECT `+eventColumns+` FROM events WHERE id=$1`, id))
+	e, err := s.queries.GetEvent(ctx, id)
+	if err != nil {
+		return EventRow{}, eventNotFound(err)
+	}
+	return eventFromGenerated(e), nil
 }
 
 // ListEvents lists events newest first with optional filters and keyset cursor.
 func (s *Store) ListEvents(ctx context.Context, limit int, cursor, sourceID, eventType string) ([]EventRow, *string, error) {
-	args := []any{}
-	conds := []string{"1=1"}
+	var sourceIDPtr *uuid.UUID
 	if sourceID != "" {
 		id, err := uuid.Parse(sourceID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: source_id", ErrInvalid)
 		}
-		args = append(args, id)
-		conds = append(conds, fmt.Sprintf("source_id=$%d", len(args)))
+		sourceIDPtr = &id
 	}
+	var eventTypePtr *string
 	if eventType != "" {
-		args = append(args, eventType)
-		conds = append(conds, fmt.Sprintf("type=$%d", len(args)))
+		eventTypePtr = &eventType
 	}
+	var cursorAt *time.Time
+	var cursorID *uuid.UUID
 	if cursor != "" {
 		t, id, err := decodeCursor(cursor)
 		if err != nil {
 			return nil, nil, err
 		}
-		args = append(args, t, id)
-		conds = append(conds, fmt.Sprintf("(received_at, id) < ($%d, $%d)", len(args)-1, len(args)))
+		cursorAt = &t
+		cursorID = &id
 	}
-	args = append(args, limit+1)
-	rows, err := s.pool.Query(ctx, fmt.Sprintf(`SELECT %s FROM events WHERE %s ORDER BY received_at DESC, id DESC LIMIT $%d`, eventColumns, joinAnd(conds), len(args)), args...)
+	rows, err := s.queries.ListEvents(ctx, generated.ListEventsParams{
+		SourceID: sourceIDPtr,
+		Type:     eventTypePtr,
+		CursorAt: cursorAt,
+		CursorID: cursorID,
+		Limit:    int64(limit + 1),
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 	var out []EventRow
-	for rows.Next() {
-		var e EventRow
-		var payload []byte
-		if err := rows.Scan(&e.ID, &e.SourceID, &e.ExternalID, &e.Type, &e.Subject, &payload, &e.SourceURI, &e.OccurredAt, &e.ReceivedAt); err != nil {
-			return nil, nil, err
-		}
-		_ = json.Unmarshal(payload, &e.Payload)
-		if e.Payload == nil {
-			e.Payload = map[string]any{}
-		}
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
+	for _, row := range rows {
+		out = append(out, eventFromGenerated(row))
 	}
 	items, next := encodeNextCursor(out, limit, func(e EventRow) (time.Time, uuid.UUID) { return e.ReceivedAt, e.ID })
 	return items, next, nil
@@ -137,11 +149,12 @@ func (s *Store) ListEvents(ctx context.Context, limit int, cursor, sourceID, eve
 func (s *Store) DispatchEvent(ctx context.Context, eventID uuid.UUID, maxAttempts int) ([]uuid.UUID, error) {
 	var created []uuid.UUID
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
-		ev, err := scanEvent(tx.QueryRow(ctx, `SELECT `+eventColumns+` FROM events WHERE id=$1`, eventID))
+		q := s.queries.WithTx(tx)
+		ev, err := q.GetEvent(ctx, eventID)
 		if err != nil {
-			return err
+			return eventNotFound(err)
 		}
-		created, err = s.DispatchEventTx(ctx, tx, ev, maxAttempts)
+		created, err = s.DispatchEventTx(ctx, tx, eventFromGenerated(ev), maxAttempts)
 		return err
 	})
 	return created, err

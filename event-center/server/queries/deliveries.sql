@@ -1,0 +1,75 @@
+-- name: InsertDeliveryIfAbsent :one
+INSERT INTO deliveries(id, subscription_id, consumer_id, event_id, status, max_attempts)
+VALUES(sqlc.arg('id'), sqlc.arg('subscription_id'), sqlc.arg('consumer_id'), sqlc.arg('event_id'), 'pending', sqlc.arg('max_attempts'))
+ON CONFLICT (subscription_id, event_id) DO NOTHING
+RETURNING id;
+
+-- name: ExpireLeases :exec
+UPDATE deliveries
+SET status = CASE WHEN attempt_count >= max_attempts THEN 'dead_letter' ELSE 'retry' END,
+    lease_token = NULL, lease_expires_at = NULL, next_attempt_at = now(), updated_at = now()
+WHERE consumer_id = sqlc.arg('consumer_id') AND status = 'leased' AND lease_expires_at <= now();
+
+-- name: ListClaimableDeliveries :many
+SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
+FROM deliveries
+WHERE consumer_id = sqlc.arg('consumer_id') AND status IN ('pending', 'retry') AND next_attempt_at <= now()
+ORDER BY next_attempt_at ASC, created_at ASC
+FOR UPDATE SKIP LOCKED
+LIMIT sqlc.arg('limit')::bigint;
+
+-- name: LeaseDelivery :one
+UPDATE deliveries
+SET status = 'leased', attempt_count = attempt_count + 1, lease_token = sqlc.arg('lease_token'), lease_expires_at = sqlc.arg('lease_expires_at'), updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at;
+
+-- name: GetDelivery :one
+SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
+FROM deliveries
+WHERE id = sqlc.arg('id');
+
+-- name: ListDeliveries :many
+SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
+FROM deliveries
+WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+  AND (sqlc.narg('subscription_id')::uuid IS NULL OR subscription_id = sqlc.narg('subscription_id')::uuid)
+  AND (sqlc.narg('cursor_at')::timestamptz IS NULL
+       OR (created_at, id) < (sqlc.narg('cursor_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg('limit')::bigint;
+
+-- name: LockDelivery :one
+SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
+FROM deliveries
+WHERE id = sqlc.arg('id')
+FOR UPDATE;
+
+-- name: AckDelivery :one
+UPDATE deliveries
+SET status = 'acknowledged', acked_at = now(), lease_expires_at = NULL, updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at;
+
+-- name: DeadLetterDelivery :one
+UPDATE deliveries
+SET status = 'dead_letter', lease_token = NULL, lease_expires_at = NULL, last_error = sqlc.arg('last_error'), updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at;
+
+-- name: RetryDelivery :one
+UPDATE deliveries
+SET status = 'retry', lease_token = NULL, lease_expires_at = NULL, next_attempt_at = sqlc.arg('next_attempt_at'), last_error = sqlc.arg('last_error'), updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at;
+
+-- name: ReplayDelivery :one
+UPDATE deliveries
+SET status = 'pending', attempt_count = 0, next_attempt_at = now(), lease_token = NULL, lease_expires_at = NULL,
+    acked_at = NULL, last_error = NULL, updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at;
+
+-- name: DeleteAcknowledgedBefore :execrows
+DELETE FROM deliveries
+WHERE status = 'acknowledged' AND acked_at < sqlc.arg('cutoff');
