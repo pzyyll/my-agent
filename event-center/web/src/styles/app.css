@@ -146,9 +146,9 @@ body {
     cursor: pointer;
     white-space: nowrap;
     box-shadow: var(--shadow-btn);
-    transition: background-color 140ms ease, border-color 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
   }
-  .ec-btn:hover:not(:disabled) {
+  .ec-btn:not(.ec-btn-primary, .ec-btn-accent, .ec-btn-neutral, .ec-btn-error):hover:not(:disabled) {
     background-color: var(--color-surface-hover);
   }
   .ec-btn:disabled {
@@ -165,9 +165,6 @@ body {
     color: var(--color-primary-content);
     border-color: transparent;
   }
-  .ec-btn-primary:hover:not(:disabled) {
-    background-color: color-mix(in oklab, var(--color-primary) 92%, var(--color-primary-content));
-  }
   .ec-btn-accent {
     background-color: var(--color-accent);
     color: var(--color-accent-content);
@@ -182,6 +179,18 @@ body {
     background-color: var(--color-error);
     color: var(--color-error-content);
     border-color: transparent;
+  }
+  .ec-btn-primary:hover:not(:disabled),
+  .ec-btn-accent:hover:not(:disabled),
+  .ec-btn-neutral:hover:not(:disabled),
+  .ec-btn-error:hover:not(:disabled) {
+    opacity: 0.86;
+  }
+  .ec-btn-primary:active:not(:disabled),
+  .ec-btn-accent:active:not(:disabled),
+  .ec-btn-neutral:active:not(:disabled),
+  .ec-btn-error:active:not(:disabled) {
+    opacity: 0.78;
   }
   .ec-btn-ghost {
     background-color: transparent;
@@ -364,9 +373,9 @@ body {
     font-size: 0.875rem;
     font-weight: 500;
     text-decoration: none;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
   }
-  .ec-nav-item:hover {
+  .ec-nav-item:not([data-active="true"]):hover {
     background-color: var(--color-surface-hover);
   }
   .ec-nav-item[data-active="true"] {
@@ -375,6 +384,9 @@ body {
     border-color: transparent;
     font-weight: 700;
     box-shadow: var(--shadow-btn);
+  }
+  .ec-nav-item[data-active="true"]:hover {
+    opacity: 0.9;
   }
 
   .ec-tablist {
