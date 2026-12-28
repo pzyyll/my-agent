@@ -15,8 +15,7 @@ That is the only Event Center configuration. You do not enter session ids, consu
 ### GitHub access order
 
 1. **Built-in GitHub token**: the optional Vault token above. Calls GitHub's REST API directly.
-2. **Official GitHub MCP**: the agent may use its configured GitHub MCP tools for GitHub operations those tools support. The official GitHub MCP server currently exposes no repository-webhook creation tool, so automatic hook registration cannot use it and continues to the next route.
-3. **gh CLI**: when no built-in token is saved, hook list/registration runs `gh api` using the machine's existing GitHub CLI login. The webhook secret is sent to `gh` over stdin, never in command arguments or tool results.
+2. **gh CLI**: when no built-in token is saved or its request fails, hook list/registration runs `gh api` using the machine's existing GitHub CLI login. After a failed token registration, the plugin lists hooks through `gh` before creating one, so a lost response does not create a duplicate. The webhook secret is sent to `gh` over stdin, never in command arguments or tool results.
 
 If no route can manage webhooks the watcher result contains `pending_repair` with a safe reason code instead of claiming success. The GitHub token needs permission to manage repository webhooks for the target repositories; repositories without that permission and third-party repositories cannot receive automatic Issue/PR webhooks. Release watches still work through Event Center's polling watcher.
 

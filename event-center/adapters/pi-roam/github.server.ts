@@ -57,8 +57,30 @@ export function createGhRegistrar(options: { run?: CommandRunner; program?: stri
   };
 }
 
-/** The built-in integration path. An explicit Vault GitHub token wins; otherwise use the signed-in gh CLI. */
-export function githubRegistrar(config: { github?: string; githubUrl?: string }): GitHubRegistrar {
-  if (config.github?.trim()) return createGitHubRegistrar({ baseUrl: config.githubUrl, token: config.github.trim() });
-  return createGhRegistrar();
+export type GitHubAccessOptions = { github?: string; githubUrl?: string; fetch?: typeof fetch; run?: CommandRunner; program?: string };
+
+/** Built-in GitHub token first, then the signed-in gh CLI. */
+export function githubRegistrar(config: GitHubAccessOptions): GitHubRegistrar {
+  const token = config.github?.trim();
+  const gh = createGhRegistrar({ run: config.run, program: config.program });
+  if (!token) return gh;
+  const direct = createGitHubRegistrar({ baseUrl: config.githubUrl, token, fetch: config.fetch });
+  return {
+    async list(repository) {
+      try { return await direct.list(repository); }
+      catch { return await gh.list(repository); }
+    },
+    async register(input) {
+      try { return await direct.register(input); }
+      catch {
+        // REST may have created the hook before the response was lost. Look before retrying through gh so that a token
+        // failure cannot silently duplicate the webhook.
+        try {
+          const existing = (await gh.list(input.repository)).find((hook) => hook.url === input.webhookUrl);
+          if (existing) return { id: existing.id };
+        } catch { /* reports the gh registration attempt below */ }
+        return await gh.register(input);
+      }
+    },
+  };
 }

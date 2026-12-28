@@ -1,6 +1,6 @@
 // Global Event Center connection: the Event Center token is all the user provides for management and delivery. The
 // plugin provisions each session's consumer and keys automatically. The optional GitHub token selects the built-in
-// GitHub API route; without it the plugin uses the signed-in gh CLI (and the agent may use GitHub MCP tools).
+// GitHub API route; without it the plugin uses the signed-in gh CLI.
 import { useEffect, useRef, useState } from "react";
 import { ActionRow, ErrorLine, InputRow, RowList, RowNote, useAction, useHeld, useMessages, type PlainAccess } from "@earendil-works/pi-roam/v1/web";
 import { EventCenterSettings } from "./contract.ts";

@@ -3,14 +3,30 @@ import { test } from "node:test";
 import { GitHubApiError } from "@event-center/sdk";
 import { createGhRegistrar, githubRegistrar, type CommandRunner } from "../github.server.ts";
 
-test("GitHub access prefers the built-in token", async () => {
-  let called = false;
-  const registrar = githubRegistrar({ github: "builtin-token" });
-  assert.equal(typeof registrar.list, "function");
-  // The token adapter uses fetch, never gh. A dead local endpoint fails at fetch, proving it did not run gh.
-  const tokenRegistrar = githubRegistrar({ github: "builtin-token", githubUrl: "http://127.0.0.1:1" });
-  await assert.rejects(() => tokenRegistrar.list("acme/repo"));
-  assert.equal(called, false);
+test("GitHub access prefers the built-in token and falls back to gh on token failure", async () => {
+  let ghCalls = 0;
+  const run: CommandRunner = async (_program, args) => {
+    ghCalls++;
+    if (args.includes("GET")) return { stdout: JSON.stringify([]), stderr: "", code: 0 };
+    return { stdout: JSON.stringify({ id: 9002 }), stderr: "", code: 0 };
+  };
+  let auth: string | undefined;
+  const fakeFetch = (async (_url: any, init?: any) => {
+    auth = init?.headers?.Authorization;
+    return new Response(JSON.stringify([{ id: 1, config: { url: "https://events.example/hooks/existing" }, events: ["issues"], active: true }]), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const preferred = githubRegistrar({ github: "builtin-token", fetch: fakeFetch, run });
+  assert.equal((await preferred.list("acme/repo"))[0]!.id, 1);
+  assert.equal(auth, "Bearer builtin-token");
+  assert.equal(ghCalls, 0);
+
+  const denied = (async () => new Response("denied", { status: 401 })) as typeof fetch;
+  const fallback = githubRegistrar({ github: "expired-token", fetch: denied, run });
+  assert.deepEqual(await fallback.list("acme/repo"), []);
+  assert.equal(ghCalls, 1);
+  const registered = await fallback.register({ repository: "acme/repo", webhookUrl: "https://events.example/hooks/new", secret: "s3cret", events: ["issues"] });
+  assert.equal(registered.id, 9002);
+  assert.equal(ghCalls, 3, "failed token registration lists through gh before registering");
 });
 
 test("gh fallback lists and registers hooks without putting the webhook secret in argv", async () => {

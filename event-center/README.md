@@ -22,7 +22,7 @@ The native plugin in `adapters/pi-roam` installs into a Pi Roam plugins folder. 
 
 It registers callable management tools through Pi Roam's native tool-switch kind (`event__center__tools__*`). Each session gets its own Event Center consumer automatically, and notifications return to the session that asked for the monitor. The only global configuration is the Event Center URL and one Event Center token, plus an optional built-in GitHub token, stored in Pi Vault. There are no owner-approval or per-session setup steps. See the [setup guide](adapters/pi-roam/README.md#one-time-connection-setup).
 
-GitHub access uses the built-in Vault token first, configured official GitHub MCP tools where they support the operation, and otherwise the signed-in `gh` CLI. The official GitHub MCP server currently has no repository-webhook creation tool, so automatic webhook setup uses the built-in token or `gh`. The server keeps credentials out of model output and sends `gh` secrets over stdin.
+GitHub access tries the built-in Vault token first, then the signed-in `gh` CLI. If the token request fails, hook lookup checks through `gh` before registering so a lost response cannot create a duplicate. The server keeps credentials out of model output and sends `gh` secrets over stdin.
 
 Legacy environment variables remain only before the first global save (tests and development):
 
