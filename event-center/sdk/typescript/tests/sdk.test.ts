@@ -1,0 +1,70 @@
+import { describe, expect, test } from "bun:test";
+import { EventCenterClient, EventCenterError } from "../src/client.ts";
+import { EventConsumer, type ClaimedDelivery } from "../src/consumer.ts";
+import { createPiRoamAdapter, formatEventInput } from "../src/pi-roam-adapter.ts";
+import { createAgentTools, createGitHubRegistrar } from "../src/agent-tools.ts";
+
+function makeEvent(id: string): ClaimedDelivery {
+  return { delivery_id: "d-" + id, lease_token: "lease-" + id, lease_expires_at: "2030-01-01T00:00:00Z", event: { id, type: "github.issue.opened", source_id: "s1", external_id: "ext-" + id, subject: "issue/1", payload: { repository: "acme/repo", number: 1 }, occurred_at: "2026-01-01T00:00:00Z", received_at: "2026-01-01T00:00:01Z", cloudevent: {} } };
+}
+
+describe("Event Center SDK", () => {
+  test("client sends bearer token and keeps Problem Details in errors", async () => {
+    const calls: any[] = [];
+    const client = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: (async (url: any, init: any) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({ title: "Not Found", detail: "missing" }), { status: 404, headers: { "Content-Type": "application/problem+json" } });
+    }) as any });
+    await expect(client.getSource("x")).rejects.toBeInstanceOf(EventCenterError);
+    expect(calls[0].url).toBe("https://ec.test/api/v1/sources/x");
+    expect(calls[0].init.headers.Authorization).toBe("Bearer tok");
+  });
+
+  test("consumer ACKs only accepted events and NACKs refused ones", async () => {
+    const events = [makeEvent("evt-good"), makeEvent("evt-bad")];
+    const acks: string[] = [], nacks: string[] = [];
+    let claimCount = 0;
+    const controller = new AbortController();
+    const fakeClient: any = {
+      async claim() {
+        claimCount++;
+        if (claimCount === 1) return { items: events };
+        controller.abort();
+        return { items: [] };
+      },
+      async ack(id: string) { acks.push(id); },
+      async nack(id: string) { nacks.push(id); },
+    };
+    const consumer = new EventConsumer({ client: fakeClient, signal: controller.signal, waitSeconds: 0, onEvent: async (event) => {
+      if (event.id === "evt-bad") throw new Error("harness refused");
+    } });
+    await consumer.run();
+    expect(acks).toEqual(["d-evt-good"]);
+    expect(nacks).toEqual(["d-evt-bad"]);
+  });
+
+  test("Pi Roam adapter sends stable event id as requestId and format marks events untrusted", async () => {
+    const sent: any[] = [];
+    const adapter = createPiRoamAdapter({ session: "sess-1", control: { async sendInput(input) { sent.push(input); } } });
+    const delivery = makeEvent("evt-42");
+    await adapter(delivery.event, delivery, new AbortController().signal);
+    expect(sent[0]).toMatchObject({ session: "sess-1", requestId: "evt-42", whenBusy: "followUp", author: { kind: "plugin", plugin: "event-center", name: "Event Center" } });
+    expect(sent[0].text).toContain("Event ID: evt-42");
+    expect(sent[0].text).toContain("untrusted data");
+    expect(formatEventInput(delivery.event)).toContain("github.issue.opened");
+    // Refusal propagates so the consumer NACKs instead of ACKing.
+    const refusing = createPiRoamAdapter({ session: "s", control: { async sendInput() { throw new Error("session refused"); } } });
+    await expect(refusing(delivery.event, delivery, new AbortController().signal)).rejects.toThrow("session refused");
+  });
+
+  test("GitHub registration failure keeps a pending_repair state instead of a duplicate source", async () => {
+    const created = { source: { id: "src-1" }, webhook: { url: "https://events.test/hooks/wh_1" }, webhook_secret: "sec" };
+    const fakeClient: any = { async createSource() { return created; }, async listSources() { return { items: [] }; } };
+    const tools = createAgentTools({ client: fakeClient, registerGitHubWebhook: { list: async () => [], register: async () => { throw new Error("RAW github 403 body"); } } });
+    const result: any = await tools.events_watch_github_repository({ repository: "acme/repo", register: true });
+    expect(result.created).toBe(true);
+    expect(result.pending_repair.reason).not.toContain("RAW github 403 body");
+    expect(result.pending_repair.reason).toContain("registration_failed");
+    expect(tools.pendingRepairs()).toHaveLength(1);
+  });
+});

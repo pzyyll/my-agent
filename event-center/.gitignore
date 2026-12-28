@@ -1,0 +1,9 @@
+server/bin/
+*.exe
+.env
+coverage.out
+
+node_modules/
+dist/
+*.tmp.json
+*.tmp.key

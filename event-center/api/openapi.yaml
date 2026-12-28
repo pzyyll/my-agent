@@ -1,0 +1,1156 @@
+openapi: 3.0.3
+info:
+  title: Event Center API
+  version: 0.1.0
+  description: Event Center V0.1 management, webhook and delivery API.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      security: []
+      responses:
+        "200":
+          description: Process is alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      operationId: getReadyz
+      security: []
+      responses:
+        "200":
+          description: Service and database are ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: Dependency not ready
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/sources:
+    post:
+      operationId: createSource
+      tags: [sources]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSourceRequest"
+      responses:
+        "201":
+          description: Source created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceWithWebhook"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+    get:
+      operationId: listSources
+      tags: [sources]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [webhook, watcher]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, paused, archived]
+      responses:
+        "200":
+          description: Sources page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceList"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/sources/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getSource
+      tags: [sources]
+      responses:
+        "200":
+          description: Source detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceWithWebhook"
+        "404":
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: patchSource
+      tags: [sources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchSourceRequest"
+      responses:
+        "200":
+          description: Source updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceWithWebhook"
+        "404":
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteSource
+      tags: [sources]
+      responses:
+        "204":
+          description: Source archived
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/sources/{id}/webhook:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getSourceWebhook
+      tags: [webhooks]
+      responses:
+        "200":
+          description: Webhook configuration (without secret)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookConfig"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/sources/{id}/webhook/rotate-secret:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: rotateWebhookSecret
+      tags: [webhooks]
+      responses:
+        "200":
+          description: New secret shown once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookSecretResponse"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/sources/{id}/webhook/verify:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: verifyWebhook
+      tags: [webhooks]
+      responses:
+        "200":
+          description: Current verification state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookConfig"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/sources/{id}/watcher:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getWatcher
+      tags: [watchers]
+      responses:
+        "200":
+          description: Watcher status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WatcherStatus"
+        "404":
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: patchWatcher
+      tags: [watchers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchWatcherRequest"
+      responses:
+        "200":
+          description: Watcher updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WatcherStatus"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/sources/{id}/watcher/check:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: checkWatcher
+      tags: [watchers]
+      responses:
+        "200":
+          description: Check completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WatcherCheckResult"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "502":
+          $ref: "#/components/responses/Problem"
+  /api/v1/consumers:
+    post:
+      operationId: createConsumer
+      tags: [consumers]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConsumerRequest"
+      responses:
+        "201":
+          description: Consumer created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consumer"
+        "409":
+          $ref: "#/components/responses/Problem"
+    get:
+      operationId: listConsumers
+      tags: [consumers]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Consumers page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsumerList"
+  /api/v1/consumers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getConsumer
+      tags: [consumers]
+      responses:
+        "200":
+          description: Consumer detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consumer"
+        "404":
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: patchConsumer
+      tags: [consumers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchConsumerRequest"
+      responses:
+        "200":
+          description: Consumer updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consumer"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/consumers/{id}/keys:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: createConsumerKey
+      tags: [consumers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConsumerKeyRequest"
+      responses:
+        "201":
+          description: Consumer API key (plaintext shown once)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIKeyCreated"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/keys/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    delete:
+      operationId: revokeApiKey
+      tags: [consumers]
+      responses:
+        "204":
+          description: API key revoked
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/subscriptions:
+    post:
+      operationId: createSubscription
+      tags: [subscriptions]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSubscriptionRequest"
+      responses:
+        "201":
+          description: Subscription created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+    get:
+      operationId: listSubscriptions
+      tags: [subscriptions]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: consumer_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: source_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Subscriptions page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionList"
+  /api/v1/subscriptions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getSubscription
+      tags: [subscriptions]
+      responses:
+        "200":
+          description: Subscription detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "404":
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: patchSubscription
+      tags: [subscriptions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchSubscriptionRequest"
+      responses:
+        "200":
+          description: Subscription updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "404":
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteSubscription
+      tags: [subscriptions]
+      responses:
+        "204":
+          description: Subscription deleted
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/events:
+    get:
+      operationId: listEvents
+      tags: [events]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: source_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: type
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Events page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventList"
+  /api/v1/events/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getEvent
+      tags: [events]
+      responses:
+        "200":
+          description: Event detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/deliveries:
+    get:
+      operationId: listDeliveries
+      tags: [deliveries]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, leased, retry, acknowledged, dead_letter]
+        - name: subscription_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Deliveries page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryList"
+  /api/v1/deliveries/claim:
+    post:
+      operationId: claimDeliveries
+      tags: [deliveries]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimRequest"
+      responses:
+        "200":
+          description: Claimed deliveries (possibly empty after long poll)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimResponse"
+        "403":
+          $ref: "#/components/responses/Problem"
+  /api/v1/deliveries/{id}/ack:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: ackDelivery
+      tags: [deliveries]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LeaseRequest"
+      responses:
+        "200":
+          description: Delivery acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delivery"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+  /api/v1/deliveries/{id}/nack:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: nackDelivery
+      tags: [deliveries]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NackRequest"
+      responses:
+        "200":
+          description: Delivery scheduled for retry or dead-lettered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delivery"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+  /api/v1/deliveries/{id}/replay:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: replayDelivery
+      tags: [deliveries]
+      responses:
+        "200":
+          description: Delivery reset to pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Delivery"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+  /hooks/{public_id}:
+    parameters:
+      - name: public_id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: receiveWebhook
+      tags: [webhooks]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Ping or duplicate accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookAccepted"
+        "202":
+          description: Event accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookAccepted"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "413":
+          $ref: "#/components/responses/Problem"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    PathId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 200
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+  responses:
+    Problem:
+      description: RFC 9457 Problem Details
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        request_id:
+          type: string
+    JsonObject:
+      type: object
+      additionalProperties: true
+    Source:
+      type: object
+      required: [id, name, kind, provider, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [webhook, watcher]
+        provider:
+          type: string
+          enum: [github, generic]
+        external_id:
+          type: string
+        status:
+          type: string
+          enum: [active, paused, archived]
+        metadata:
+          $ref: "#/components/schemas/JsonObject"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    WebhookConfig:
+      type: object
+      required: [source_id, url, verification_type]
+      properties:
+        source_id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        verification_type:
+          type: string
+          enum: [hmac_sha256, bearer]
+        external_hook_id:
+          type: string
+          nullable: true
+        verified_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_received_at:
+          type: string
+          format: date-time
+          nullable: true
+    SourceWithWebhook:
+      type: object
+      required: [source]
+      properties:
+        source:
+          $ref: "#/components/schemas/Source"
+        webhook:
+          $ref: "#/components/schemas/WebhookConfig"
+        webhook_secret:
+          type: string
+          description: Shown only once when the webhook source is created.
+        watcher:
+          $ref: "#/components/schemas/WatcherStatus"
+    CreateSourceRequest:
+      type: object
+      required: [name, kind, provider]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        kind:
+          type: string
+          enum: [webhook, watcher]
+        provider:
+          type: string
+          enum: [github, generic]
+        external_id:
+          type: string
+        metadata:
+          $ref: "#/components/schemas/JsonObject"
+        config:
+          $ref: "#/components/schemas/SourceConfig"
+    SourceConfig:
+      type: object
+      properties:
+        verification_type:
+          type: string
+          enum: [hmac_sha256, bearer]
+        repository:
+          type: string
+        interval_seconds:
+          type: integer
+          minimum: 30
+          maximum: 86400
+        include_prereleases:
+          type: boolean
+    PatchSourceRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          type: string
+          enum: [active, paused]
+        metadata:
+          $ref: "#/components/schemas/JsonObject"
+    SourceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceWithWebhook"
+        next_cursor:
+          type: string
+    WebhookSecretResponse:
+      type: object
+      required: [source_id, verification_type, secret]
+      properties:
+        source_id:
+          type: string
+          format: uuid
+        verification_type:
+          type: string
+          enum: [hmac_sha256, bearer]
+        secret:
+          type: string
+        url:
+          type: string
+    WatcherConfig:
+      type: object
+      required: [repository, interval_seconds, include_prereleases]
+      properties:
+        repository:
+          type: string
+        interval_seconds:
+          type: integer
+        include_prereleases:
+          type: boolean
+    WatcherStatus:
+      type: object
+      required: [source_id, interval_seconds, config]
+      properties:
+        source_id:
+          type: string
+          format: uuid
+        interval_seconds:
+          type: integer
+        config:
+          $ref: "#/components/schemas/WatcherConfig"
+        last_checked_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_check_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_error:
+          type: string
+          nullable: true
+        known_count:
+          type: integer
+    PatchWatcherRequest:
+      type: object
+      properties:
+        interval_seconds:
+          type: integer
+          minimum: 30
+          maximum: 86400
+        include_prereleases:
+          type: boolean
+    WatcherCheckResult:
+      type: object
+      required: [checked_at, new_events, watcher]
+      properties:
+        checked_at:
+          type: string
+          format: date-time
+        new_events:
+          type: integer
+        watcher:
+          $ref: "#/components/schemas/WatcherStatus"
+    Consumer:
+      type: object
+      required: [id, name, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CreateConsumerRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+    PatchConsumerRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          type: string
+          enum: [active, disabled]
+    ConsumerList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Consumer"
+        next_cursor:
+          type: string
+    CreateConsumerKeyRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 200
+    APIKeyCreated:
+      type: object
+      required: [id, name, prefix, key, scopes]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        prefix:
+          type: string
+        key:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+        consumer_id:
+          type: string
+          format: uuid
+          nullable: true
+    SubscriptionFilter:
+      type: object
+      properties:
+        types:
+          type: array
+          items:
+            type: string
+        exclude_actors:
+          type: array
+          items:
+            type: string
+    Subscription:
+      type: object
+      required: [id, consumer_id, source_id, enabled, filter, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        consumer_id:
+          type: string
+          format: uuid
+        source_id:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+        filter:
+          $ref: "#/components/schemas/SubscriptionFilter"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CreateSubscriptionRequest:
+      type: object
+      required: [consumer_id, source_id]
+      properties:
+        consumer_id:
+          type: string
+          format: uuid
+        source_id:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+        filter:
+          $ref: "#/components/schemas/SubscriptionFilter"
+    PatchSubscriptionRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        filter:
+          $ref: "#/components/schemas/SubscriptionFilter"
+    SubscriptionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Subscription"
+        next_cursor:
+          type: string
+    CloudEvent:
+      type: object
+      required: [specversion, id, source, type, time, datacontenttype, data]
+      properties:
+        specversion:
+          type: string
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        data:
+          $ref: "#/components/schemas/JsonObject"
+    Event:
+      type: object
+      required: [id, source_id, external_id, type, payload, occurred_at, received_at, cloudevent]
+      properties:
+        id:
+          type: string
+          format: uuid
+        source_id:
+          type: string
+          format: uuid
+        external_id:
+          type: string
+        type:
+          type: string
+        subject:
+          type: string
+        payload:
+          $ref: "#/components/schemas/JsonObject"
+        occurred_at:
+          type: string
+          format: date-time
+        received_at:
+          type: string
+          format: date-time
+        cloudevent:
+          $ref: "#/components/schemas/CloudEvent"
+    EventList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        next_cursor:
+          type: string
+    Delivery:
+      type: object
+      required: [id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: string
+          format: uuid
+        consumer_id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, leased, retry, acknowledged, dead_letter]
+        attempt_count:
+          type: integer
+        max_attempts:
+          type: integer
+        next_attempt_at:
+          type: string
+          format: date-time
+        lease_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        acked_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_error:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    DeliveryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Delivery"
+        next_cursor:
+          type: string
+    ClaimRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        wait_seconds:
+          type: integer
+          minimum: 0
+          maximum: 60
+    LeaseRequest:
+      type: object
+      required: [lease_token]
+      properties:
+        lease_token:
+          type: string
+    NackRequest:
+      type: object
+      required: [lease_token]
+      properties:
+        lease_token:
+          type: string
+        error:
+          type: string
+          maxLength: 1000
+    ClaimedDelivery:
+      type: object
+      required: [delivery_id, lease_token, lease_expires_at, event]
+      properties:
+        delivery_id:
+          type: string
+          format: uuid
+        lease_token:
+          type: string
+        lease_expires_at:
+          type: string
+          format: date-time
+        event:
+          $ref: "#/components/schemas/Event"
+    ClaimResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClaimedDelivery"
+    WebhookAccepted:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+        event_id:
+          type: string
+        duplicate:
+          type: boolean
