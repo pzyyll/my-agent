@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+server/bin
+server/*.exe
+server/coverage.out
+server/tests
+adapters
+docs
+scripts
+.env
+deploy/.env

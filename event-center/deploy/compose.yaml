@@ -17,8 +17,8 @@ services:
 
   event-center:
     build:
-      context: ../server
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: server/Dockerfile
     restart: unless-stopped
     depends_on:
       postgres:
@@ -29,6 +29,10 @@ services:
       EVENT_CENTER_DATABASE_URL: postgres://eventcenter:${POSTGRES_PASSWORD}@postgres:5432/eventcenter?sslmode=disable
       EVENT_CENTER_MASTER_KEY: ${EVENT_CENTER_MASTER_KEY:?set EVENT_CENTER_MASTER_KEY in deploy/.env}
       EVENT_CENTER_PUBLIC_BASE_URL: ${EVENT_CENTER_PUBLIC_BASE_URL:-http://localhost:8080}
+      EVENT_CENTER_WEB_DIR: /usr/share/event-center/web
+      EVENT_CENTER_WEBAUTHN_RP_ID: ${EVENT_CENTER_WEBAUTHN_RP_ID:-}
+      EVENT_CENTER_WEBAUTHN_RP_ORIGINS: ${EVENT_CENTER_WEBAUTHN_RP_ORIGINS:-}
+      EVENT_CENTER_WEBAUTHN_RP_DISPLAY_NAME: ${EVENT_CENTER_WEBAUTHN_RP_DISPLAY_NAME:-Event Center}
       EVENT_CENTER_GITHUB_TOKEN: ${EVENT_CENTER_GITHUB_TOKEN:-}
       EVENT_CENTER_LEASE_TTL_SECONDS: ${EVENT_CENTER_LEASE_TTL_SECONDS:-120}
       EVENT_CENTER_MAX_ATTEMPTS: ${EVENT_CENTER_MAX_ATTEMPTS:-8}

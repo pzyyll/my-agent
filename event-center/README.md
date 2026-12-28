@@ -2,7 +2,7 @@
 
 Event Center V0.1 is a self-hosted event hub for AI agents. It receives external events (GitHub and generic webhooks, GitHub release polling), stores them in PostgreSQL, matches subscriptions and delivers them to local agent clients over HTTPS long polling with leases and acknowledgements.
 
-The implementation follows `docs/plans/` decisions: Go + Gin + oapi-codegen Strict Server with kin-openapi runtime request validation, PostgreSQL with pgx, sqlc-generated queries and Goose migrations, River background jobs, a Hey API-generated TypeScript SDK, and a Pi Roam adapter. The web admin is V0.2 (M7).
+The implementation follows `docs/plans/` decisions: Go + Gin + oapi-codegen Strict Server with kin-openapi runtime request validation, PostgreSQL with pgx, sqlc-generated queries and Goose migrations, River background jobs, a Hey API-generated TypeScript SDK, a Pi Roam adapter, and the M7 Web Admin (`web/`, React + TypeScript 7 + Rsbuild + Base UI + TanStack Router/Query/Form, bundled into the single server Docker image with `bumblebee` light / `sunset` dark themes and password + TOTP/Passkey 2FA auth).
 
 ## Development
 

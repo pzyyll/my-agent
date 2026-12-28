@@ -100,7 +100,7 @@ jobs:
       - name: Build and push multi-architecture image
         uses: docker/build-push-action@v7
         with:
-          context: ./event-center/server
+          context: ./event-center
           file: ./event-center/server/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true

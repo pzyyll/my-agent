@@ -7,8 +7,12 @@ Event Center V0.1 runs as two containers: `postgres` (PostgreSQL 18, persistent 
 1. Copy `deploy/.env.example` to `deploy/.env` and set a strong `POSTGRES_PASSWORD` and a fresh `EVENT_CENTER_MASTER_KEY` (`openssl rand -base64 32`). Keep `deploy/.env` out of version control.
 2. Set `EVENT_CENTER_PUBLIC_BASE_URL` to the public HTTPS origin that proxies to `event-center:8080`.
 3. Start: `docker compose -f deploy/compose.yaml up -d --build --wait`.
-4. Create the first administrator key inside the container (plaintext shown once):
-   `docker compose -f deploy/compose.yaml exec event-center /usr/local/bin/event-center admin create-key --name admin`.
+4. Open `EVENT_CENTER_PUBLIC_BASE_URL` in a browser to complete one-time administrator initialization at `/setup` (closes permanently with HTTP 409 once an admin user exists), then bind TOTP Authenticator and/or Passkey under `/settings/security`. You can also create a user or recover from lost 2FA via CLI:
+   - `docker compose -f deploy/compose.yaml exec event-center /usr/local/bin/event-center admin create-key --name admin`
+   - `printf '%s\n' '<password>' | docker compose -f deploy/compose.yaml exec -T event-center /usr/local/bin/event-center admin create-user --username admin --password-stdin`
+   - `docker compose -f deploy/compose.yaml exec event-center /usr/local/bin/event-center admin reset-2fa --username admin`
+
+WebAuthn (Passkey) requires HTTPS in production (`http://localhost` is allowed for local development) and `EVENT_CENTER_PUBLIC_BASE_URL` matching the browser origin (override with `EVENT_CENTER_WEBAUTHN_RP_ID` / `EVENT_CENTER_WEBAUTHN_RP_ORIGINS` if needed).
 
 The server applies Goose and River migrations at startup, before it reports ready. `GET /readyz` checks PostgreSQL; the container healthcheck calls it.
 

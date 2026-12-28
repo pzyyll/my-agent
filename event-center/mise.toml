@@ -22,9 +22,13 @@ run = "cd sdk/typescript && bun run generate"
 description = "Validate OpenAPI contract and regenerate the strict server"
 run = "cd server && go test ./internal/httpapi -run TestOpenAPIContractValid -count=1 && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml"
 
+[tasks."lint:web"]
+description = "Typecheck the Web Admin frontend"
+run = "cd web && bun run typecheck"
+
 [tasks.lint]
-description = "Run go vet and OpenAPI lint"
-run = ["cd server && go vet ./...", "mise run lint:api"]
+description = "Run go vet, OpenAPI lint and web typecheck"
+run = ["cd server && go vet ./...", "mise run lint:api", "mise run lint:web"]
 
 [tasks."test:server"]
 description = "Run unit tests outside integration tests"
@@ -42,17 +46,29 @@ run = "cd sdk/typescript && bun test"
 description = "Check the Pi Roam adapter plugin and run its host integration test"
 run = ["cd adapters/pi-roam && bun run check:plugin", "cd adapters/pi-roam && bun run test:plugin"]
 
+[tasks."test:web"]
+description = "Run the Web Admin unit tests"
+run = "cd web && bun test"
+
+[tasks."dev:web"]
+description = "Start the Web Admin Rsbuild dev server"
+run = "cd web && bun run dev"
+
 [tasks.test]
-description = "Run all server, SDK and adapter tests"
-run = ["cd server && go test ./... -count=1", "mise run test:sdk", "mise run test:adapter"]
+description = "Run all server, SDK, adapter and web tests"
+run = ["cd server && go test ./... -count=1", "mise run test:sdk", "mise run test:adapter", "mise run test:web"]
 
 [tasks."test:race"]
 description = "Run integration tests with the race detector"
 run = "cd server && go test -race ./tests/integration -count=1"
 
+[tasks."build:web"]
+description = "Build the Web Admin production bundle"
+run = "cd web && bun run build"
+
 [tasks.build]
-description = "Build the event-center binary"
-run = "cd server && go build -o bin/event-center ./cmd/event-center"
+description = "Build the event-center binary and Web Admin bundle"
+run = ["cd server && go build -o bin/event-center ./cmd/event-center", "mise run build:web"]
 
 [tasks.check]
 description = "Generate, lint, test and build"
