@@ -1,13 +1,14 @@
 // Event Center consumer on the Pi Roam server: long-poll claimed deliveries, place each as a plugin-author input in the
 // target session's main conversation (stable event id as request id), ACK only after Roam accepts placement, retry ACK
 // transport failures, and leave refused inputs unacknowledged (NACK) for redelivery/recovery.
-import { type Admit, type Admission, allow, contribute, defineFacet, deny, type PiRoamPrincipal, sleep } from "@earendil-works/pi-roam/v1";
-import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { admitOwner } from "@earendil-works/pi-roam/v1/server";
+import { setTimeout as delayFor } from "node:timers/promises";
+import { type Static, type Admit, type Admission, allow, contribute, defineFacet, deny, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { ServerRuntime, admitOwner } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterGrants, EventCenterToolsKind } from "./contract.ts";
+import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterGrant, EventCenterGrants, EventCenterToolsKind } from "./contract.ts";
+import { connection, serveSettings } from "./settings.server.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 import { AuthorizationError, EventCenterClient, createAgentTools, createGitHubRegistrar } from "@event-center/sdk";
 
@@ -20,12 +21,11 @@ type Delivery = {
 type Settings = { baseUrl: string; apiKey: string; session: string; waitSeconds: number; limit: number; pollMs: number };
 const AUTHOR = { kind: "plugin" as const, plugin: eventCenterPlugin.name, name: "Event Center" };
 
-function settingsFromEnv(): Settings | undefined {
-  const url = process.env.EVENT_CENTER_URL?.trim();
-  const apiKey = process.env.EVENT_CENTER_CONSUMER_KEY?.trim();
-  const session = process.env.EVENT_CENTER_SESSION?.trim();
+type Connection = Awaited<ReturnType<typeof connection>>;
+function deliverySettings({ baseUrl: url, consumer: apiKey, session, configured }: Connection): Settings | undefined {
   if (!url || !apiKey || !session) return undefined;
   const num = (key: string, fallback: number, min: number, max: number) => {
+    if (configured) return fallback;
     const n = Number(process.env[key]);
     return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
   };
@@ -52,6 +52,7 @@ function formatEvent(event: Delivery["event"]): string {
 async function api(cfg: Settings, path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   return fetch(cfg.baseUrl + path, {
     method: "POST",
+    redirect: "error",
     headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
@@ -84,7 +85,7 @@ async function ackWithRetry(cfg: Settings, item: Delivery, signal?: AbortSignal)
       throw new Error(`ack HTTP ${res.status}`);
     } catch (error) {
       if (signal?.aborted) return;
-      await sleep(delay, signal).catch(() => {});
+      await delayFor(delay, undefined, { signal }).catch(() => {});
       delay = Math.min(delay * 2, 5000);
     }
   }
@@ -96,24 +97,14 @@ const TOOL_DENY: Admission<Record<string, never>> = deny("event-center: manageme
 const admitWorker: Admit<typeof EventCenterAdmin, PiRoamPrincipal> = (_params, principal, self) =>
   self.derive([], () => (principal.kind === "worker" ? TOOL_ALLOW : TOOL_DENY));
 
-type Grant = { session: string; repository: string; operations: string[]; approvedAt: string };
+type Grant = Static<typeof EventCenterGrant>;
 
-// Management tools use their own server-side credential. EVENT_CENTER_CONSUMER_KEY is never used as a fallback.
-function receiverSession(): string {
-  return process.env.EVENT_CENTER_SESSION?.trim() || "";
-}
-
-function adminTools(grants: Map<string, Grant>, session: string) {
-  const baseUrl = process.env.EVENT_CENTER_URL?.trim().replace(/\/+$/, "");
-  const adminKey = process.env.EVENT_CENTER_ADMIN_KEY?.trim();
-  if (!baseUrl || !adminKey) throw new Error("event-center: management tools are not authorized (set EVENT_CENTER_URL and EVENT_CENTER_ADMIN_KEY)");
-  const ghToken = process.env.EVENT_CENTER_GITHUB_TOKEN?.trim();
-  const registrar = ghToken
-    ? createGitHubRegistrar({ baseUrl: process.env.EVENT_CENTER_GITHUB_API_URL?.trim() || "https://api.github.com", token: ghToken })
-    : undefined;
-  const consumerId = process.env.EVENT_CENTER_CONSUMER_ID?.trim() || undefined;
-  const authorize = (request: { operation: string; repository: string }) => {
-    if (session === receiverSession()) {
+function adminTools(grants: Map<string, Grant>, session: string, config: Connection) {
+  const { baseUrl, admin: adminKey, github: ghToken, consumerId } = config;
+  if (!baseUrl || !adminKey) throw new Error("event-center: set the admin key in global settings (legacy EVENT_CENTER_ADMIN_KEY)");
+  const registrar = ghToken ? createGitHubRegistrar({ baseUrl: config.githubUrl, token: ghToken }) : undefined;
+  const authorize = (request: { operation: Grant["operations"][number]; repository: string }) => {
+    if (session === config.session) {
       // The Event Center receiving session is isolated: external events can never borrow a standing grant to write.
       throw new AuthorizationError(request.operation, request.repository, `event-center: operation ${request.operation} on ${request.repository} is denied because the Event Center receiving session is isolated from management tools`);
     }
@@ -131,13 +122,19 @@ function grantKey(session: string, repository: string) {
 
 export default defineFacet((host) => {
   const grants = new Map<string, Grant>();
+  let revision = new AbortController();
+  serveSettings(host, () => {
+    grants.clear();
+    revision.abort();
+    revision = new AbortController();
+  });
   serveToolSwitches(host, EventCenterToolsKind, EVENT_CENTER_SWITCHES, EventCenterSwitches);
   // Only the machine owner (a trusted person) can approve or revoke session+repository+operation grants.
   host.serve(
     EventCenterGrants,
     (_params, _principal, _admitted) => ({
-      approve: async ({ session, repository, operations }: { session: string; repository: string; operations: string[] }) => {
-        if (session === receiverSession()) {
+      approve: async ({ session, repository, operations }, ctx) => {
+        if (session === (await connection(ctx)).session) {
           throw new Error("event-center: the Event Center receiving session is isolated and cannot be granted management operations");
         }
         const grant: Grant = { session, repository, operations: [...new Set(operations)], approvedAt: new Date().toISOString() };
@@ -155,18 +152,19 @@ export default defineFacet((host) => {
       if (principal.kind !== "worker") throw new Error("event-center: management tools are only available to a session worker");
       // Bind authorization to the server-derived session of the authenticated worker; arguments cannot choose it.
       const session = principal.session as unknown as string;
-      const tools = () => adminTools(grants, session);
+      const tools = async (ctx: Parameters<typeof connection>[0], github = false) =>
+        adminTools(grants, session, await connection(ctx, github ? ["admin", "github"] : ["admin"]));
       return {
-        listSources: async ({ query }: { query?: string }) => tools().events_list_sources(query ?? ""),
-        watchGithubRepository: async (args: any) => tools().events_watch_github_repository(args),
-        watchGithubReleases: async (args: any) => tools().events_watch_github_releases(args),
-        createWebhook: async (args: any) => tools().events_create_webhook(args),
-        listSubscriptions: async ({ query }: { query?: string }) => tools().events_list_subscriptions(query ?? ""),
-        subscribe: async (args: any) => tools().events_subscribe(args),
-        unsubscribe: async ({ subscription_id }: { subscription_id: string }) => tools().events_unsubscribe(subscription_id),
-        pause: async ({ source_id }: { source_id: string }) => tools().events_pause(source_id),
-        resume: async ({ source_id }: { source_id: string }) => tools().events_resume(source_id),
-        history: async ({ query }: { query?: string }) => tools().events_history(query ?? ""),
+        listSources: async ({ query }: { query?: string }, ctx) => (await tools(ctx)).events_list_sources(query ?? ""),
+        watchGithubRepository: async (args, ctx) => (await tools(ctx, args.register)).events_watch_github_repository(args),
+        watchGithubReleases: async (args, ctx) => (await tools(ctx)).events_watch_github_releases(args),
+        createWebhook: async (args, ctx) => (await tools(ctx)).events_create_webhook(args),
+        listSubscriptions: async ({ query }: { query?: string }, ctx) => (await tools(ctx)).events_list_subscriptions(query ?? ""),
+        subscribe: async (args, ctx) => (await tools(ctx)).events_subscribe(args),
+        unsubscribe: async ({ subscription_id }: { subscription_id: string }, ctx) => (await tools(ctx)).events_unsubscribe(subscription_id),
+        pause: async ({ source_id }: { source_id: string }, ctx) => (await tools(ctx)).events_pause(source_id),
+        resume: async ({ source_id }: { source_id: string }, ctx) => (await tools(ctx)).events_resume(source_id),
+        history: async ({ query }: { query?: string }, ctx) => (await tools(ctx)).events_history(query ?? ""),
       };
     },
     { admit: admitWorker },
@@ -175,20 +173,28 @@ export default defineFacet((host) => {
     const runtime = routine.registry(ServerRuntime);
     routine.onLive(async (ctx) => {
       while (!ctx.abortSignal?.aborted) {
-        const cfg = settingsFromEnv();
+        const signal = AbortSignal.any([revision.signal, ...(ctx.abortSignal ? [ctx.abortSignal] : [])]);
+        let cfg: Settings | undefined;
+        try {
+          cfg = deliverySettings(await runtime.value.host.root(root => connection(root, ["consumer"]), ctx));
+        } catch {
+          // Never fall back to the environment if a saved credential is unavailable.
+          await delayFor(1000, undefined, { signal }).catch(() => {});
+          continue;
+        }
         if (!cfg) {
-          await sleep(cfg ? 0 : 150, ctx).catch(() => {});
+          await delayFor(500, undefined, { signal }).catch(() => {});
           continue;
         }
         let items: Delivery[] = [];
         try {
-          items = await claim(cfg, ctx.abortSignal);
+          items = await claim(cfg, signal);
         } catch {
-          await sleep(cfg.pollMs, ctx).catch(() => {});
+          await delayFor(cfg.pollMs, undefined, { signal }).catch(() => {});
           continue;
         }
         for (const item of items) {
-          if (ctx.abortSignal?.aborted) break;
+          if (signal.aborted) break;
           try {
             await runtime.value.host.root(async (root) => {
               const control = await root.get(SessionControl, { session: cfg.session as never });
@@ -200,12 +206,12 @@ export default defineFacet((host) => {
               }, root);
             }, ctx);
           } catch (error) {
-            await nack(cfg, item, error instanceof Error ? error.message : "session refused input", ctx.abortSignal);
+            await nack(cfg, item, error instanceof Error ? error.message : "session refused input", signal);
             continue;
           }
-          await ackWithRetry(cfg, item, ctx.abortSignal);
+          await ackWithRetry(cfg, item, signal);
         }
-        if (items.length === 0) await sleep(cfg.pollMs, ctx).catch(() => {});
+        if (items.length === 0) await delayFor(cfg.pollMs, undefined, { signal }).catch(() => {});
       }
     });
   });

@@ -14,7 +14,7 @@ import { builtInPlugin, ids, owner, testHarness, TEST_MODEL_PROVIDER, testServer
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { EventCenterGrants, EventCenterToolsKind } from "../contract.ts";
+import { EventCenterSettings, EventCenterGrants, EventCenterToolsKind } from "../contract.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -42,6 +42,7 @@ function listen(server: Server): Promise<string> {
 }
 
 test("agent instruction uses registered Event Center tools with a separate admin credential and native switches", async () => {
+  let sourceAuthorization: string | undefined;
   const ec = { sources: [] as any[], subscriptions: [] as any[], seq: 0, rotateCalls: 0 };
   const gh = { hooks: [] as any[], seq: 500, hookPosts: 0, auth: [] as string[], requests: [] as string[] };
   const ecServer = createServer(async (req, res) => {
@@ -57,6 +58,7 @@ test("agent instruction uses registered Event Center tools with a separate admin
       return send(201, { source, webhook, webhook_secret: "whsec_PI_ONCE_SECRET" });
     }
     if (req.method === "GET" && u.pathname === "/api/v1/sources") {
+      sourceAuthorization = req.headers.authorization;
       const kind = u.searchParams.get("kind");
       return send(200, { items: ec.sources.filter((s) => !kind || s.source.kind === kind).map((s) => ({ source: s.source, webhook: s.webhook })) });
     }
@@ -213,7 +215,7 @@ test("agent instruction uses registered Event Center tools with a separate admin
     gh.hooks.length = 0;
     process.env.EVENT_CENTER_SESSION = h.session;
     await assert.rejects(
-      () => grants.approve({ session: h.session, repository: "acme/repo", operations: ["rotate_secret"] }, context),
+      () => grants.approve({ session: h!.session, repository: "acme/repo", operations: ["rotate_secret"] }, context),
       /isolated|receiving/i,
     );
     const requestsBefore = gh.requests.length;
@@ -228,7 +230,9 @@ test("agent instruction uses registered Event Center tools with a separate admin
       requestId: "ext-same-repo-1",
       author: { kind: "plugin", plugin: "event.center" as never, name: "Event Center" },
     }, context);
-    const externalSettled = await (await externalHarness.durable.submission(externalId, context)).wait(context);
+    const submission = await externalHarness.durable.submission(externalId, context);
+    assert.ok(submission);
+    const externalSettled = await submission.wait(context);
     assert.equal(externalSettled.status, "done");
     const isolatedResult = await waitFor(() => {
       const result = h!.results().at(-1);
@@ -240,6 +244,19 @@ test("agent instruction uses registered Event Center tools with a separate admin
     assert.equal(gh.requests.length, requestsBefore, "no GitHub request made by isolated session");
     assert.equal(ec.sources.length, 1);
     assert.equal(ec.subscriptions.length, 1);
+    const settings = await ownerClient.get(EventCenterSettings, {}, context);
+    await settings.save({ baseUrl: ecUrl, consumerId: "cons-pi", session: "" }, context);
+    await settings.setSecret({ slot: "admin", value: "vault-admin" }, context);
+    await grants.approve({ session: h.session, repository: "*", operations: ["list_sources"] }, context);
+    const list = `return await tools.${listTool}({});`;
+    const result = await runScript("List sources with the saved key.", list);
+    assert.equal(sourceAuthorization, "Bearer vault-admin");
+    assert.ok(!result.text.includes("vault-admin"));
+    await settings.removeSecret({ slot: "admin" }, context);
+    await grants.approve({ session: h.session, repository: "*", operations: ["list_sources"] }, context);
+    const removed = await runScript("List sources after removing the saved key.", list);
+    assert.match(String(removed.value?.error), /admin key/);
+    settings.release();
     grants.release();
 
     // 6) Native per-tool switch removes the tool from the next request (separate Pi authorization path).

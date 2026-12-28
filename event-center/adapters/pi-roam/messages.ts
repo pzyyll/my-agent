@@ -1,9 +1,8 @@
 // Texts for the Event Center tools Settings page and owner approval panel.
-import { EVENT_CENTER_SWITCHES } from "./contract.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 
 /** Message key and visible operation name for each of the ten per-tool switches. */
-export const SWITCH_LABEL_KEYS: Record<(typeof EVENT_CENTER_SWITCHES)[number], string> = {
+export const SWITCH_LABEL_KEYS = {
   list_sources: "tool_list_sources",
   watch_github_repository: "tool_watch_github_repository",
   watch_github_releases: "tool_watch_github_releases",
@@ -14,11 +13,34 @@ export const SWITCH_LABEL_KEYS: Record<(typeof EVENT_CENTER_SWITCHES)[number], s
   pause: "tool_pause",
   resume: "tool_resume",
   history: "tool_history",
-};
+} as const;
 
 export const messages = eventCenterPlugin.messages({
   en: {
     kindTitle: "Event Center",
+    view: "Event Center settings",
+    settingsTitle: "Event Center connection",
+    settingsOwner: "Only the owner of this Pi can manage the Event Center connection.",
+    settingsError: "Event Center could not complete the request. Check the settings and try again.",
+    baseUrl: "Base URL",
+    consumerId: "Consumer ID (optional)",
+    receivingSession: "Receiving session ID (optional)",
+    saveSettings: "Save settings",
+    settingsHint: "The first save replaces environment configuration and resets approvals. Leave the receiving session empty to pause delivery.",
+    keysLocked: "The Event Center API keys belong to this server. Remove the consumer and admin keys before changing the base URL. Current base URL:",
+    vaultNote: "Saved in Pi Vault. Values are not shown. Changing a key restarts polling and resets approvals; removing a key does not revoke it at the server.",
+    admin: "Admin key",
+    consumerKey: "Consumer key",
+    githubToken: "GitHub token",
+    setConsumer: "Set Consumer key",
+    replaceConsumer: "Replace Consumer key",
+    removeConsumer: "Remove Consumer key",
+    setAdmin: "Set Admin key",
+    replaceAdmin: "Replace Admin key",
+    removeAdmin: "Remove Admin key",
+    setGithub: "Set GitHub token",
+    replaceGithub: "Replace GitHub token",
+    removeGithub: "Remove GitHub token",
     toolsNote: "Event Center management tools: sources, GitHub repository and release watches, and subscriptions.",
     toolsHidden: "Disabled here: agents here and below get no Event Center tools.",
     tool_list_sources: "List sources (list_sources)",

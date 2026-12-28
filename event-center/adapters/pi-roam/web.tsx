@@ -1,7 +1,7 @@
 // Event Center plugin page: native per-tool switches plus the minimal owner-operated approval panel (approve/list/revoke).
 // The panel calls the owner-only EventCenterGrants remote; no separate Web Admin is needed.
 import { useEffect, useRef, useState } from "react";
-import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
   ActionRow,
   ErrorLine,
@@ -9,14 +9,16 @@ import {
   InputRow,
   RowList,
   RowNote,
+  thingPage,
   useAction,
   useHeld,
   useMessages,
   type ThingSettingsProps,
 } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { EVENT_CENTER_SWITCHES, EventCenterGrants, EventCenterToolsKind } from "./contract.ts";
+import { EVENT_CENTER_SWITCHES, EventCenterGrants, EventCenterSettingsKind, EventCenterToolsKind } from "./contract.ts";
 import { SWITCH_LABEL_KEYS, messages } from "./messages.ts";
+import { SettingsPanel } from "./settings.tsx";
 
 type GrantView = { readonly session: string; readonly repository: string; readonly operations: readonly string[]; readonly approvedAt: string };
 
@@ -110,6 +112,14 @@ export function EventCenterGrantsPanel(_props: ThingSettingsProps) {
 }
 
 export default defineFacet((_host, self) => {
+  self.contribute(Translations, messages.translations);
+  thingPage(self, EventCenterSettingsKind, {
+    title: messages.message("settingsTitle"),
+    icon: ForumIcon,
+    views: [],
+    configuration: true,
+    settings: { component: SettingsPanel, read: [] },
+  });
   switchesPage(self, EventCenterToolsKind, {
     title: messages.message("kindTitle"),
     icon: ForumIcon,

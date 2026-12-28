@@ -7,6 +7,7 @@
   "icon": "forum",
   "requires": [
     "pi.harness",
-    "pi.sessions"
+    "pi.sessions",
+    "pi.secrets"
   ]
 }
