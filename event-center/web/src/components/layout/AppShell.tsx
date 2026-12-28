@@ -1,3 +1,4 @@
+import { Tooltip } from "@base-ui/react/tooltip";
 import { getOverview, getReadyz } from "@event-center/sdk/generated";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
@@ -10,6 +11,8 @@ import {
   LogOut,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   ScrollText,
   Send,
   Settings,
@@ -20,7 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { unwrap } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth.tsx";
 import { toggleColorScheme } from "../../lib/theme.ts";
@@ -76,12 +79,45 @@ const TITLES: Array<{ prefix: string; exact?: boolean; title: string; subtitle: 
   { prefix: "/settings", title: "Settings", subtitle: "主题外观偏好与服务端只读运行参数" },
 ];
 
+const SIDEBAR_COLLAPSED_KEY = "ec-sidebar-collapsed";
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function SidebarTooltip({
+  enabled,
+  label,
+  children,
+}: {
+  enabled: boolean;
+  label: string;
+  children: ReactElement;
+}) {
+  if (!enabled) return children;
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger render={children} />
+      <Tooltip.Portal>
+        <Tooltip.Positioner side="right" sideOffset={10} className="z-[60] pointer-events-none">
+          <Tooltip.Popup className="ec-tooltip">{label}</Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { session, logout } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => readSidebarCollapsed());
 
   const readyQuery = useQuery({
     queryKey: ["system", "readyz"],
@@ -112,105 +148,217 @@ export function AppShell({ children }: { children: ReactNode }) {
     await navigate({ to: "/login" });
   };
 
-  const sidebar = (
-    <>
-      <div className="h-16 px-4 shrink-0 flex items-center justify-between gap-2.5 border-b border-[var(--color-border)]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-[var(--radius-field)] bg-[var(--color-primary)] text-[var(--color-primary-content)] flex items-center justify-center border border-[var(--color-border-strong)] shrink-0">
-            <Zap className="w-4 h-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <div className="font-extrabold text-sm leading-tight truncate">Event Center</div>
-            <div className="text-xs text-[var(--color-muted)] leading-tight font-mono-code">Web Admin</div>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="ec-btn ec-btn-ghost ec-btn-sm lg:hidden !px-1.5"
-          aria-label="关闭菜单"
-          onClick={() => setMobileOpen(false)}
+  const handleToggleCollapse = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        if (next) localStorage.setItem(SIDEBAR_COLLAPSED_KEY, "1");
+        else localStorage.removeItem(SIDEBAR_COLLAPSED_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  };
+
+  const renderSidebar = (isMobile: boolean) => {
+    const isCollapsed = !isMobile && collapsed;
+    const roleLabel =
+      session?.user?.totp_enabled || (session?.user?.passkey_count ?? 0) > 0 ? "Admin · 2FA" : "Admin";
+    return (
+      <>
+        <div
+          className={`h-16 shrink-0 flex items-center border-b border-[var(--color-border)] ${
+            isCollapsed ? "justify-center px-2" : "justify-between gap-2.5 px-4"
+          }`}
         >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-      <nav className="flex-1 overflow-y-auto p-3 space-y-4" aria-label="主导航">
-        {NAV_GROUPS.map((g) => (
-          <div key={g.label}>
-            <div className="px-2.5 mb-1.5 text-xs font-bold uppercase tracking-wider text-[var(--color-muted)]">
-              {g.label}
-            </div>
-            <div className="space-y-0.5">
-              {g.items.map((item) => {
-                const isActive = item.exact ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + "/");
-                const Icon = item.Icon;
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    activeOptions={{ exact: Boolean(item.exact) }}
-                    className="ec-nav-item"
-                    data-active={isActive ? "true" : undefined}
-                    onClick={() => setMobileOpen(false)}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.showDeadCount && deadCount > 0 && (
-                      <span className="ec-badge ec-badge-error !min-h-5 !h-5 !min-w-5 !px-1.5 tabular-nums"><span>{deadCount}</span></span>
-                    )}
-                    {item.to === "/sources" && overviewQuery.data && (
-                      <span className={`ec-badge ${isActive ? "ec-badge-neutral" : "ec-badge-soft"} !min-h-5 !h-5 !min-w-5 !px-1.5 tabular-nums`}>
-                        <span>{activeSources}</span>
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </nav>
-      <div className="p-3 border-t border-[var(--color-border)]">
-        <div className="flex items-center justify-between gap-2 p-2 rounded-[var(--radius-field)] bg-[var(--color-base-200)] border border-[var(--color-border)]">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-full bg-[var(--color-neutral)] text-[var(--color-neutral-content)] flex items-center justify-center text-xs font-bold shrink-0">
-              {initials}
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold truncate">{username}</div>
-              <div className="text-xs text-[var(--color-muted)] truncate">
-                {session?.user?.totp_enabled || (session?.user?.passkey_count ?? 0) > 0 ? "Admin · 2FA" : "Admin"}
+          {isCollapsed ? (
+            <SidebarTooltip enabled label="展开侧栏">
+              <button
+                type="button"
+                className="ec-btn ec-btn-ghost ec-btn-sm !w-9 !h-9 !p-0"
+                aria-label="展开侧栏"
+                onClick={handleToggleCollapse}
+              >
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </SidebarTooltip>
+          ) : (
+            <>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-[var(--radius-field)] bg-[var(--color-primary)] text-[var(--color-primary-content)] flex items-center justify-center border border-[var(--color-border-strong)] shrink-0">
+                  <Zap className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-extrabold text-sm leading-tight truncate">Event Center</div>
+                  <div className="text-xs text-[var(--color-muted)] leading-tight font-mono-code">Web Admin</div>
+                </div>
+              </div>
+              {isMobile ? (
+                <button
+                  type="button"
+                  className="ec-btn ec-btn-ghost ec-btn-sm !px-1.5"
+                  aria-label="关闭菜单"
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ec-btn ec-btn-ghost ec-btn-sm !w-8 !h-8 !p-0 text-[var(--color-muted)]"
+                  aria-label="收起侧栏"
+                  title="收起侧栏"
+                  onClick={handleToggleCollapse}
+                >
+                  <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        <nav
+          className={`flex-1 overflow-y-auto overflow-x-hidden ${isCollapsed ? "p-2 space-y-1.5" : "p-3 space-y-4"}`}
+          aria-label="主导航"
+        >
+          {NAV_GROUPS.map((g, gi) => (
+            <div key={g.label}>
+              {isCollapsed ? (
+                gi > 0 && <div className="my-2 mx-2 border-t border-[var(--color-border)]" aria-hidden="true" />
+              ) : (
+                <div className="px-2.5 mb-1.5 text-xs font-bold uppercase tracking-wider text-[var(--color-muted)]">
+                  {g.label}
+                </div>
+              )}
+              <div className={isCollapsed ? "space-y-1 flex flex-col items-center" : "space-y-0.5"}>
+                {g.items.map((item) => {
+                  const isActive = item.exact
+                    ? pathname === item.to
+                    : pathname === item.to || pathname.startsWith(item.to + "/");
+                  const Icon = item.Icon;
+                  const tooltipLabel =
+                    item.showDeadCount && deadCount > 0
+                      ? `${item.label} (${deadCount})`
+                      : item.to === "/sources" && overviewQuery.data
+                        ? `${item.label} (${activeSources})`
+                        : item.label;
+                  return (
+                    <SidebarTooltip key={item.to} enabled={isCollapsed} label={tooltipLabel}>
+                      <Link
+                        to={item.to}
+                        activeOptions={{ exact: Boolean(item.exact) }}
+                        aria-label={isCollapsed ? tooltipLabel : undefined}
+                        className={`ec-nav-item ${isCollapsed ? "relative !w-10 !h-10 !p-0 justify-center" : ""}`}
+                        data-active={isActive ? "true" : undefined}
+                        onClick={() => setMobileOpen(false)}
+                      >
+                        {isCollapsed ? (
+                          <>
+                            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            {item.showDeadCount && deadCount > 0 && (
+                              <span
+                                className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--color-error)]"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {item.showDeadCount && deadCount > 0 && (
+                              <span className="ec-badge ec-badge-error !min-h-5 !h-5 !min-w-5 !px-1.5 tabular-nums">
+                                <span>{deadCount}</span>
+                              </span>
+                            )}
+                            {item.to === "/sources" && overviewQuery.data && (
+                              <span
+                                className={`ec-badge ${isActive ? "ec-badge-neutral" : "ec-badge-soft"} !min-h-5 !h-5 !min-w-5 !px-1.5 tabular-nums`}
+                              >
+                                <span>{activeSources}</span>
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </Link>
+                    </SidebarTooltip>
+                  );
+                })}
               </div>
             </div>
-          </div>
-          <button
-            type="button"
-            className="ec-btn ec-btn-ghost ec-btn-sm !px-1.5"
-            aria-label="退出登录"
-            title="退出登录"
-            onClick={handleLogout}
-          >
-            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
+          ))}
+        </nav>
+        <div className={`${isCollapsed ? "p-2" : "p-3"} border-t border-[var(--color-border)]`}>
+          {isCollapsed ? (
+            <div className="flex flex-col items-center gap-2">
+              <SidebarTooltip enabled label={`${username} · ${roleLabel}`}>
+                <div
+                  tabIndex={0}
+                  role="img"
+                  aria-label={`${username} · ${roleLabel}`}
+                  className="w-8 h-8 rounded-full bg-[var(--color-neutral)] text-[var(--color-neutral-content)] flex items-center justify-center text-xs font-bold shrink-0 cursor-default"
+                >
+                  {initials}
+                </div>
+              </SidebarTooltip>
+              <SidebarTooltip enabled label="退出登录">
+                <button
+                  type="button"
+                  className="ec-btn ec-btn-ghost ec-btn-sm !w-9 !h-9 !p-0"
+                  aria-label="退出登录"
+                  onClick={handleLogout}
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </SidebarTooltip>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 p-2 rounded-[var(--radius-field)] bg-[var(--color-base-200)] border border-[var(--color-border)]">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-full bg-[var(--color-neutral)] text-[var(--color-neutral-content)] flex items-center justify-center text-xs font-bold shrink-0">
+                  {initials}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate">{username}</div>
+                  <div className="text-xs text-[var(--color-muted)] truncate">{roleLabel}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="ec-btn ec-btn-ghost ec-btn-sm !px-1.5"
+                aria-label="退出登录"
+                title="退出登录"
+                onClick={handleLogout}
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
-      </div>
-    </>
-  );
+      </>
+    );
+  };
 
   return (
-    <div className="min-h-screen flex bg-[var(--color-base-200)]">
-      <aside className="hidden lg:flex w-60 shrink-0 flex-col bg-[var(--color-base-100)] border-r border-[var(--color-border)] sticky top-0 h-screen">
-        {sidebar}
-      </aside>
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-black/40" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-64 max-w-[85vw] h-full flex flex-col bg-[var(--color-base-100)] border-r border-[var(--color-border-strong)] z-10">
-            {sidebar}
-          </aside>
-        </div>
-      )}
+    <Tooltip.Provider delay={180} closeDelay={0} timeout={400}>
+      <div className="min-h-screen flex bg-[var(--color-base-200)]">
+        <aside
+          className={`hidden lg:flex shrink-0 flex-col bg-[var(--color-base-100)] border-r border-[var(--color-border)] sticky top-0 h-screen transition-[width] duration-200 ease-out motion-reduce:transition-none ${
+            collapsed ? "w-16" : "w-60"
+          }`}
+        >
+          {renderSidebar(false)}
+        </aside>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <div className="fixed inset-0 bg-black/40" onClick={() => setMobileOpen(false)} />
+            <aside className="relative w-64 max-w-[85vw] h-full flex flex-col bg-[var(--color-base-100)] border-r border-[var(--color-border-strong)] z-10">
+              {renderSidebar(true)}
+            </aside>
+          </div>
+        )}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="ec-header sticky top-0 z-30 h-16 shrink-0 border-b border-[var(--color-border)] flex items-center">
           <div className="w-full max-w-[1440px] mx-auto px-4 lg:px-6 flex items-center justify-between gap-3">
@@ -265,5 +413,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">{children}</main>
       </div>
     </div>
+    </Tooltip.Provider>
   );
 }

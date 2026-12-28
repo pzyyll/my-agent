@@ -398,6 +398,33 @@ body {
     opacity: 0.9;
   }
 
+  .ec-tooltip {
+    padding: 0.35rem 0.6rem;
+    border-radius: var(--radius-field);
+    background-color: var(--color-code-bg);
+    color: var(--color-code-fg);
+    border: var(--border) solid var(--color-border-strong);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+    transition: opacity 120ms ease, transform 120ms ease;
+  }
+  .ec-tooltip[data-starting-style],
+  .ec-tooltip[data-ending-style] {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ec-tooltip {
+      transition: none;
+    }
+    .ec-tooltip[data-starting-style],
+    .ec-tooltip[data-ending-style] {
+      transform: none;
+    }
+  }
+
   .ec-tablist {
     display: flex;
     gap: 0.25rem;
