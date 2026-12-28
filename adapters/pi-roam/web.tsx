@@ -1,6 +1,6 @@
 // Event Center plugin page: native per-tool switches plus the minimal owner-operated approval panel (approve/list/revoke).
 // The panel calls the owner-only EventCenterGrants remote; no separate Web Admin is needed.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import {
   ActionRow,
@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { EVENT_CENTER_SWITCHES, EventCenterGrants, EventCenterToolsKind } from "./contract.ts";
-import { messages } from "./messages.ts";
+import { SWITCH_LABEL_KEYS, messages } from "./messages.ts";
 
 type GrantView = { readonly session: string; readonly repository: string; readonly operations: readonly string[]; readonly approvedAt: string };
 
@@ -24,7 +24,12 @@ type GrantView = { readonly session: string; readonly repository: string; readon
 export function EventCenterGrantsPanel(_props: ThingSettingsProps) {
   const { t } = useMessages(messages);
   const hold = useHeld(EventCenterGrants, {}, []);
-  const action = useAction(hold.kind === "ready" ? hold.held.plain : undefined);
+  const plain = hold.kind === "ready" ? hold.held.plain : undefined;
+  const action = useAction(plain);
+  // useAction recreates its action object when pending changes; keep the latest only in a ref and key the initial
+  // load on the held remote handle. That load runs once per hold, not once per pending transition.
+  const actionRef = useRef(action);
+  actionRef.current = action;
   const [grants, setGrants] = useState<readonly GrantView[] | undefined>(undefined);
   const [failure, setFailure] = useState<string | undefined>(undefined);
   const [session, setSession] = useState("");
@@ -32,9 +37,9 @@ export function EventCenterGrantsPanel(_props: ThingSettingsProps) {
   const [operations, setOperations] = useState("");
 
   useEffect(() => {
-    if (hold.kind !== "ready") return;
+    if (plain === undefined) return;
     let current = true;
-    void action.overlap(async (ctx) => hold.held.plain.list({}, ctx)).then((result) => {
+    void actionRef.current.overlap(async (ctx) => plain.list({}, ctx)).then((result) => {
       if (!current) return;
       if (result.kind === "done") {
         setGrants(result.value as readonly GrantView[]);
@@ -44,7 +49,7 @@ export function EventCenterGrantsPanel(_props: ThingSettingsProps) {
       }
     });
     return () => { current = false; };
-  }, [hold, action]);
+  }, [plain]);
 
   if (hold.kind === "loading") return null;
   if (hold.kind === "unavailable") {
@@ -111,7 +116,7 @@ export default defineFacet((_host, self) => {
     note: messages.message("toolsNote"),
     hiddenLine: messages.message("toolsHidden"),
     switches: EVENT_CENTER_SWITCHES,
-    labels: Object.fromEntries(EVENT_CENTER_SWITCHES.map((name) => [name, { label: messages.message("toolLabel") }])) as never,
+    labels: Object.fromEntries(EVENT_CENTER_SWITCHES.map((name) => [name, { label: messages.message(SWITCH_LABEL_KEYS[name]) }])) as never,
     more: EventCenterGrantsPanel,
   });
 });
