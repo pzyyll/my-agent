@@ -62,14 +62,15 @@ func (s *Store) PutIdempotency(ctx context.Context, r IdempotencyRecord) error {
 
 // AuditEntry is one redacted management audit row (never contains headers, bodies or secrets).
 type AuditEntry struct {
-	ActorKeyID uuid.UUID
-	ActorName  string
-	Action     string
-	Resource   string
-	ResourceID string
-	RequestID  string
-	Status     int
-	Metadata   []byte
+	ActorKeyID  uuid.UUID
+	ActorUserID *uuid.UUID
+	ActorName   string
+	Action      string
+	Resource    string
+	ResourceID  string
+	RequestID   string
+	Status      int
+	Metadata    []byte
 }
 
 // InsertAudit writes an audit row.
@@ -77,9 +78,14 @@ func (s *Store) InsertAudit(ctx context.Context, e AuditEntry) error {
 	if len(e.Metadata) == 0 {
 		e.Metadata = []byte(`{}`)
 	}
-	actorKeyID := e.ActorKeyID
+	var actorKeyID *uuid.UUID
+	if e.ActorKeyID != uuid.Nil {
+		k := e.ActorKeyID
+		actorKeyID = &k
+	}
 	return s.queries.InsertAudit(ctx, generated.InsertAuditParams{
-		ActorKeyID:   &actorKeyID,
+		ActorKeyID:   actorKeyID,
+		ActorUserID:  e.ActorUserID,
 		ActorName:    e.ActorName,
 		Action:       e.Action,
 		ResourceType: e.Resource,

@@ -9,5 +9,5 @@ VALUES(sqlc.arg('principal_id'), sqlc.arg('key'), sqlc.arg('method'), sqlc.arg('
 ON CONFLICT (principal_id, key) DO NOTHING;
 
 -- name: InsertAudit :exec
-INSERT INTO audit_logs(actor_key_id, actor_name, action, resource_type, resource_id, request_id, status, metadata)
-VALUES(sqlc.arg('actor_key_id'), sqlc.arg('actor_name'), sqlc.arg('action'), sqlc.arg('resource_type'), sqlc.arg('resource_id'), sqlc.arg('request_id'), sqlc.arg('status'), sqlc.arg('metadata'));
+INSERT INTO audit_logs(actor_key_id, actor_user_id, actor_name, action, resource_type, resource_id, request_id, status, metadata)
+VALUES(sqlc.narg('actor_key_id'), sqlc.narg('actor_user_id'), sqlc.arg('actor_name'), sqlc.arg('action'), sqlc.arg('resource_type'), sqlc.arg('resource_id'), sqlc.arg('request_id'), sqlc.arg('status'), sqlc.arg('metadata'));

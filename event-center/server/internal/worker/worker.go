@@ -79,8 +79,10 @@ type CleanupWorker struct {
 
 // Work implements river.Worker.
 func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
-	_, err := w.Store.DeleteAcknowledgedBefore(ctx, time.Now().UTC().Add(-w.Retention))
-	return err
+	if _, err := w.Store.DeleteAcknowledgedBefore(ctx, time.Now().UTC().Add(-w.Retention)); err != nil {
+		return err
+	}
+	return w.Store.CleanupExpiredAuthState(ctx)
 }
 
 // Manager owns the River client and exposes tx-scoped enqueue helpers.

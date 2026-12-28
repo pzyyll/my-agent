@@ -30,12 +30,23 @@ var AllScopes = []string{
 // ErrUnauthorized means a missing, unknown or revoked key.
 var ErrUnauthorized = errors.New("unauthorized")
 
-// Principal is the authenticated API key behind a request.
+// Principal is the authenticated API key or Web Admin user behind a request.
 type Principal struct {
-	KeyID      uuid.UUID
-	Name       string
-	Scopes     map[string]bool
-	ConsumerID *uuid.UUID
+	AuthKind    string // "api_key" or "admin_user"
+	KeyID       uuid.UUID
+	UserID      *uuid.UUID
+	SessionID   *uuid.UUID
+	SessionKind string // "full" or "mfa_pending" (for admin_user)
+	Name        string
+	Scopes      map[string]bool
+	ConsumerID  *uuid.UUID
+}
+
+// AdminManagementScopes are granted to authenticated Web Admin sessions. deliveries:consume is intentionally excluded.
+var AdminManagementScopes = []string{
+	"sources:read", "sources:write", "subscriptions:read", "subscriptions:write",
+	"consumers:read", "consumers:write", "events:read",
+	"deliveries:replay", "keys:manage",
 }
 
 // Has reports whether the key carries scope.
@@ -114,7 +125,7 @@ func Authenticate(ctx context.Context, st *store.Store, raw string) (Principal, 
 	for _, s := range row.Scopes {
 		scopes[s] = true
 	}
-	return Principal{KeyID: row.ID, Name: row.Name, Scopes: scopes, ConsumerID: row.ConsumerID}, nil
+	return Principal{AuthKind: "api_key", KeyID: row.ID, Name: row.Name, Scopes: scopes, ConsumerID: row.ConsumerID}, nil
 }
 
 // EncryptSecret seals plaintext with AES-256-GCM; the master key never enters the database.

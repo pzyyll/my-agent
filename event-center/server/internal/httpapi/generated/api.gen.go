@@ -24,6 +24,66 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AdminUserStatus.
+const (
+	AdminUserStatusActive   AdminUserStatus = "active"
+	AdminUserStatusDisabled AdminUserStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the AdminUserStatus enum.
+func (e AdminUserStatus) Valid() bool {
+	switch e {
+	case AdminUserStatusActive:
+		return true
+	case AdminUserStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AuthSessionResponseMfaMethods.
+const (
+	AuthSessionResponseMfaMethodsPasskey      AuthSessionResponseMfaMethods = "passkey"
+	AuthSessionResponseMfaMethodsRecoveryCode AuthSessionResponseMfaMethods = "recovery_code"
+	AuthSessionResponseMfaMethodsTotp         AuthSessionResponseMfaMethods = "totp"
+)
+
+// Valid indicates whether the value is a known member of the AuthSessionResponseMfaMethods enum.
+func (e AuthSessionResponseMfaMethods) Valid() bool {
+	switch e {
+	case AuthSessionResponseMfaMethodsPasskey:
+		return true
+	case AuthSessionResponseMfaMethodsRecoveryCode:
+		return true
+	case AuthSessionResponseMfaMethodsTotp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AuthSessionResponseSessionKind.
+const (
+	Full       AuthSessionResponseSessionKind = "full"
+	MfaPending AuthSessionResponseSessionKind = "mfa_pending"
+	None       AuthSessionResponseSessionKind = "none"
+)
+
+// Valid indicates whether the value is a known member of the AuthSessionResponseSessionKind enum.
+func (e AuthSessionResponseSessionKind) Valid() bool {
+	switch e {
+	case Full:
+		return true
+	case MfaPending:
+		return true
+	case None:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConsumerStatus.
 const (
 	ConsumerStatusActive   ConsumerStatus = "active"
@@ -343,6 +403,58 @@ type APIKeyCreated struct {
 	Scopes     []string            `json:"scopes"`
 }
 
+// AdminSession defines model for AdminSession.
+type AdminSession struct {
+	CreatedAt  time.Time          `json:"created_at"`
+	Current    bool               `json:"current"`
+	ExpiresAt  time.Time          `json:"expires_at"`
+	Id         openapi_types.UUID `json:"id"`
+	Ip         string             `json:"ip"`
+	LastSeenAt time.Time          `json:"last_seen_at"`
+	UserAgent  string             `json:"user_agent"`
+}
+
+// AdminSessionList defines model for AdminSessionList.
+type AdminSessionList struct {
+	Items []AdminSession `json:"items"`
+}
+
+// AdminUser defines model for AdminUser.
+type AdminUser struct {
+	CreatedAt              time.Time          `json:"created_at"`
+	Email                  *string            `json:"email"`
+	Id                     openapi_types.UUID `json:"id"`
+	PasskeyCount           int                `json:"passkey_count"`
+	RecoveryCodesRemaining int                `json:"recovery_codes_remaining"`
+	Status                 AdminUserStatus    `json:"status"`
+	TotpEnabled            bool               `json:"totp_enabled"`
+	Username               string             `json:"username"`
+}
+
+// AdminUserStatus defines model for AdminUser.Status.
+type AdminUserStatus string
+
+// AuthSessionResponse defines model for AuthSessionResponse.
+type AuthSessionResponse struct {
+	Authenticated bool                             `json:"authenticated"`
+	ExpiresAt     *time.Time                       `json:"expires_at"`
+	MfaMethods    *[]AuthSessionResponseMfaMethods `json:"mfa_methods,omitempty"`
+	SessionKind   AuthSessionResponseSessionKind   `json:"session_kind"`
+	User          *AdminUser                       `json:"user,omitempty"`
+}
+
+// AuthSessionResponseMfaMethods defines model for AuthSessionResponse.MfaMethods.
+type AuthSessionResponseMfaMethods string
+
+// AuthSessionResponseSessionKind defines model for AuthSessionResponse.SessionKind.
+type AuthSessionResponseSessionKind string
+
+// ChangePasswordRequest defines model for ChangePasswordRequest.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
 // ClaimRequest defines model for ClaimRequest.
 type ClaimRequest struct {
 	Limit       *int `json:"limit,omitempty"`
@@ -372,6 +484,11 @@ type CloudEvent struct {
 	Subject         *string    `json:"subject,omitempty"`
 	Time            time.Time  `json:"time"`
 	Type            string     `json:"type"`
+}
+
+// CodeRequest defines model for CodeRequest.
+type CodeRequest struct {
+	Code string `json:"code"`
 }
 
 // Consumer defines model for Consumer.
@@ -487,10 +604,38 @@ type LeaseRequest struct {
 	LeaseToken string `json:"lease_token"`
 }
 
+// LoginRequest defines model for LoginRequest.
+type LoginRequest struct {
+	Password string `json:"password"`
+	Username string `json:"username"`
+}
+
 // NackRequest defines model for NackRequest.
 type NackRequest struct {
 	Error      *string `json:"error,omitempty"`
 	LeaseToken string  `json:"lease_token"`
+}
+
+// Passkey defines model for Passkey.
+type Passkey struct {
+	BackupEligible *bool              `json:"backup_eligible,omitempty"`
+	BackupState    *bool              `json:"backup_state,omitempty"`
+	CreatedAt      time.Time          `json:"created_at"`
+	Id             openapi_types.UUID `json:"id"`
+	LastUsedAt     *time.Time         `json:"last_used_at"`
+	Name           string             `json:"name"`
+	SignCount      int                `json:"sign_count"`
+	Transports     []string           `json:"transports"`
+}
+
+// PasskeyList defines model for PasskeyList.
+type PasskeyList struct {
+	Items []Passkey `json:"items"`
+}
+
+// PasskeyNameRequest defines model for PasskeyNameRequest.
+type PasskeyNameRequest struct {
+	Name *string `json:"name,omitempty"`
 }
 
 // PatchConsumerRequest defines model for PatchConsumerRequest.
@@ -532,6 +677,23 @@ type Problem struct {
 	Status    int     `json:"status"`
 	Title     string  `json:"title"`
 	Type      string  `json:"type"`
+}
+
+// RecoveryCodesResponse defines model for RecoveryCodesResponse.
+type RecoveryCodesResponse struct {
+	RecoveryCodes []string `json:"recovery_codes"`
+}
+
+// SetupRequest defines model for SetupRequest.
+type SetupRequest struct {
+	Email    *string `json:"email,omitempty"`
+	Password string  `json:"password"`
+	Username string  `json:"username"`
+}
+
+// SetupStatus defines model for SetupStatus.
+type SetupStatus struct {
+	NeedsSetup bool `json:"needs_setup"`
 }
 
 // Source defines model for Source.
@@ -583,6 +745,11 @@ type SourceWithWebhook struct {
 	WebhookSecret *string `json:"webhook_secret,omitempty"`
 }
 
+// StepUpPasswordRequest defines model for StepUpPasswordRequest.
+type StepUpPasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+}
+
 // Subscription defines model for Subscription.
 type Subscription struct {
 	ConsumerId openapi_types.UUID `json:"consumer_id"`
@@ -604,6 +771,12 @@ type SubscriptionFilter struct {
 type SubscriptionList struct {
 	Items      []Subscription `json:"items"`
 	NextCursor *string        `json:"next_cursor,omitempty"`
+}
+
+// TOTPBeginResponse defines model for TOTPBeginResponse.
+type TOTPBeginResponse struct {
+	OtpauthUri string `json:"otpauth_uri"`
+	Secret     string `json:"secret"`
 }
 
 // WatcherCheckResult defines model for WatcherCheckResult.
@@ -629,6 +802,19 @@ type WatcherStatus struct {
 	LastError       *string            `json:"last_error"`
 	NextCheckAt     *time.Time         `json:"next_check_at"`
 	SourceId        openapi_types.UUID `json:"source_id"`
+}
+
+// WebAuthnChallengeResponse defines model for WebAuthnChallengeResponse.
+type WebAuthnChallengeResponse struct {
+	ChallengeId openapi_types.UUID `json:"challenge_id"`
+	Options     JsonObject         `json:"options"`
+}
+
+// WebAuthnFinishRequest defines model for WebAuthnFinishRequest.
+type WebAuthnFinishRequest struct {
+	ChallengeId openapi_types.UUID `json:"challenge_id"`
+	Credential  JsonObject         `json:"credential"`
+	Name        *string            `json:"name,omitempty"`
 }
 
 // WebhookAccepted defines model for WebhookAccepted.
@@ -739,6 +925,42 @@ type CreateSubscriptionParams struct {
 // ReceiveWebhookJSONBody defines body for ReceiveWebhook for application/json ContentType.
 type ReceiveWebhookJSONBody map[string]any
 
+// LoginAdminJSONRequestBody defines body for LoginAdmin for application/json ContentType.
+type LoginAdminJSONRequestBody = LoginRequest
+
+// FinishPasskeyMfaJSONRequestBody defines body for FinishPasskeyMfa for application/json ContentType.
+type FinishPasskeyMfaJSONRequestBody = WebAuthnFinishRequest
+
+// RegenerateRecoveryCodesJSONRequestBody defines body for RegenerateRecoveryCodes for application/json ContentType.
+type RegenerateRecoveryCodesJSONRequestBody = StepUpPasswordRequest
+
+// VerifyRecoveryCodeMfaJSONRequestBody defines body for VerifyRecoveryCodeMfa for application/json ContentType.
+type VerifyRecoveryCodeMfaJSONRequestBody = CodeRequest
+
+// ConfirmTotpEnrollmentJSONRequestBody defines body for ConfirmTotpEnrollment for application/json ContentType.
+type ConfirmTotpEnrollmentJSONRequestBody = CodeRequest
+
+// DisableTotpMfaJSONRequestBody defines body for DisableTotpMfa for application/json ContentType.
+type DisableTotpMfaJSONRequestBody = StepUpPasswordRequest
+
+// VerifyTotpMfaJSONRequestBody defines body for VerifyTotpMfa for application/json ContentType.
+type VerifyTotpMfaJSONRequestBody = CodeRequest
+
+// FinishPasskeyLoginJSONRequestBody defines body for FinishPasskeyLogin for application/json ContentType.
+type FinishPasskeyLoginJSONRequestBody = WebAuthnFinishRequest
+
+// BeginPasskeyRegistrationJSONRequestBody defines body for BeginPasskeyRegistration for application/json ContentType.
+type BeginPasskeyRegistrationJSONRequestBody = PasskeyNameRequest
+
+// FinishPasskeyRegistrationJSONRequestBody defines body for FinishPasskeyRegistration for application/json ContentType.
+type FinishPasskeyRegistrationJSONRequestBody = WebAuthnFinishRequest
+
+// ChangeAdminPasswordJSONRequestBody defines body for ChangeAdminPassword for application/json ContentType.
+type ChangeAdminPasswordJSONRequestBody = ChangePasswordRequest
+
+// SetupAdminJSONRequestBody defines body for SetupAdmin for application/json ContentType.
+type SetupAdminJSONRequestBody = SetupRequest
+
 // CreateConsumerJSONRequestBody defines body for CreateConsumer for application/json ContentType.
 type CreateConsumerJSONRequestBody = CreateConsumerRequest
 
@@ -777,6 +999,75 @@ type ReceiveWebhookJSONRequestBody ReceiveWebhookJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+
+	// (POST /api/v1/auth/login)
+	LoginAdmin(c *gin.Context)
+
+	// (POST /api/v1/auth/logout)
+	LogoutAdmin(c *gin.Context)
+
+	// (GET /api/v1/auth/me)
+	GetAuthMe(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/passkey/begin)
+	BeginPasskeyMfa(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/passkey/finish)
+	FinishPasskeyMfa(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/recovery/regenerate)
+	RegenerateRecoveryCodes(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/recovery/verify)
+	VerifyRecoveryCodeMfa(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/totp/begin)
+	BeginTotpEnrollment(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/totp/confirm)
+	ConfirmTotpEnrollment(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/totp/disable)
+	DisableTotpMfa(c *gin.Context)
+
+	// (POST /api/v1/auth/mfa/totp/verify)
+	VerifyTotpMfa(c *gin.Context)
+
+	// (POST /api/v1/auth/passkey/login/begin)
+	BeginPasskeyLogin(c *gin.Context)
+
+	// (POST /api/v1/auth/passkey/login/finish)
+	FinishPasskeyLogin(c *gin.Context)
+
+	// (GET /api/v1/auth/passkeys)
+	ListPasskeys(c *gin.Context)
+
+	// (POST /api/v1/auth/passkeys/register/begin)
+	BeginPasskeyRegistration(c *gin.Context)
+
+	// (POST /api/v1/auth/passkeys/register/finish)
+	FinishPasskeyRegistration(c *gin.Context)
+
+	// (DELETE /api/v1/auth/passkeys/{id})
+	DeletePasskey(c *gin.Context, id PathId)
+
+	// (POST /api/v1/auth/password)
+	ChangeAdminPassword(c *gin.Context)
+
+	// (GET /api/v1/auth/sessions)
+	ListAdminSessions(c *gin.Context)
+
+	// (POST /api/v1/auth/sessions/revoke-others)
+	RevokeOtherAdminSessions(c *gin.Context)
+
+	// (DELETE /api/v1/auth/sessions/{id})
+	RevokeAdminSession(c *gin.Context, id PathId)
+
+	// (POST /api/v1/auth/setup)
+	SetupAdmin(c *gin.Context)
+
+	// (GET /api/v1/auth/setup/status)
+	GetSetupStatus(c *gin.Context)
 
 	// (GET /api/v1/consumers)
 	ListConsumers(c *gin.Context, params ListConsumersParams)
@@ -883,6 +1174,329 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(c *gin.Context)
+
+// LoginAdmin operation middleware
+func (siw *ServerInterfaceWrapper) LoginAdmin(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LoginAdmin(c)
+}
+
+// LogoutAdmin operation middleware
+func (siw *ServerInterfaceWrapper) LogoutAdmin(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LogoutAdmin(c)
+}
+
+// GetAuthMe operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthMe(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetAuthMe(c)
+}
+
+// BeginPasskeyMfa operation middleware
+func (siw *ServerInterfaceWrapper) BeginPasskeyMfa(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BeginPasskeyMfa(c)
+}
+
+// FinishPasskeyMfa operation middleware
+func (siw *ServerInterfaceWrapper) FinishPasskeyMfa(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.FinishPasskeyMfa(c)
+}
+
+// RegenerateRecoveryCodes operation middleware
+func (siw *ServerInterfaceWrapper) RegenerateRecoveryCodes(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RegenerateRecoveryCodes(c)
+}
+
+// VerifyRecoveryCodeMfa operation middleware
+func (siw *ServerInterfaceWrapper) VerifyRecoveryCodeMfa(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.VerifyRecoveryCodeMfa(c)
+}
+
+// BeginTotpEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) BeginTotpEnrollment(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BeginTotpEnrollment(c)
+}
+
+// ConfirmTotpEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmTotpEnrollment(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ConfirmTotpEnrollment(c)
+}
+
+// DisableTotpMfa operation middleware
+func (siw *ServerInterfaceWrapper) DisableTotpMfa(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DisableTotpMfa(c)
+}
+
+// VerifyTotpMfa operation middleware
+func (siw *ServerInterfaceWrapper) VerifyTotpMfa(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.VerifyTotpMfa(c)
+}
+
+// BeginPasskeyLogin operation middleware
+func (siw *ServerInterfaceWrapper) BeginPasskeyLogin(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BeginPasskeyLogin(c)
+}
+
+// FinishPasskeyLogin operation middleware
+func (siw *ServerInterfaceWrapper) FinishPasskeyLogin(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.FinishPasskeyLogin(c)
+}
+
+// ListPasskeys operation middleware
+func (siw *ServerInterfaceWrapper) ListPasskeys(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListPasskeys(c)
+}
+
+// BeginPasskeyRegistration operation middleware
+func (siw *ServerInterfaceWrapper) BeginPasskeyRegistration(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BeginPasskeyRegistration(c)
+}
+
+// FinishPasskeyRegistration operation middleware
+func (siw *ServerInterfaceWrapper) FinishPasskeyRegistration(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.FinishPasskeyRegistration(c)
+}
+
+// DeletePasskey operation middleware
+func (siw *ServerInterfaceWrapper) DeletePasskey(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeletePasskey(c, id)
+}
+
+// ChangeAdminPassword operation middleware
+func (siw *ServerInterfaceWrapper) ChangeAdminPassword(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ChangeAdminPassword(c)
+}
+
+// ListAdminSessions operation middleware
+func (siw *ServerInterfaceWrapper) ListAdminSessions(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListAdminSessions(c)
+}
+
+// RevokeOtherAdminSessions operation middleware
+func (siw *ServerInterfaceWrapper) RevokeOtherAdminSessions(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RevokeOtherAdminSessions(c)
+}
+
+// RevokeAdminSession operation middleware
+func (siw *ServerInterfaceWrapper) RevokeAdminSession(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RevokeAdminSession(c, id)
+}
+
+// SetupAdmin operation middleware
+func (siw *ServerInterfaceWrapper) SetupAdmin(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SetupAdmin(c)
+}
+
+// GetSetupStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetSetupStatus(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetSetupStatus(c)
+}
 
 // ListConsumers operation middleware
 func (siw *ServerInterfaceWrapper) ListConsumers(c *gin.Context) {
@@ -1836,6 +2450,29 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 
 	router.GET(options.BaseURL+"/healthz", wrapper.GetHealthz)
 	router.GET(options.BaseURL+"/readyz", wrapper.GetReadyz)
+	router.GET(options.BaseURL+"/api/v1/auth/setup/status", wrapper.GetSetupStatus)
+	router.POST(options.BaseURL+"/api/v1/auth/setup", wrapper.SetupAdmin)
+	router.POST(options.BaseURL+"/api/v1/auth/login", wrapper.LoginAdmin)
+	router.GET(options.BaseURL+"/api/v1/auth/me", wrapper.GetAuthMe)
+	router.POST(options.BaseURL+"/api/v1/auth/logout", wrapper.LogoutAdmin)
+	router.GET(options.BaseURL+"/api/v1/auth/sessions", wrapper.ListAdminSessions)
+	router.POST(options.BaseURL+"/api/v1/auth/sessions/revoke-others", wrapper.RevokeOtherAdminSessions)
+	router.DELETE(options.BaseURL+"/api/v1/auth/sessions/:id", wrapper.RevokeAdminSession)
+	router.POST(options.BaseURL+"/api/v1/auth/password", wrapper.ChangeAdminPassword)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/totp/begin", wrapper.BeginTotpEnrollment)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/totp/confirm", wrapper.ConfirmTotpEnrollment)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/totp/verify", wrapper.VerifyTotpMfa)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/totp/disable", wrapper.DisableTotpMfa)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/recovery/verify", wrapper.VerifyRecoveryCodeMfa)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/recovery/regenerate", wrapper.RegenerateRecoveryCodes)
+	router.GET(options.BaseURL+"/api/v1/auth/passkeys", wrapper.ListPasskeys)
+	router.DELETE(options.BaseURL+"/api/v1/auth/passkeys/:id", wrapper.DeletePasskey)
+	router.POST(options.BaseURL+"/api/v1/auth/passkeys/register/begin", wrapper.BeginPasskeyRegistration)
+	router.POST(options.BaseURL+"/api/v1/auth/passkeys/register/finish", wrapper.FinishPasskeyRegistration)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/passkey/begin", wrapper.BeginPasskeyMfa)
+	router.POST(options.BaseURL+"/api/v1/auth/mfa/passkey/finish", wrapper.FinishPasskeyMfa)
+	router.POST(options.BaseURL+"/api/v1/auth/passkey/login/begin", wrapper.BeginPasskeyLogin)
+	router.POST(options.BaseURL+"/api/v1/auth/passkey/login/finish", wrapper.FinishPasskeyLogin)
 	router.GET(options.BaseURL+"/api/v1/sources", wrapper.ListSources)
 	router.POST(options.BaseURL+"/api/v1/sources", wrapper.CreateSource)
 	router.DELETE(options.BaseURL+"/api/v1/sources/:id", wrapper.DeleteSource)
@@ -1869,6 +2506,1097 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type LoginAdminRequestObject struct {
+	Body *LoginAdminJSONRequestBody
+}
+
+type LoginAdminResponseObject interface {
+	VisitLoginAdminResponse(w http.ResponseWriter) error
+}
+
+type LoginAdmin200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type LoginAdmin200JSONResponse struct {
+	Body    AuthSessionResponse
+	Headers LoginAdmin200ResponseHeaders
+}
+
+func (response LoginAdmin200JSONResponse) VisitLoginAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LoginAdmin400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response LoginAdmin400ApplicationProblemPlusJSONResponse) VisitLoginAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LoginAdmin401ApplicationProblemPlusJSONResponse Problem
+
+func (response LoginAdmin401ApplicationProblemPlusJSONResponse) VisitLoginAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LoginAdmin403ApplicationProblemPlusJSONResponse Problem
+
+func (response LoginAdmin403ApplicationProblemPlusJSONResponse) VisitLoginAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LoginAdmin429ResponseHeaders struct {
+	RetryAfter *string
+}
+
+type LoginAdmin429ApplicationProblemPlusJSONResponse struct {
+	Body    Problem
+	Headers LoginAdmin429ResponseHeaders
+}
+
+func (response LoginAdmin429ApplicationProblemPlusJSONResponse) VisitLoginAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LogoutAdminRequestObject struct {
+}
+
+type LogoutAdminResponseObject interface {
+	VisitLogoutAdminResponse(w http.ResponseWriter) error
+}
+
+type LogoutAdmin204ResponseHeaders struct {
+	SetCookie *string
+}
+
+type LogoutAdmin204Response struct {
+	Headers LogoutAdmin204ResponseHeaders
+}
+
+func (response LogoutAdmin204Response) VisitLogoutAdminResponse(w http.ResponseWriter) error {
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type LogoutAdmin401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response LogoutAdmin401ApplicationProblemPlusJSONResponse) VisitLogoutAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAuthMeRequestObject struct {
+}
+
+type GetAuthMeResponseObject interface {
+	VisitGetAuthMeResponse(w http.ResponseWriter) error
+}
+
+type GetAuthMe200JSONResponse AuthSessionResponse
+
+func (response GetAuthMe200JSONResponse) VisitGetAuthMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAuthMe401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetAuthMe401ApplicationProblemPlusJSONResponse) VisitGetAuthMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginPasskeyMfaRequestObject struct {
+}
+
+type BeginPasskeyMfaResponseObject interface {
+	VisitBeginPasskeyMfaResponse(w http.ResponseWriter) error
+}
+
+type BeginPasskeyMfa200JSONResponse WebAuthnChallengeResponse
+
+func (response BeginPasskeyMfa200JSONResponse) VisitBeginPasskeyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginPasskeyMfa401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response BeginPasskeyMfa401ApplicationProblemPlusJSONResponse) VisitBeginPasskeyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyMfaRequestObject struct {
+	Body *FinishPasskeyMfaJSONRequestBody
+}
+
+type FinishPasskeyMfaResponseObject interface {
+	VisitFinishPasskeyMfaResponse(w http.ResponseWriter) error
+}
+
+type FinishPasskeyMfa200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type FinishPasskeyMfa200JSONResponse struct {
+	Body    AuthSessionResponse
+	Headers FinishPasskeyMfa200ResponseHeaders
+}
+
+func (response FinishPasskeyMfa200JSONResponse) VisitFinishPasskeyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyMfa400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response FinishPasskeyMfa400ApplicationProblemPlusJSONResponse) VisitFinishPasskeyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyMfa401ApplicationProblemPlusJSONResponse Problem
+
+func (response FinishPasskeyMfa401ApplicationProblemPlusJSONResponse) VisitFinishPasskeyMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegenerateRecoveryCodesRequestObject struct {
+	Body *RegenerateRecoveryCodesJSONRequestBody
+}
+
+type RegenerateRecoveryCodesResponseObject interface {
+	VisitRegenerateRecoveryCodesResponse(w http.ResponseWriter) error
+}
+
+type RegenerateRecoveryCodes200JSONResponse RecoveryCodesResponse
+
+func (response RegenerateRecoveryCodes200JSONResponse) VisitRegenerateRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegenerateRecoveryCodes401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RegenerateRecoveryCodes401ApplicationProblemPlusJSONResponse) VisitRegenerateRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyRecoveryCodeMfaRequestObject struct {
+	Body *VerifyRecoveryCodeMfaJSONRequestBody
+}
+
+type VerifyRecoveryCodeMfaResponseObject interface {
+	VisitVerifyRecoveryCodeMfaResponse(w http.ResponseWriter) error
+}
+
+type VerifyRecoveryCodeMfa200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type VerifyRecoveryCodeMfa200JSONResponse struct {
+	Body    AuthSessionResponse
+	Headers VerifyRecoveryCodeMfa200ResponseHeaders
+}
+
+func (response VerifyRecoveryCodeMfa200JSONResponse) VisitVerifyRecoveryCodeMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyRecoveryCodeMfa401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyRecoveryCodeMfa401ApplicationProblemPlusJSONResponse) VisitVerifyRecoveryCodeMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginTotpEnrollmentRequestObject struct {
+}
+
+type BeginTotpEnrollmentResponseObject interface {
+	VisitBeginTotpEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type BeginTotpEnrollment200JSONResponse TOTPBeginResponse
+
+func (response BeginTotpEnrollment200JSONResponse) VisitBeginTotpEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginTotpEnrollment401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response BeginTotpEnrollment401ApplicationProblemPlusJSONResponse) VisitBeginTotpEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmTotpEnrollmentRequestObject struct {
+	Body *ConfirmTotpEnrollmentJSONRequestBody
+}
+
+type ConfirmTotpEnrollmentResponseObject interface {
+	VisitConfirmTotpEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type ConfirmTotpEnrollment200JSONResponse RecoveryCodesResponse
+
+func (response ConfirmTotpEnrollment200JSONResponse) VisitConfirmTotpEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmTotpEnrollment400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmTotpEnrollment400ApplicationProblemPlusJSONResponse) VisitConfirmTotpEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmTotpEnrollment401ApplicationProblemPlusJSONResponse Problem
+
+func (response ConfirmTotpEnrollment401ApplicationProblemPlusJSONResponse) VisitConfirmTotpEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableTotpMfaRequestObject struct {
+	Body *DisableTotpMfaJSONRequestBody
+}
+
+type DisableTotpMfaResponseObject interface {
+	VisitDisableTotpMfaResponse(w http.ResponseWriter) error
+}
+
+type DisableTotpMfa200JSONResponse AuthSessionResponse
+
+func (response DisableTotpMfa200JSONResponse) VisitDisableTotpMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableTotpMfa401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response DisableTotpMfa401ApplicationProblemPlusJSONResponse) VisitDisableTotpMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyTotpMfaRequestObject struct {
+	Body *VerifyTotpMfaJSONRequestBody
+}
+
+type VerifyTotpMfaResponseObject interface {
+	VisitVerifyTotpMfaResponse(w http.ResponseWriter) error
+}
+
+type VerifyTotpMfa200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type VerifyTotpMfa200JSONResponse struct {
+	Body    AuthSessionResponse
+	Headers VerifyTotpMfa200ResponseHeaders
+}
+
+func (response VerifyTotpMfa200JSONResponse) VisitVerifyTotpMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyTotpMfa401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyTotpMfa401ApplicationProblemPlusJSONResponse) VisitVerifyTotpMfaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginPasskeyLoginRequestObject struct {
+}
+
+type BeginPasskeyLoginResponseObject interface {
+	VisitBeginPasskeyLoginResponse(w http.ResponseWriter) error
+}
+
+type BeginPasskeyLogin200JSONResponse WebAuthnChallengeResponse
+
+func (response BeginPasskeyLogin200JSONResponse) VisitBeginPasskeyLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginPasskeyLogin400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response BeginPasskeyLogin400ApplicationProblemPlusJSONResponse) VisitBeginPasskeyLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyLoginRequestObject struct {
+	Body *FinishPasskeyLoginJSONRequestBody
+}
+
+type FinishPasskeyLoginResponseObject interface {
+	VisitFinishPasskeyLoginResponse(w http.ResponseWriter) error
+}
+
+type FinishPasskeyLogin200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type FinishPasskeyLogin200JSONResponse struct {
+	Body    AuthSessionResponse
+	Headers FinishPasskeyLogin200ResponseHeaders
+}
+
+func (response FinishPasskeyLogin200JSONResponse) VisitFinishPasskeyLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyLogin400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response FinishPasskeyLogin400ApplicationProblemPlusJSONResponse) VisitFinishPasskeyLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyLogin401ApplicationProblemPlusJSONResponse Problem
+
+func (response FinishPasskeyLogin401ApplicationProblemPlusJSONResponse) VisitFinishPasskeyLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPasskeysRequestObject struct {
+}
+
+type ListPasskeysResponseObject interface {
+	VisitListPasskeysResponse(w http.ResponseWriter) error
+}
+
+type ListPasskeys200JSONResponse PasskeyList
+
+func (response ListPasskeys200JSONResponse) VisitListPasskeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPasskeys401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ListPasskeys401ApplicationProblemPlusJSONResponse) VisitListPasskeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginPasskeyRegistrationRequestObject struct {
+	Body *BeginPasskeyRegistrationJSONRequestBody
+}
+
+type BeginPasskeyRegistrationResponseObject interface {
+	VisitBeginPasskeyRegistrationResponse(w http.ResponseWriter) error
+}
+
+type BeginPasskeyRegistration200JSONResponse WebAuthnChallengeResponse
+
+func (response BeginPasskeyRegistration200JSONResponse) VisitBeginPasskeyRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginPasskeyRegistration401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response BeginPasskeyRegistration401ApplicationProblemPlusJSONResponse) VisitBeginPasskeyRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyRegistrationRequestObject struct {
+	Body *FinishPasskeyRegistrationJSONRequestBody
+}
+
+type FinishPasskeyRegistrationResponseObject interface {
+	VisitFinishPasskeyRegistrationResponse(w http.ResponseWriter) error
+}
+
+type FinishPasskeyRegistration201JSONResponse Passkey
+
+func (response FinishPasskeyRegistration201JSONResponse) VisitFinishPasskeyRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyRegistration400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response FinishPasskeyRegistration400ApplicationProblemPlusJSONResponse) VisitFinishPasskeyRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishPasskeyRegistration401ApplicationProblemPlusJSONResponse Problem
+
+func (response FinishPasskeyRegistration401ApplicationProblemPlusJSONResponse) VisitFinishPasskeyRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePasskeyRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type DeletePasskeyResponseObject interface {
+	VisitDeletePasskeyResponse(w http.ResponseWriter) error
+}
+
+type DeletePasskey204Response struct {
+}
+
+func (response DeletePasskey204Response) VisitDeletePasskeyResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeletePasskey404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response DeletePasskey404ApplicationProblemPlusJSONResponse) VisitDeletePasskeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeAdminPasswordRequestObject struct {
+	Body *ChangeAdminPasswordJSONRequestBody
+}
+
+type ChangeAdminPasswordResponseObject interface {
+	VisitChangeAdminPasswordResponse(w http.ResponseWriter) error
+}
+
+type ChangeAdminPassword200JSONResponse AuthSessionResponse
+
+func (response ChangeAdminPassword200JSONResponse) VisitChangeAdminPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeAdminPassword400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ChangeAdminPassword400ApplicationProblemPlusJSONResponse) VisitChangeAdminPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeAdminPassword401ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeAdminPassword401ApplicationProblemPlusJSONResponse) VisitChangeAdminPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminSessionsRequestObject struct {
+}
+
+type ListAdminSessionsResponseObject interface {
+	VisitListAdminSessionsResponse(w http.ResponseWriter) error
+}
+
+type ListAdminSessions200JSONResponse AdminSessionList
+
+func (response ListAdminSessions200JSONResponse) VisitListAdminSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminSessions401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ListAdminSessions401ApplicationProblemPlusJSONResponse) VisitListAdminSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeOtherAdminSessionsRequestObject struct {
+}
+
+type RevokeOtherAdminSessionsResponseObject interface {
+	VisitRevokeOtherAdminSessionsResponse(w http.ResponseWriter) error
+}
+
+type RevokeOtherAdminSessions204Response struct {
+}
+
+func (response RevokeOtherAdminSessions204Response) VisitRevokeOtherAdminSessionsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RevokeOtherAdminSessions401ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeOtherAdminSessions401ApplicationProblemPlusJSONResponse) VisitRevokeOtherAdminSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeAdminSessionRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type RevokeAdminSessionResponseObject interface {
+	VisitRevokeAdminSessionResponse(w http.ResponseWriter) error
+}
+
+type RevokeAdminSession204Response struct {
+}
+
+func (response RevokeAdminSession204Response) VisitRevokeAdminSessionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RevokeAdminSession404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeAdminSession404ApplicationProblemPlusJSONResponse) VisitRevokeAdminSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetupAdminRequestObject struct {
+	Body *SetupAdminJSONRequestBody
+}
+
+type SetupAdminResponseObject interface {
+	VisitSetupAdminResponse(w http.ResponseWriter) error
+}
+
+type SetupAdmin201ResponseHeaders struct {
+	SetCookie *string
+}
+
+type SetupAdmin201JSONResponse struct {
+	Body    AuthSessionResponse
+	Headers SetupAdmin201ResponseHeaders
+}
+
+func (response SetupAdmin201JSONResponse) VisitSetupAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetupAdmin400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response SetupAdmin400ApplicationProblemPlusJSONResponse) VisitSetupAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetupAdmin403ApplicationProblemPlusJSONResponse Problem
+
+func (response SetupAdmin403ApplicationProblemPlusJSONResponse) VisitSetupAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetupAdmin409ApplicationProblemPlusJSONResponse Problem
+
+func (response SetupAdmin409ApplicationProblemPlusJSONResponse) VisitSetupAdminResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSetupStatusRequestObject struct {
+}
+
+type GetSetupStatusResponseObject interface {
+	VisitGetSetupStatusResponse(w http.ResponseWriter) error
+}
+
+type GetSetupStatus200JSONResponse SetupStatus
+
+func (response GetSetupStatus200JSONResponse) VisitGetSetupStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListConsumersRequestObject struct {
 	Params ListConsumersParams
@@ -3166,6 +4894,75 @@ func (response GetReadyz503ApplicationProblemPlusJSONResponse) VisitGetReadyzRes
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 
+	// (POST /api/v1/auth/login)
+	LoginAdmin(ctx context.Context, request LoginAdminRequestObject) (LoginAdminResponseObject, error)
+
+	// (POST /api/v1/auth/logout)
+	LogoutAdmin(ctx context.Context, request LogoutAdminRequestObject) (LogoutAdminResponseObject, error)
+
+	// (GET /api/v1/auth/me)
+	GetAuthMe(ctx context.Context, request GetAuthMeRequestObject) (GetAuthMeResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/passkey/begin)
+	BeginPasskeyMfa(ctx context.Context, request BeginPasskeyMfaRequestObject) (BeginPasskeyMfaResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/passkey/finish)
+	FinishPasskeyMfa(ctx context.Context, request FinishPasskeyMfaRequestObject) (FinishPasskeyMfaResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/recovery/regenerate)
+	RegenerateRecoveryCodes(ctx context.Context, request RegenerateRecoveryCodesRequestObject) (RegenerateRecoveryCodesResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/recovery/verify)
+	VerifyRecoveryCodeMfa(ctx context.Context, request VerifyRecoveryCodeMfaRequestObject) (VerifyRecoveryCodeMfaResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/totp/begin)
+	BeginTotpEnrollment(ctx context.Context, request BeginTotpEnrollmentRequestObject) (BeginTotpEnrollmentResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/totp/confirm)
+	ConfirmTotpEnrollment(ctx context.Context, request ConfirmTotpEnrollmentRequestObject) (ConfirmTotpEnrollmentResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/totp/disable)
+	DisableTotpMfa(ctx context.Context, request DisableTotpMfaRequestObject) (DisableTotpMfaResponseObject, error)
+
+	// (POST /api/v1/auth/mfa/totp/verify)
+	VerifyTotpMfa(ctx context.Context, request VerifyTotpMfaRequestObject) (VerifyTotpMfaResponseObject, error)
+
+	// (POST /api/v1/auth/passkey/login/begin)
+	BeginPasskeyLogin(ctx context.Context, request BeginPasskeyLoginRequestObject) (BeginPasskeyLoginResponseObject, error)
+
+	// (POST /api/v1/auth/passkey/login/finish)
+	FinishPasskeyLogin(ctx context.Context, request FinishPasskeyLoginRequestObject) (FinishPasskeyLoginResponseObject, error)
+
+	// (GET /api/v1/auth/passkeys)
+	ListPasskeys(ctx context.Context, request ListPasskeysRequestObject) (ListPasskeysResponseObject, error)
+
+	// (POST /api/v1/auth/passkeys/register/begin)
+	BeginPasskeyRegistration(ctx context.Context, request BeginPasskeyRegistrationRequestObject) (BeginPasskeyRegistrationResponseObject, error)
+
+	// (POST /api/v1/auth/passkeys/register/finish)
+	FinishPasskeyRegistration(ctx context.Context, request FinishPasskeyRegistrationRequestObject) (FinishPasskeyRegistrationResponseObject, error)
+
+	// (DELETE /api/v1/auth/passkeys/{id})
+	DeletePasskey(ctx context.Context, request DeletePasskeyRequestObject) (DeletePasskeyResponseObject, error)
+
+	// (POST /api/v1/auth/password)
+	ChangeAdminPassword(ctx context.Context, request ChangeAdminPasswordRequestObject) (ChangeAdminPasswordResponseObject, error)
+
+	// (GET /api/v1/auth/sessions)
+	ListAdminSessions(ctx context.Context, request ListAdminSessionsRequestObject) (ListAdminSessionsResponseObject, error)
+
+	// (POST /api/v1/auth/sessions/revoke-others)
+	RevokeOtherAdminSessions(ctx context.Context, request RevokeOtherAdminSessionsRequestObject) (RevokeOtherAdminSessionsResponseObject, error)
+
+	// (DELETE /api/v1/auth/sessions/{id})
+	RevokeAdminSession(ctx context.Context, request RevokeAdminSessionRequestObject) (RevokeAdminSessionResponseObject, error)
+
+	// (POST /api/v1/auth/setup)
+	SetupAdmin(ctx context.Context, request SetupAdminRequestObject) (SetupAdminResponseObject, error)
+
+	// (GET /api/v1/auth/setup/status)
+	GetSetupStatus(ctx context.Context, request GetSetupStatusRequestObject) (GetSetupStatusResponseObject, error)
+
 	// (GET /api/v1/consumers)
 	ListConsumers(ctx context.Context, request ListConsumersRequestObject) (ListConsumersResponseObject, error)
 
@@ -3321,6 +5118,781 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictGinServerOptions
+}
+
+// LoginAdmin operation middleware
+func (sh *strictHandler) LoginAdmin(ctx *gin.Context) {
+	var request LoginAdminRequestObject
+
+	var body LoginAdminJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.LoginAdmin(ctx, request.(LoginAdminRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LoginAdmin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(LoginAdminResponseObject); ok {
+		if err := validResponse.VisitLoginAdminResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// LogoutAdmin operation middleware
+func (sh *strictHandler) LogoutAdmin(ctx *gin.Context) {
+	var request LogoutAdminRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.LogoutAdmin(ctx, request.(LogoutAdminRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LogoutAdmin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(LogoutAdminResponseObject); ok {
+		if err := validResponse.VisitLogoutAdminResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAuthMe operation middleware
+func (sh *strictHandler) GetAuthMe(ctx *gin.Context) {
+	var request GetAuthMeRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetAuthMe(ctx, request.(GetAuthMeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAuthMe")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetAuthMeResponseObject); ok {
+		if err := validResponse.VisitGetAuthMeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginPasskeyMfa operation middleware
+func (sh *strictHandler) BeginPasskeyMfa(ctx *gin.Context) {
+	var request BeginPasskeyMfaRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.BeginPasskeyMfa(ctx, request.(BeginPasskeyMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginPasskeyMfa")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BeginPasskeyMfaResponseObject); ok {
+		if err := validResponse.VisitBeginPasskeyMfaResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishPasskeyMfa operation middleware
+func (sh *strictHandler) FinishPasskeyMfa(ctx *gin.Context) {
+	var request FinishPasskeyMfaRequestObject
+
+	var body FinishPasskeyMfaJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.FinishPasskeyMfa(ctx, request.(FinishPasskeyMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishPasskeyMfa")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(FinishPasskeyMfaResponseObject); ok {
+		if err := validResponse.VisitFinishPasskeyMfaResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegenerateRecoveryCodes operation middleware
+func (sh *strictHandler) RegenerateRecoveryCodes(ctx *gin.Context) {
+	var request RegenerateRecoveryCodesRequestObject
+
+	var body RegenerateRecoveryCodesJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.RegenerateRecoveryCodes(ctx, request.(RegenerateRecoveryCodesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegenerateRecoveryCodes")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RegenerateRecoveryCodesResponseObject); ok {
+		if err := validResponse.VisitRegenerateRecoveryCodesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// VerifyRecoveryCodeMfa operation middleware
+func (sh *strictHandler) VerifyRecoveryCodeMfa(ctx *gin.Context) {
+	var request VerifyRecoveryCodeMfaRequestObject
+
+	var body VerifyRecoveryCodeMfaJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.VerifyRecoveryCodeMfa(ctx, request.(VerifyRecoveryCodeMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "VerifyRecoveryCodeMfa")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(VerifyRecoveryCodeMfaResponseObject); ok {
+		if err := validResponse.VisitVerifyRecoveryCodeMfaResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginTotpEnrollment operation middleware
+func (sh *strictHandler) BeginTotpEnrollment(ctx *gin.Context) {
+	var request BeginTotpEnrollmentRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.BeginTotpEnrollment(ctx, request.(BeginTotpEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginTotpEnrollment")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BeginTotpEnrollmentResponseObject); ok {
+		if err := validResponse.VisitBeginTotpEnrollmentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmTotpEnrollment operation middleware
+func (sh *strictHandler) ConfirmTotpEnrollment(ctx *gin.Context) {
+	var request ConfirmTotpEnrollmentRequestObject
+
+	var body ConfirmTotpEnrollmentJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ConfirmTotpEnrollment(ctx, request.(ConfirmTotpEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmTotpEnrollment")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ConfirmTotpEnrollmentResponseObject); ok {
+		if err := validResponse.VisitConfirmTotpEnrollmentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DisableTotpMfa operation middleware
+func (sh *strictHandler) DisableTotpMfa(ctx *gin.Context) {
+	var request DisableTotpMfaRequestObject
+
+	var body DisableTotpMfaJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.DisableTotpMfa(ctx, request.(DisableTotpMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DisableTotpMfa")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DisableTotpMfaResponseObject); ok {
+		if err := validResponse.VisitDisableTotpMfaResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// VerifyTotpMfa operation middleware
+func (sh *strictHandler) VerifyTotpMfa(ctx *gin.Context) {
+	var request VerifyTotpMfaRequestObject
+
+	var body VerifyTotpMfaJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.VerifyTotpMfa(ctx, request.(VerifyTotpMfaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "VerifyTotpMfa")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(VerifyTotpMfaResponseObject); ok {
+		if err := validResponse.VisitVerifyTotpMfaResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginPasskeyLogin operation middleware
+func (sh *strictHandler) BeginPasskeyLogin(ctx *gin.Context) {
+	var request BeginPasskeyLoginRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.BeginPasskeyLogin(ctx, request.(BeginPasskeyLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginPasskeyLogin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BeginPasskeyLoginResponseObject); ok {
+		if err := validResponse.VisitBeginPasskeyLoginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishPasskeyLogin operation middleware
+func (sh *strictHandler) FinishPasskeyLogin(ctx *gin.Context) {
+	var request FinishPasskeyLoginRequestObject
+
+	var body FinishPasskeyLoginJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.FinishPasskeyLogin(ctx, request.(FinishPasskeyLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishPasskeyLogin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(FinishPasskeyLoginResponseObject); ok {
+		if err := validResponse.VisitFinishPasskeyLoginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPasskeys operation middleware
+func (sh *strictHandler) ListPasskeys(ctx *gin.Context) {
+	var request ListPasskeysRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ListPasskeys(ctx, request.(ListPasskeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPasskeys")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListPasskeysResponseObject); ok {
+		if err := validResponse.VisitListPasskeysResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginPasskeyRegistration operation middleware
+func (sh *strictHandler) BeginPasskeyRegistration(ctx *gin.Context) {
+	var request BeginPasskeyRegistrationRequestObject
+
+	var body BeginPasskeyRegistrationJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.BeginPasskeyRegistration(ctx, request.(BeginPasskeyRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginPasskeyRegistration")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BeginPasskeyRegistrationResponseObject); ok {
+		if err := validResponse.VisitBeginPasskeyRegistrationResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishPasskeyRegistration operation middleware
+func (sh *strictHandler) FinishPasskeyRegistration(ctx *gin.Context) {
+	var request FinishPasskeyRegistrationRequestObject
+
+	var body FinishPasskeyRegistrationJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.FinishPasskeyRegistration(ctx, request.(FinishPasskeyRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishPasskeyRegistration")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(FinishPasskeyRegistrationResponseObject); ok {
+		if err := validResponse.VisitFinishPasskeyRegistrationResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeletePasskey operation middleware
+func (sh *strictHandler) DeletePasskey(ctx *gin.Context, id PathId) {
+	var request DeletePasskeyRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.DeletePasskey(ctx, request.(DeletePasskeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeletePasskey")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeletePasskeyResponseObject); ok {
+		if err := validResponse.VisitDeletePasskeyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeAdminPassword operation middleware
+func (sh *strictHandler) ChangeAdminPassword(ctx *gin.Context) {
+	var request ChangeAdminPasswordRequestObject
+
+	var body ChangeAdminPasswordJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ChangeAdminPassword(ctx, request.(ChangeAdminPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeAdminPassword")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ChangeAdminPasswordResponseObject); ok {
+		if err := validResponse.VisitChangeAdminPasswordResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAdminSessions operation middleware
+func (sh *strictHandler) ListAdminSessions(ctx *gin.Context) {
+	var request ListAdminSessionsRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ListAdminSessions(ctx, request.(ListAdminSessionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAdminSessions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListAdminSessionsResponseObject); ok {
+		if err := validResponse.VisitListAdminSessionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeOtherAdminSessions operation middleware
+func (sh *strictHandler) RevokeOtherAdminSessions(ctx *gin.Context) {
+	var request RevokeOtherAdminSessionsRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.RevokeOtherAdminSessions(ctx, request.(RevokeOtherAdminSessionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeOtherAdminSessions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RevokeOtherAdminSessionsResponseObject); ok {
+		if err := validResponse.VisitRevokeOtherAdminSessionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeAdminSession operation middleware
+func (sh *strictHandler) RevokeAdminSession(ctx *gin.Context, id PathId) {
+	var request RevokeAdminSessionRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.RevokeAdminSession(ctx, request.(RevokeAdminSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeAdminSession")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RevokeAdminSessionResponseObject); ok {
+		if err := validResponse.VisitRevokeAdminSessionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetupAdmin operation middleware
+func (sh *strictHandler) SetupAdmin(ctx *gin.Context) {
+	var request SetupAdminRequestObject
+
+	var body SetupAdminJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.SetupAdmin(ctx, request.(SetupAdminRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetupAdmin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SetupAdminResponseObject); ok {
+		if err := validResponse.VisitSetupAdminResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSetupStatus operation middleware
+func (sh *strictHandler) GetSetupStatus(ctx *gin.Context) {
+	var request GetSetupStatusRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetSetupStatus(ctx, request.(GetSetupStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSetupStatus")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetSetupStatusResponseObject); ok {
+		if err := validResponse.VisitGetSetupStatusResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListConsumers operation middleware
@@ -4373,57 +6945,79 @@ func (sh *strictHandler) GetReadyz(ctx *gin.Context) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"oJk8wv9/AA==",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -35,7 +35,7 @@ func idempotencyEligible(method, fullPath, rawPath string) bool {
 	if fullPath == "" {
 		return false
 	}
-	if strings.HasPrefix(rawPath, "/api/v1/deliveries") {
+	if strings.HasPrefix(rawPath, "/api/v1/deliveries") || strings.HasPrefix(rawPath, "/api/v1/auth/") {
 		return false
 	}
 	key := method + " " + fullPath
@@ -50,6 +50,7 @@ func idempotencyEligible(method, fullPath, rawPath string) bool {
 
 var sensitiveResponseKeys = map[string]bool{
 	"webhook_secret": true, "secret": true, "key": true, "lease_token": true,
+	"totp_secret": true, "otpauth_uri": true, "recovery_codes": true,
 }
 
 func containsSensitiveResponseKey(raw []byte) bool {
@@ -83,7 +84,7 @@ func containsSensitiveResponseKey(raw []byte) bool {
 func managementMiddleware(srv *Server) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
-		if srv.store == nil || !strings.HasPrefix(path, "/api/v1/") || strings.HasPrefix(path, "/api/v1/deliveries") || c.Request.Method == http.MethodGet {
+		if srv.store == nil || !strings.HasPrefix(path, "/api/v1/") || strings.HasPrefix(path, "/api/v1/deliveries") || strings.HasPrefix(path, "/api/v1/auth/") || c.Request.Method == http.MethodGet {
 			c.Next()
 			return
 		}
@@ -123,7 +124,8 @@ func managementMiddleware(srv *Server) gin.HandlerFunc {
 			_ = srv.store.PutIdempotency(ctx, store.IdempotencyRecord{PrincipalID: principal.KeyID, Key: idemKey, Method: c.Request.Method, Path: path, RequestHash: reqHash, Status: status, ContentType: contentType, ResponseBody: cw.body.Bytes()})
 		}
 		resource := resourceFromPath(path)
-		_ = srv.store.InsertAudit(ctx, store.AuditEntry{ActorKeyID: principal.KeyID, ActorName: principal.Name, Action: c.Request.Method + " " + resource, Resource: resource, ResourceID: c.Param("id"), RequestID: requestIDFrom(ctx), Status: status, Metadata: []byte(`{}`)})
+		actorUserID := principal.UserID
+		_ = srv.store.InsertAudit(ctx, store.AuditEntry{ActorKeyID: principal.KeyID, ActorUserID: actorUserID, ActorName: principal.Name, Action: c.Request.Method + " " + resource, Resource: resource, ResourceID: c.Param("id"), RequestID: requestIDFrom(ctx), Status: status, Metadata: []byte(`{}`)})
 	}
 }
 

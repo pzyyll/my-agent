@@ -43,7 +43,16 @@ type Config struct {
 	RateLimitAPIBurst         int
 	RateLimitWebhookPerMinute int
 	RateLimitWebhookBurst     int
+	RateLimitAuthPerMinute    int
+	RateLimitAuthBurst        int
 	RequestValidationEnabled  bool
+	WebDir                    string
+	SessionTTL                time.Duration
+	SessionIdleTTL            time.Duration
+	MFAPendingTTL             time.Duration
+	WebAuthnRPID              string
+	WebAuthnRPOrigins         []string
+	WebAuthnRPDisplayName     string
 }
 
 // Load reads configuration from environment variables prefixed EVENT_CENTER_ (plus an optional .env file).
@@ -88,7 +97,16 @@ func Load() (Config, error) {
 	v.SetDefault("rate_limit_api_burst", 60)
 	v.SetDefault("rate_limit_webhook_per_minute", 300)
 	v.SetDefault("rate_limit_webhook_burst", 100)
+	v.SetDefault("rate_limit_auth_per_minute", 30)
+	v.SetDefault("rate_limit_auth_burst", 15)
 	v.SetDefault("request_validation_enabled", true)
+	v.SetDefault("web_dir", "")
+	v.SetDefault("session_ttl_hours", 168)
+	v.SetDefault("session_idle_hours", 24)
+	v.SetDefault("mfa_pending_ttl_seconds", 300)
+	v.SetDefault("webauthn_rp_id", "")
+	v.SetDefault("webauthn_rp_origins", "")
+	v.SetDefault("webauthn_rp_display_name", "Event Center")
 
 	cfg := Config{
 		Env:                       v.GetString("env"),
@@ -120,7 +138,16 @@ func Load() (Config, error) {
 		RateLimitAPIBurst:         v.GetInt("rate_limit_api_burst"),
 		RateLimitWebhookPerMinute: v.GetInt("rate_limit_webhook_per_minute"),
 		RateLimitWebhookBurst:     v.GetInt("rate_limit_webhook_burst"),
+		RateLimitAuthPerMinute:    v.GetInt("rate_limit_auth_per_minute"),
+		RateLimitAuthBurst:        v.GetInt("rate_limit_auth_burst"),
 		RequestValidationEnabled:  v.GetBool("request_validation_enabled"),
+		WebDir:                    strings.TrimSpace(v.GetString("web_dir")),
+		SessionTTL:                time.Duration(v.GetInt("session_ttl_hours")) * time.Hour,
+		SessionIdleTTL:            time.Duration(v.GetInt("session_idle_hours")) * time.Hour,
+		MFAPendingTTL:             time.Duration(v.GetInt("mfa_pending_ttl_seconds")) * time.Second,
+		WebAuthnRPID:              strings.TrimSpace(v.GetString("webauthn_rp_id")),
+		WebAuthnRPOrigins:         splitCSV(v.GetString("webauthn_rp_origins")),
+		WebAuthnRPDisplayName:     strings.TrimSpace(v.GetString("webauthn_rp_display_name")),
 	}
 	rawKey := v.GetString("master_key")
 	if rawKey == "" {
@@ -141,4 +168,14 @@ func Load() (Config, error) {
 		return Config{}, errors.New("rate limit settings must be positive when enabled")
 	}
 	return cfg, nil
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

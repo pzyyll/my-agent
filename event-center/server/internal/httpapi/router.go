@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -62,12 +63,26 @@ func requestIDMiddleware() gin.HandlerFunc {
 		}
 		c.Set("request_id", id)
 		c.Header("X-Request-ID", id)
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestIDKey{}, id))
+		ctx := context.WithValue(c.Request.Context(), requestIDKey{}, id)
+		ctx = context.WithValue(ctx, requestMetaKey{}, requestMeta{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()})
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
 }
 
 type requestIDKey struct{}
+
+type requestMeta struct {
+	IP        string
+	UserAgent string
+}
+
+type requestMetaKey struct{}
+
+func requestMetaFrom(ctx context.Context) requestMeta {
+	v, _ := ctx.Value(requestMetaKey{}).(requestMeta)
+	return v
+}
 
 func requestIDFrom(ctx context.Context) string {
 	v, _ := ctx.Value(requestIDKey{}).(string)
@@ -150,6 +165,85 @@ var scopeByRoute = map[string]string{
 	"POST /api/v1/deliveries/:id/replay":             "deliveries:replay",
 }
 
+var publicAuthRoutes = map[string]bool{
+	"GET /api/v1/auth/setup/status":          true,
+	"POST /api/v1/auth/setup":                true,
+	"POST /api/v1/auth/login":                true,
+	"POST /api/v1/auth/passkey/login/begin":  true,
+	"POST /api/v1/auth/passkey/login/finish": true,
+}
+
+var mfaAllowedRoutes = map[string]bool{
+	"GET /api/v1/auth/me":                  true,
+	"POST /api/v1/auth/logout":             true,
+	"POST /api/v1/auth/mfa/totp/verify":    true,
+	"POST /api/v1/auth/mfa/recovery/verify": true,
+	"POST /api/v1/auth/mfa/passkey/begin":  true,
+	"POST /api/v1/auth/mfa/passkey/finish": true,
+}
+
+var sessionOnlyAuthRoutes = map[string]bool{
+	"GET /api/v1/auth/me":                     true,
+	"POST /api/v1/auth/logout":                true,
+	"GET /api/v1/auth/sessions":               true,
+	"POST /api/v1/auth/sessions/revoke-others": true,
+	"DELETE /api/v1/auth/sessions/:id":        true,
+	"POST /api/v1/auth/password":              true,
+	"POST /api/v1/auth/mfa/totp/begin":        true,
+	"POST /api/v1/auth/mfa/totp/confirm":      true,
+	"POST /api/v1/auth/mfa/totp/disable":      true,
+	"POST /api/v1/auth/mfa/totp/verify":       true,
+	"POST /api/v1/auth/mfa/recovery/verify":   true,
+	"POST /api/v1/auth/mfa/recovery/regenerate": true,
+	"POST /api/v1/auth/mfa/passkey/begin":     true,
+	"POST /api/v1/auth/mfa/passkey/finish":    true,
+	"GET /api/v1/auth/passkeys":               true,
+	"POST /api/v1/auth/passkeys/register/begin":  true,
+	"POST /api/v1/auth/passkeys/register/finish": true,
+	"DELETE /api/v1/auth/passkeys/:id":        true,
+}
+
+func allowedOriginsFrom(srv *Server) map[string]bool {
+	out := make(map[string]bool)
+	if srv == nil {
+		return out
+	}
+	if u, err := url.Parse(srv.cfg.PublicBaseURL); err == nil && u.Scheme != "" && u.Host != "" {
+		out[strings.ToLower(u.Scheme+"://"+u.Host)] = true
+	}
+	for _, raw := range srv.cfg.WebAuthnRPOrigins {
+		if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+			out[strings.ToLower(u.Scheme+"://"+u.Host)] = true
+		}
+	}
+	return out
+}
+
+func isWriteMethod(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
+func checkSameOrigin(c *gin.Context, srv *Server, requireHeader bool) bool {
+	if !isWriteMethod(c.Request.Method) {
+		return true
+	}
+	allowed := allowedOriginsFrom(srv)
+	origin := strings.TrimSpace(c.GetHeader("Origin"))
+	if origin != "" {
+		if u, err := url.Parse(origin); err != nil || !allowed[strings.ToLower(u.Scheme+"://"+u.Host)] {
+			return false
+		}
+	} else if ref := strings.TrimSpace(c.GetHeader("Referer")); ref != "" {
+		if u, err := url.Parse(ref); err != nil || !allowed[strings.ToLower(u.Scheme+"://"+u.Host)] {
+			return false
+		}
+	}
+	if requireHeader && !strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Requested-With")), "fetch") {
+		return false
+	}
+	return true
+}
+
 func authMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
@@ -157,39 +251,106 @@ func authMiddleware() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		routeKey := c.Request.Method + " " + c.FullPath()
+		var srv *Server
+		if v, ok := c.Get("server"); ok {
+			srv, _ = v.(*Server)
+		}
 		header := c.GetHeader("Authorization")
-		if !strings.HasPrefix(header, "Bearer ") {
-			writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "Bearer API key required")
-			c.Abort()
+		if strings.HasPrefix(header, "Bearer ") {
+			authenticate := authenticateFromGin(c)
+			if authenticate == nil {
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "authentication is not configured")
+				c.Abort()
+				return
+			}
+			principal, err := authenticate(c.Request.Context(), strings.TrimPrefix(header, "Bearer "))
+			if err != nil {
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "invalid or revoked API key")
+				c.Abort()
+				return
+			}
+			scope, ok := scopeByRoute[routeKey]
+			if !ok {
+				writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "route is not mapped to a scope")
+				c.Abort()
+				return
+			}
+			if !principal.Has(scope) {
+				writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "missing scope: "+scope)
+				c.Abort()
+				return
+			}
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), principal))
+			c.Set("principal", principal)
+			c.Next()
 			return
 		}
-		// The store is reached through the request's server; auth middleware gets it from the context value set in routes.
-		authenticate := authenticateFromGin(c)
-		if authenticate == nil {
-			writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "authentication is not configured")
-			c.Abort()
+		if publicAuthRoutes[routeKey] {
+			if !checkSameOrigin(c, srv, false) {
+				writeProblem(c, http.StatusForbidden, "csrf_failed", "Forbidden", "cross-origin request denied")
+				c.Abort()
+				return
+			}
+			c.Next()
 			return
 		}
-		principal, err := authenticate(c.Request.Context(), strings.TrimPrefix(header, "Bearer "))
-		if err != nil {
-			writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "invalid or revoked API key")
-			c.Abort()
+		if rawCookie, err := c.Cookie(auth.SessionCookieName); err == nil && strings.TrimSpace(rawCookie) != "" {
+			if srv == nil || srv.store == nil {
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "authentication is not configured")
+				c.Abort()
+				return
+			}
+			ses, user, err := srv.store.FindActiveAdminSession(c.Request.Context(), auth.HashKey(strings.TrimSpace(rawCookie)), srv.cfg.SessionIdleTTL)
+			if err != nil {
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "invalid or expired session")
+				c.Abort()
+				return
+			}
+			if !checkSameOrigin(c, srv, true) {
+				writeProblem(c, http.StatusForbidden, "csrf_failed", "Forbidden", "CSRF check failed")
+				c.Abort()
+				return
+			}
+			if ses.Kind == "mfa_pending" && !mfaAllowedRoutes[routeKey] {
+				writeProblem(c, http.StatusUnauthorized, "mfa_required", "Unauthorized", "multi-factor verification required")
+				c.Abort()
+				return
+			}
+			userID := user.ID
+			sesID := ses.ID
+			scopes := make(map[string]bool, len(auth.AdminManagementScopes))
+			for _, sc := range auth.AdminManagementScopes {
+				scopes[sc] = true
+			}
+			principal := auth.Principal{
+				AuthKind:    "admin_user",
+				UserID:      &userID,
+				SessionID:   &sesID,
+				SessionKind: ses.Kind,
+				Name:        "admin:" + user.Username,
+				Scopes:      scopes,
+			}
+			if !sessionOnlyAuthRoutes[routeKey] {
+				scope, ok := scopeByRoute[routeKey]
+				if !ok {
+					writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "route is not mapped to a scope")
+					c.Abort()
+					return
+				}
+				if !principal.Has(scope) {
+					writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "missing scope: "+scope)
+					c.Abort()
+					return
+				}
+			}
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), principal))
+			c.Set("principal", principal)
+			c.Next()
 			return
 		}
-		scope, ok := scopeByRoute[c.Request.Method+" "+c.FullPath()]
-		if !ok {
-			writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "route is not mapped to a scope")
-			c.Abort()
-			return
-		}
-		if !principal.Has(scope) {
-			writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "missing scope: "+scope)
-			c.Abort()
-			return
-		}
-		c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), principal))
-		c.Set("principal", principal)
-		c.Next()
+		writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "authentication required")
+		c.Abort()
 	}
 }
 

@@ -36,6 +36,460 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /api/v1/auth/setup/status:
+    get:
+      operationId: getSetupStatus
+      tags: [auth]
+      security: []
+      responses:
+        "200":
+          description: Initial admin setup state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupStatus"
+  /api/v1/auth/setup:
+    post:
+      operationId: setupAdmin
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupRequest"
+      responses:
+        "201":
+          description: Initial admin user created and signed in
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/login:
+    post:
+      operationId: loginAdmin
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated or MFA required
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "429":
+          description: Account locked or rate limited
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/auth/me:
+    get:
+      operationId: getAuthMe
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Current admin session state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/logout:
+    post:
+      operationId: logoutAdmin
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Session revoked
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/sessions:
+    get:
+      operationId: listAdminSessions
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSessionList"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/sessions/revoke-others:
+    post:
+      operationId: revokeOtherAdminSessions
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Other sessions revoked
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/sessions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    delete:
+      operationId: revokeAdminSession
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Session revoked
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/password:
+    post:
+      operationId: changeAdminPassword
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: Password updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/totp/begin:
+    post:
+      operationId: beginTotpEnrollment
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: TOTP secret and otpauth URI generated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TOTPBeginResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/totp/confirm:
+    post:
+      operationId: confirmTotpEnrollment
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeRequest"
+      responses:
+        "200":
+          description: TOTP enabled and recovery codes shown once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodesResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/totp/verify:
+    post:
+      operationId: verifyTotpMfa
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeRequest"
+      responses:
+        "200":
+          description: MFA verified and session rotated
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/totp/disable:
+    post:
+      operationId: disableTotpMfa
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StepUpPasswordRequest"
+      responses:
+        "200":
+          description: TOTP disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/recovery/verify:
+    post:
+      operationId: verifyRecoveryCodeMfa
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeRequest"
+      responses:
+        "200":
+          description: Recovery code consumed and session rotated
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/recovery/regenerate:
+    post:
+      operationId: regenerateRecoveryCodes
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StepUpPasswordRequest"
+      responses:
+        "200":
+          description: New recovery codes shown once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodesResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/passkeys:
+    get:
+      operationId: listPasskeys
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Registered passkeys
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyList"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/passkeys/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    delete:
+      operationId: deletePasskey
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Passkey removed
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/passkeys/register/begin:
+    post:
+      operationId: beginPasskeyRegistration
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyNameRequest"
+      responses:
+        "200":
+          description: WebAuthn registration options
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebAuthnChallengeResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/passkeys/register/finish:
+    post:
+      operationId: finishPasskeyRegistration
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebAuthnFinishRequest"
+      responses:
+        "201":
+          description: Passkey registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Passkey"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/passkey/begin:
+    post:
+      operationId: beginPasskeyMfa
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: WebAuthn MFA assertion options
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebAuthnChallengeResponse"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/mfa/passkey/finish:
+    post:
+      operationId: finishPasskeyMfa
+      tags: [auth]
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebAuthnFinishRequest"
+      responses:
+        "200":
+          description: Passkey MFA verified and session rotated
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/passkey/login/begin:
+    post:
+      operationId: beginPasskeyLogin
+      tags: [auth]
+      security: []
+      responses:
+        "200":
+          description: Discoverable WebAuthn login options
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebAuthnChallengeResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/passkey/login/finish:
+    post:
+      operationId: finishPasskeyLogin
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebAuthnFinishRequest"
+      responses:
+        "200":
+          description: Passwordless passkey login succeeded
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
   /api/v1/sources:
     post:
       operationId: createSource
@@ -598,6 +1052,10 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: ec_admin_session
   parameters:
     PathId:
       name: id
@@ -1154,3 +1612,215 @@ components:
           type: string
         duplicate:
           type: boolean
+    SetupStatus:
+      type: object
+      required: [needs_setup]
+      properties:
+        needs_setup:
+          type: boolean
+    SetupRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        email:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    AdminUser:
+      type: object
+      required: [id, username, status, totp_enabled, passkey_count, recovery_codes_remaining, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        email:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [active, disabled]
+        totp_enabled:
+          type: boolean
+        passkey_count:
+          type: integer
+        recovery_codes_remaining:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+    AuthSessionResponse:
+      type: object
+      required: [authenticated, session_kind]
+      properties:
+        authenticated:
+          type: boolean
+        session_kind:
+          type: string
+          enum: [none, mfa_pending, full]
+        user:
+          $ref: "#/components/schemas/AdminUser"
+        mfa_methods:
+          type: array
+          items:
+            type: string
+            enum: [totp, passkey, recovery_code]
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    AdminSession:
+      type: object
+      required: [id, ip, user_agent, current, created_at, last_seen_at, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        ip:
+          type: string
+        user_agent:
+          type: string
+        current:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+    AdminSessionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminSession"
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          minLength: 1
+          maxLength: 256
+        new_password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    TOTPBeginResponse:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret:
+          type: string
+        otpauth_uri:
+          type: string
+    CodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+    StepUpPasswordRequest:
+      type: object
+      required: [current_password]
+      properties:
+        current_password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    RecoveryCodesResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items:
+            type: string
+    Passkey:
+      type: object
+      required: [id, name, transports, sign_count, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        transports:
+          type: array
+          items:
+            type: string
+        sign_count:
+          type: integer
+        backup_eligible:
+          type: boolean
+        backup_state:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+    PasskeyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Passkey"
+    PasskeyNameRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+    WebAuthnChallengeResponse:
+      type: object
+      required: [challenge_id, options]
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        options:
+          $ref: "#/components/schemas/JsonObject"
+    WebAuthnFinishRequest:
+      type: object
+      required: [challenge_id, credential]
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 100
+        credential:
+          $ref: "#/components/schemas/JsonObject"

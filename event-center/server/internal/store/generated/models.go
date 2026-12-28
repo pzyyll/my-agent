@@ -8,7 +8,70 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type AdminRecoveryCode struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	CodeHash  string
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type AdminSession struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	TokenHash  string
+	Kind       string
+	Ip         string
+	UserAgent  string
+	ExpiresAt  time.Time
+	RevokedAt  *time.Time
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+}
+
+type AdminUser struct {
+	ID                   uuid.UUID
+	Username             string
+	Email                *string
+	PasswordHash         string
+	Status               string
+	TotpSecretCiphertext *string
+	TotpEnabledAt        *time.Time
+	TotpLastUsedStep     pgtype.Int8
+	FailedLoginCount     int32
+	LockedUntil          *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+type AdminWebauthnChallenge struct {
+	ID          uuid.UUID
+	UserID      *uuid.UUID
+	Purpose     string
+	SessionData []byte
+	ExpiresAt   time.Time
+	ConsumedAt  *time.Time
+	CreatedAt   time.Time
+}
+
+type AdminWebauthnCredential struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	Name            string
+	CredentialID    []byte
+	PublicKey       []byte
+	AttestationType string
+	Aaguid          []byte
+	SignCount       int64
+	Transports      []string
+	BackupEligible  bool
+	BackupState     bool
+	CreatedAt       time.Time
+	LastUsedAt      *time.Time
+}
 
 type ApiKey struct {
 	ID         uuid.UUID
@@ -33,6 +96,7 @@ type AuditLog struct {
 	RequestID    string
 	Status       int32
 	Metadata     []byte
+	ActorUserID  *uuid.UUID
 }
 
 type Consumer struct {

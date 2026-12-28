@@ -53,12 +53,13 @@ func (q *Queries) GetIdempotency(ctx context.Context, arg GetIdempotencyParams) 
 }
 
 const insertAudit = `-- name: InsertAudit :exec
-INSERT INTO audit_logs(actor_key_id, actor_name, action, resource_type, resource_id, request_id, status, metadata)
-VALUES($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO audit_logs(actor_key_id, actor_user_id, actor_name, action, resource_type, resource_id, request_id, status, metadata)
+VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertAuditParams struct {
 	ActorKeyID   *uuid.UUID
+	ActorUserID  *uuid.UUID
 	ActorName    string
 	Action       string
 	ResourceType string
@@ -71,6 +72,7 @@ type InsertAuditParams struct {
 func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error {
 	_, err := q.db.Exec(ctx, insertAudit,
 		arg.ActorKeyID,
+		arg.ActorUserID,
 		arg.ActorName,
 		arg.Action,
 		arg.ResourceType,

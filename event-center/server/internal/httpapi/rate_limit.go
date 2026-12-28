@@ -26,16 +26,26 @@ type rateLimiters struct {
 	global  *rate.Limiter
 	api     *keyedLimiter
 	webhook *keyedLimiter
+	auth    *keyedLimiter
 }
 
 func newRateLimiters(cfg config.Config) *rateLimiters {
 	if !cfg.RateLimitEnabled {
 		return &rateLimiters{}
 	}
+	authPerMin := cfg.RateLimitAuthPerMinute
+	authBurst := cfg.RateLimitAuthBurst
+	if authPerMin <= 0 {
+		authPerMin = 30
+	}
+	if authBurst <= 0 {
+		authBurst = 15
+	}
 	return &rateLimiters{
 		global:  rate.NewLimiter(rate.Limit(float64(cfg.RateLimitGlobalPerMinute)/60), cfg.RateLimitGlobalBurst),
 		api:     newKeyedLimiter(cfg.RateLimitAPIPerMinute, cfg.RateLimitAPIBurst, rateLimitMaxKeys),
 		webhook: newKeyedLimiter(cfg.RateLimitWebhookPerMinute, cfg.RateLimitWebhookBurst, rateLimitMaxKeys),
+		auth:    newKeyedLimiter(authPerMin, authBurst, rateLimitMaxKeys),
 	}
 }
 
@@ -119,10 +129,21 @@ func (l *rateLimiters) keyMiddleware() gin.HandlerFunc {
 		case strings.HasPrefix(path, "/api/v1/"):
 			principal, ok := auth.PrincipalFrom(c.Request.Context())
 			if !ok {
+				if isUnauthAuthRateLimited(path) && l.auth != nil {
+					allowed, wait := l.auth.allowAt("auth:"+c.ClientIP(), time.Now())
+					if !allowed {
+						writeRateLimited(c, wait)
+						return
+					}
+				}
 				c.Next()
 				return
 			}
-			limiter, key = l.api, "key:"+principal.KeyID.String()
+			keyID := principal.KeyID
+			if principal.AuthKind == "admin_user" && principal.UserID != nil {
+				keyID = *principal.UserID
+			}
+			limiter, key = l.api, "key:"+keyID.String()
 		case strings.HasPrefix(path, "/hooks/"):
 			limiter, key = l.webhook, "hook:"+webhookEndpointKey(path)
 		default:
@@ -144,6 +165,17 @@ func (l *rateLimiters) keyMiddleware() gin.HandlerFunc {
 
 func limitedPath(path string) bool {
 	return strings.HasPrefix(path, "/api/v1/") || strings.HasPrefix(path, "/hooks/")
+}
+
+func isUnauthAuthRateLimited(path string) bool {
+	switch path {
+	case "/api/v1/auth/login",
+		"/api/v1/auth/setup",
+		"/api/v1/auth/passkey/login/begin",
+		"/api/v1/auth/passkey/login/finish":
+		return true
+	}
+	return false
 }
 
 func webhookEndpointKey(path string) string {
