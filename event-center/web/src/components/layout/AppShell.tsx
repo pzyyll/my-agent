@@ -361,7 +361,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="ec-header sticky top-0 z-30 h-16 shrink-0 border-b border-[var(--color-border)] flex items-center">
-          <div className="w-full max-w-[1440px] mx-auto px-4 lg:px-6 flex items-center justify-between gap-3">
+          <div className="w-full px-4 lg:px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -410,7 +410,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
-        <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">{children}</main>
+        <main className="flex-1 p-4 lg:p-6 w-full">{children}</main>
       </div>
     </div>
     </Tooltip.Provider>
