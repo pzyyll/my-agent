@@ -4,6 +4,7 @@
 
 **Inputs:**
 - [2026-12-28-event-center-plan.md](./2026-12-28-event-center-plan.md)（第 2.2 节、第 10 节、第 12 节、第 15 节）
+- [2026-12-29-event-center-m7-web-admin-prototype.html](./2026-12-29-event-center-m7-web-admin-prototype.html)（已制作的可交互 UI 原型，含全部 13 个管理视图及 `/setup`、`/login`、`/login/mfa` 认证流程预览）
 - 已确认决策：`1-B`（空库一次性 `/setup` + `event-center admin create-user` CLI）、`2-B`（Passkey 同时支持 2FA 与免密直登）、`3-A`（单 Docker 镜像内打包 `web/dist`，由 Go Gin 同源托管）
 - 当前服务端契约与实现：[openapi.yaml](../../event-center/api/openapi.yaml)、[router.go](../../event-center/server/internal/httpapi/router.go)、[auth.go](../../event-center/server/internal/auth/auth.go)、[Dockerfile](../../event-center/server/Dockerfile)
 
@@ -12,6 +13,7 @@
 - 实施前会核实并锁定前端依赖（尤其 TypeScript 6 vs 7 与 Rsbuild / TanStack Router / Hey API 的稳定兼容性）以及 `github.com/pquerna/otp`、`github.com/go-webauthn/webauthn`、`@simplewebauthn/browser` 的当前稳定版本。
 - 单镜像通过配置项 `EVENT_CENTER_WEB_DIR` 挂载静态构建产物（Docker 镜像内置 `/usr/share/event-center/web`），从而保持本地 `go test ./...` 不强依赖预先构建前端。
 - M6 遗留的 DSH Adapter 不在本次 M7 范围内。
+- UI 视觉与主题基线以 [2026-12-29-event-center-m7-web-admin-prototype.html](./2026-12-29-event-center-m7-web-admin-prototype.html) 为准（Light 采用 `bumblebee`，Dark 采用 `sunset`）。
 
 **Architecture:** 服务端保持模块化单体，新增 `admin_users` / `admin_sessions` / `admin_recovery_codes` / `admin_webauthn_credentials` / `admin_webauthn_challenges` 表，与现有程序级 `Bearer API Key` 形成双轨鉴权：Web 端使用 `HttpOnly` Cookie Session（`mfa_pending` 与 `full` 两阶段隔离）加同源 CSRF 校验，并拒绝访问消费者数据面接口（`/deliveries/{claim,ack,nack}`）。所有新增接口先更新 OpenAPI 契约，生成 Go Strict Server、sqlc 与 Hey API TypeScript SDK，再由 `event-center/web` 的 React + TanStack Router + TanStack Query + Base UI 应用消费，最终经多阶段 Dockerfile 打入单镜像。
 
@@ -68,6 +70,100 @@
 - Modify: `event-center/server/Dockerfile` — 改为三阶段构建（Bun 构建 SDK + Web → Go 构建 Server → Alpine 非 root 运行时含静态目录）
 - Modify: `event-center/deploy/compose.yaml`、`event-center/deploy/.env.example` — 调整构建上下文至 `..` 并补充 WebAuthn / Web 配置项说明
 - Modify: `event-center/mise.toml` — 新增 `lint:web`、`test:web`、`build:web`、`dev:web`，并接入 `mise run check`
+
+---
+
+## UI 原型与主题规范
+
+可交互原型文件：[2026-12-29-event-center-m7-web-admin-prototype.html](./2026-12-29-event-center-m7-web-admin-prototype.html)
+
+### 覆盖视图
+
+- **管理后台（13 个视图）**：Dashboard（`/`）、Sources（`/sources`）、Source Detail（`/sources/$sourceId`）、Consumers（`/consumers`）、Subscriptions（`/subscriptions`）、Events（`/events`）、Event Detail（`/events/$eventId`）、Deliveries（`/deliveries`）、Dead Letters（`/dead-letters`）、API Keys（`/settings/api-keys`）、Audit Logs（`/settings/audit`）、安全与 2FA（`/settings/security`）、Settings（`/settings`）。
+- **认证全屏流程预览**：`/setup`、`/login`（密码 + Passkey 一键免密登录）、`/login/mfa`（Authenticator / Passkey / 恢复码三标签）。
+- **关键交互模式**：一次性密钥弹窗 `SecretRevealModal`（关闭即清内存）、本地 SVG 二维码绑定 TOTP 与 8 个恢复码、死信勾选批量重放、右侧「色板」令牌抽屉与 Depth 质感实时开关。
+
+### 主题切换与圆角质感
+
+- 默认跟随系统配色，使用 `<meta name="color-scheme" content="light dark">` + CSS `light-dark()` 与防闪烁内联脚本。
+- `/settings` 提供 `System / Light / Dark` 三态选择；顶部栏提供面向运维/开发用户的快捷双态切换按钮。
+- 几何与质感基线：`--radius-selector: 1rem`、`--radius-field: 0.5rem`、`--radius-box: 1rem`、`--size-selector: 0.25rem`、`--size-field: 0.25rem`、`--border: 1px`、`--depth: 1`、`--noise: 0`。
+- 无障碍与响应约束：所有状态标签同时使用图标 + 文本 + 颜色；表格使用容器查询在窄屏自动堆叠为卡片；模态弹窗使用原生 `<dialog>`；最小字号保持 `12px`（`text-xs`）。
+
+### Light 主题参考令牌（`bumblebee`）
+
+```css
+@plugin "daisyui/theme" {
+  name: "bumblebee";
+  default: false;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(97% 0 0);
+  --color-base-300: oklch(92% 0 0);
+  --color-base-content: oklch(20% 0 0);
+  --color-primary: oklch(85% 0.199 91.936);
+  --color-primary-content: oklch(42% 0.095 57.708);
+  --color-secondary: oklch(75% 0.183 55.934);
+  --color-secondary-content: oklch(40% 0.123 38.172);
+  --color-accent: oklch(0% 0 0);
+  --color-accent-content: oklch(100% 0 0);
+  --color-neutral: oklch(37% 0.01 67.558);
+  --color-neutral-content: oklch(92% 0.003 48.717);
+  --color-info: oklch(74% 0.16 232.661);
+  --color-info-content: oklch(39% 0.09 240.876);
+  --color-success: oklch(76% 0.177 163.223);
+  --color-success-content: oklch(37% 0.077 168.94);
+  --color-warning: oklch(82% 0.189 84.429);
+  --color-warning-content: oklch(41% 0.112 45.904);
+  --color-error: oklch(70% 0.191 22.216);
+  --color-error-content: oklch(39% 0.141 25.723);
+  --radius-selector: 1rem;
+  --radius-field: 0.5rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
+```
+
+### Dark 主题参考令牌（`sunset`）
+
+```css
+@plugin "daisyui/theme" {
+  name: "sunset";
+  default: false;
+  prefersdark: false;
+  color-scheme: "dark";
+  --color-base-100: oklch(22% 0.019 237.69);
+  --color-base-200: oklch(20% 0.019 237.69);
+  --color-base-300: oklch(18% 0.019 237.69);
+  --color-base-content: oklch(77.383% 0.043 245.096);
+  --color-primary: oklch(74.703% 0.158 39.947);
+  --color-primary-content: oklch(14.94% 0.031 39.947);
+  --color-secondary: oklch(72.537% 0.177 2.72);
+  --color-secondary-content: oklch(14.507% 0.035 2.72);
+  --color-accent: oklch(71.294% 0.166 299.844);
+  --color-accent-content: oklch(14.258% 0.033 299.844);
+  --color-neutral: oklch(26% 0.019 237.69);
+  --color-neutral-content: oklch(70% 0.019 237.69);
+  --color-info: oklch(85.559% 0.085 206.015);
+  --color-info-content: oklch(17.111% 0.017 206.015);
+  --color-success: oklch(85.56% 0.085 144.778);
+  --color-success-content: oklch(17.112% 0.017 144.778);
+  --color-warning: oklch(85.569% 0.084 74.427);
+  --color-warning-content: oklch(17.113% 0.016 74.427);
+  --color-error: oklch(85.511% 0.078 16.886);
+  --color-error-content: oklch(17.102% 0.015 16.886);
+}
+```
+
+### 实测对比度说明（OKLCH → sRGB WCAG）
+
+- **`sunset`（Dark）**：所有语义前/背景组合均在 `7.37:1` – `12.62:1`，满足 AA / AAA。
+- **`bumblebee`（Light）**：`base-content`（`18.10:1`）、`primary`（`5.53:1`）、`success`（`5.09:1`）、`warning`（`5.24:1`）达标；以下 3 组原始前景色在小字号下低于 AA `4.5:1`：`secondary`（`4.09:1`）、`info`（`4.27:1`）、`error`（`3.54:1`）。原型中暂保持原始值，待正式进入 Task 7 前确认是否微调。
 
 ---
 
@@ -210,7 +306,7 @@
 **Steps:**
 - [ ] **Prep:** 核实并安装当前兼容稳定版 React、TypeScript（核对 TS 7 是否已 GA 且兼容 Rsbuild + TanStack Router；若生态尚不兼容则明确回退并向用户说明，遵循稳定版原则）、Rsbuild、Base UI、TanStack Router / Query / Table / Form、Zod、Tailwind CSS、`@simplewebauthn/browser`、`qrcode`，本地引用 `../sdk/typescript`。
 - [ ] **Red:** 编写 `auth-guard.test.tsx`：断言 `needs_setup=true` 时访问 `/` 重定向到 `/setup`；未登录访问 `/sources` 重定向到 `/login`；`mfa_pending` 状态重定向到 `/login/mfa`。
-- [ ] **Green:** 完成 Rsbuild 配置、Tailwind + Base UI 基础组件（含 `SecretRevealModal`、`DataTable`、`ProblemAlert`）、SDK 客户端配置、TanStack Router 路由树与认证守卫。
+- [ ] **Green:** 完成 Rsbuild 配置、迁移 [2026-12-29-event-center-m7-web-admin-prototype.html](./2026-12-29-event-center-m7-web-admin-prototype.html) 中的 `bumblebee` / `sunset` 主题令牌（`app.css`，采用 `<meta name="color-scheme">` + `light-dark()` 防闪烁切换）与 Base UI 基础组件（含 `SecretRevealModal`、`DataTable`、`ProblemAlert`）、SDK 客户端配置、TanStack Router 路由树与认证守卫。
 
 **Validation:**
 - Run (red): `cd event-center/web && bun test tests/auth-guard.test.tsx`（预期失败）
@@ -370,4 +466,4 @@
 
 ## Open Questions
 
-None.
+- **Light 主题（`bumblebee`）3 组对比度微调**：在 Task 7 正式落地 `app.css` 时，是否需要将 `secondary-content`（当前 `4.09:1`）、`info-content`（`4.27:1`）和 `error-content`（`3.54:1`）略微加深至 WCAG AA `≥ 4.5:1`，还是严格保留 DaisyUI 原始色值？
