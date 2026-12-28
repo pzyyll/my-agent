@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: eventcenter
+      POSTGRES_USER: eventcenter
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eventcenter -d eventcenter"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [internal]
+
+  event-center:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      EVENT_CENTER_ENV: production
+      EVENT_CENTER_HTTP_ADDR: ":8080"
+      EVENT_CENTER_DATABASE_URL: postgres://eventcenter:${POSTGRES_PASSWORD}@postgres:5432/eventcenter?sslmode=disable
+      EVENT_CENTER_MASTER_KEY: ${EVENT_CENTER_MASTER_KEY:?set EVENT_CENTER_MASTER_KEY in deploy/.env}
+      EVENT_CENTER_PUBLIC_BASE_URL: ${EVENT_CENTER_PUBLIC_BASE_URL:-http://localhost:8080}
+      EVENT_CENTER_GITHUB_TOKEN: ${EVENT_CENTER_GITHUB_TOKEN:-}
+      EVENT_CENTER_LEASE_TTL_SECONDS: ${EVENT_CENTER_LEASE_TTL_SECONDS:-120}
+      EVENT_CENTER_MAX_ATTEMPTS: ${EVENT_CENTER_MAX_ATTEMPTS:-8}
+      EVENT_CENTER_LOG_LEVEL: ${EVENT_CENTER_LOG_LEVEL:-info}
+    ports:
+      - "${EVENT_CENTER_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+      retries: 5
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [internal]
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
