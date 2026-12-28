@@ -20,11 +20,18 @@ import (
 	"github.com/czllo/event-center/server/internal/store"
 )
 
-// AllScopes are the V0.1 API key scopes.
+// AllScopes are the V0.1 API key scopes plus M7 admin read scopes.
 var AllScopes = []string{
 	"sources:read", "sources:write", "subscriptions:read", "subscriptions:write",
 	"consumers:read", "consumers:write", "events:read", "deliveries:consume",
-	"deliveries:replay", "keys:manage",
+	"deliveries:replay", "keys:manage", "audit:read", "settings:read",
+}
+
+// AdminManagementScopes are granted to authenticated Web Admin sessions. deliveries:consume is intentionally excluded.
+var AdminManagementScopes = []string{
+	"sources:read", "sources:write", "subscriptions:read", "subscriptions:write",
+	"consumers:read", "consumers:write", "events:read",
+	"deliveries:replay", "keys:manage", "audit:read", "settings:read",
 }
 
 // ErrUnauthorized means a missing, unknown or revoked key.
@@ -40,13 +47,6 @@ type Principal struct {
 	Name        string
 	Scopes      map[string]bool
 	ConsumerID  *uuid.UUID
-}
-
-// AdminManagementScopes are granted to authenticated Web Admin sessions. deliveries:consume is intentionally excluded.
-var AdminManagementScopes = []string{
-	"sources:read", "sources:write", "subscriptions:read", "subscriptions:write",
-	"consumers:read", "consumers:write", "events:read",
-	"deliveries:replay", "keys:manage",
 }
 
 // Has reports whether the key carries scope.

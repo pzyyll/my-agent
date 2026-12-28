@@ -260,6 +260,198 @@ export type WebhookAccepted = {
     duplicate?: boolean;
 };
 
+export type SetupStatus = {
+    needs_setup: boolean;
+};
+
+export type SetupRequest = {
+    username: string;
+    email?: string;
+    password: string;
+};
+
+export type AdminUser = {
+    id: string;
+    username: string;
+    email?: string | null;
+    status: 'active' | 'disabled';
+    totp_enabled: boolean;
+    passkey_count: number;
+    recovery_codes_remaining: number;
+    created_at: string;
+};
+
+export type AuthSessionResponse = {
+    authenticated: boolean;
+    session_kind: 'none' | 'mfa_pending' | 'full';
+    user?: AdminUser;
+    mfa_methods?: Array<'totp' | 'passkey' | 'recovery_code'>;
+    expires_at?: string | null;
+};
+
+export type LoginRequest = {
+    username: string;
+    password: string;
+};
+
+export type AdminSession = {
+    id: string;
+    ip: string;
+    user_agent: string;
+    current: boolean;
+    created_at: string;
+    last_seen_at: string;
+    expires_at: string;
+};
+
+export type AdminSessionList = {
+    items: Array<AdminSession>;
+};
+
+export type ChangePasswordRequest = {
+    current_password: string;
+    new_password: string;
+};
+
+export type TotpBeginResponse = {
+    secret: string;
+    otpauth_uri: string;
+};
+
+export type CodeRequest = {
+    code: string;
+};
+
+export type StepUpPasswordRequest = {
+    current_password: string;
+};
+
+export type RecoveryCodesResponse = {
+    recovery_codes: Array<string>;
+};
+
+export type Passkey = {
+    id: string;
+    name: string;
+    transports: Array<string>;
+    sign_count: number;
+    backup_eligible?: boolean;
+    backup_state?: boolean;
+    created_at: string;
+    last_used_at?: string | null;
+};
+
+export type PasskeyList = {
+    items: Array<Passkey>;
+};
+
+export type PasskeyNameRequest = {
+    name?: string;
+};
+
+export type WebAuthnChallengeResponse = {
+    challenge_id: string;
+    options: JsonObject;
+};
+
+export type WebAuthnFinishRequest = {
+    challenge_id: string;
+    name?: string;
+    credential: JsonObject;
+};
+
+export type CreateApiKeyRequest = {
+    name: string;
+    scopes: Array<string>;
+};
+
+export type ApiKeySummary = {
+    id: string;
+    name: string;
+    prefix: string;
+    scopes: Array<string>;
+    consumer_id?: string | null;
+    revoked: boolean;
+    revoked_at?: string | null;
+    created_at: string;
+    last_used_at?: string | null;
+};
+
+export type ApiKeyList = {
+    items: Array<ApiKeySummary>;
+    next_cursor?: string;
+};
+
+export type AuditLog = {
+    id: number;
+    at: string;
+    actor_key_id?: string | null;
+    actor_user_id?: string | null;
+    actor_name: string;
+    action: string;
+    resource_type: string;
+    resource_id: string;
+    request_id: string;
+    status: number;
+    metadata: JsonObject;
+};
+
+export type AuditLogList = {
+    items: Array<AuditLog>;
+    next_cursor?: string;
+};
+
+export type OverviewSources = {
+    total: number;
+    active: number;
+    paused: number;
+    archived: number;
+};
+
+export type OverviewConsumers = {
+    total: number;
+    active: number;
+};
+
+export type OverviewSubscriptions = {
+    total: number;
+    enabled: number;
+};
+
+export type OverviewDeliveries = {
+    pending: number;
+    leased: number;
+    retry: number;
+    acknowledged: number;
+    dead_letter: number;
+};
+
+export type Overview = {
+    sources: OverviewSources;
+    consumers: OverviewConsumers;
+    subscriptions: OverviewSubscriptions;
+    deliveries: OverviewDeliveries;
+    events_24h: number;
+    failing_watchers: number;
+};
+
+export type SystemSettings = {
+    env: string;
+    public_base_url: string;
+    lease_ttl_seconds: number;
+    max_attempts: number;
+    retry_base_seconds: number;
+    retry_max_seconds: number;
+    claim_default_wait_seconds: number;
+    claim_max_wait_seconds: number;
+    body_limit_bytes: number;
+    acknowledged_retention_days: number;
+    request_validation_enabled: boolean;
+    rate_limit_enabled: boolean;
+    webauthn_rp_id: string;
+    webauthn_rp_display_name: string;
+};
+
 export type PathId = string;
 
 export type IdempotencyKey = string;
@@ -308,6 +500,616 @@ export type GetReadyzResponses = {
 };
 
 export type GetReadyzResponse = GetReadyzResponses[keyof GetReadyzResponses];
+
+export type GetSetupStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/setup/status';
+};
+
+export type GetSetupStatusResponses = {
+    /**
+     * Initial admin setup state
+     */
+    200: SetupStatus;
+};
+
+export type GetSetupStatusResponse = GetSetupStatusResponses[keyof GetSetupStatusResponses];
+
+export type SetupAdminData = {
+    body: SetupRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/setup';
+};
+
+export type SetupAdminErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+};
+
+export type SetupAdminError = SetupAdminErrors[keyof SetupAdminErrors];
+
+export type SetupAdminResponses = {
+    /**
+     * Initial admin user created and signed in
+     */
+    201: AuthSessionResponse;
+};
+
+export type SetupAdminResponse = SetupAdminResponses[keyof SetupAdminResponses];
+
+export type LoginAdminData = {
+    body: LoginRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/login';
+};
+
+export type LoginAdminErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * Account locked or rate limited
+     */
+    429: Problem;
+};
+
+export type LoginAdminError = LoginAdminErrors[keyof LoginAdminErrors];
+
+export type LoginAdminResponses = {
+    /**
+     * Authenticated or MFA required
+     */
+    200: AuthSessionResponse;
+};
+
+export type LoginAdminResponse = LoginAdminResponses[keyof LoginAdminResponses];
+
+export type GetAuthMeData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me';
+};
+
+export type GetAuthMeErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type GetAuthMeError = GetAuthMeErrors[keyof GetAuthMeErrors];
+
+export type GetAuthMeResponses = {
+    /**
+     * Current admin session state
+     */
+    200: AuthSessionResponse;
+};
+
+export type GetAuthMeResponse = GetAuthMeResponses[keyof GetAuthMeResponses];
+
+export type LogoutAdminData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/logout';
+};
+
+export type LogoutAdminErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type LogoutAdminError = LogoutAdminErrors[keyof LogoutAdminErrors];
+
+export type LogoutAdminResponses = {
+    /**
+     * Session revoked
+     */
+    204: void;
+};
+
+export type LogoutAdminResponse = LogoutAdminResponses[keyof LogoutAdminResponses];
+
+export type ListAdminSessionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/sessions';
+};
+
+export type ListAdminSessionsErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type ListAdminSessionsError = ListAdminSessionsErrors[keyof ListAdminSessionsErrors];
+
+export type ListAdminSessionsResponses = {
+    /**
+     * Active sessions
+     */
+    200: AdminSessionList;
+};
+
+export type ListAdminSessionsResponse = ListAdminSessionsResponses[keyof ListAdminSessionsResponses];
+
+export type RevokeOtherAdminSessionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/sessions/revoke-others';
+};
+
+export type RevokeOtherAdminSessionsErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type RevokeOtherAdminSessionsError = RevokeOtherAdminSessionsErrors[keyof RevokeOtherAdminSessionsErrors];
+
+export type RevokeOtherAdminSessionsResponses = {
+    /**
+     * Other sessions revoked
+     */
+    204: void;
+};
+
+export type RevokeOtherAdminSessionsResponse = RevokeOtherAdminSessionsResponses[keyof RevokeOtherAdminSessionsResponses];
+
+export type RevokeAdminSessionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/sessions/{id}';
+};
+
+export type RevokeAdminSessionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+};
+
+export type RevokeAdminSessionError = RevokeAdminSessionErrors[keyof RevokeAdminSessionErrors];
+
+export type RevokeAdminSessionResponses = {
+    /**
+     * Session revoked
+     */
+    204: void;
+};
+
+export type RevokeAdminSessionResponse = RevokeAdminSessionResponses[keyof RevokeAdminSessionResponses];
+
+export type ChangeAdminPasswordData = {
+    body: ChangePasswordRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/password';
+};
+
+export type ChangeAdminPasswordErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type ChangeAdminPasswordError = ChangeAdminPasswordErrors[keyof ChangeAdminPasswordErrors];
+
+export type ChangeAdminPasswordResponses = {
+    /**
+     * Password updated
+     */
+    200: AuthSessionResponse;
+};
+
+export type ChangeAdminPasswordResponse = ChangeAdminPasswordResponses[keyof ChangeAdminPasswordResponses];
+
+export type BeginTotpEnrollmentData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/totp/begin';
+};
+
+export type BeginTotpEnrollmentErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type BeginTotpEnrollmentError = BeginTotpEnrollmentErrors[keyof BeginTotpEnrollmentErrors];
+
+export type BeginTotpEnrollmentResponses = {
+    /**
+     * TOTP secret and otpauth URI generated
+     */
+    200: TotpBeginResponse;
+};
+
+export type BeginTotpEnrollmentResponse = BeginTotpEnrollmentResponses[keyof BeginTotpEnrollmentResponses];
+
+export type ConfirmTotpEnrollmentData = {
+    body: CodeRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/totp/confirm';
+};
+
+export type ConfirmTotpEnrollmentErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type ConfirmTotpEnrollmentError = ConfirmTotpEnrollmentErrors[keyof ConfirmTotpEnrollmentErrors];
+
+export type ConfirmTotpEnrollmentResponses = {
+    /**
+     * TOTP enabled and recovery codes shown once
+     */
+    200: RecoveryCodesResponse;
+};
+
+export type ConfirmTotpEnrollmentResponse = ConfirmTotpEnrollmentResponses[keyof ConfirmTotpEnrollmentResponses];
+
+export type VerifyTotpMfaData = {
+    body: CodeRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/totp/verify';
+};
+
+export type VerifyTotpMfaErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type VerifyTotpMfaError = VerifyTotpMfaErrors[keyof VerifyTotpMfaErrors];
+
+export type VerifyTotpMfaResponses = {
+    /**
+     * MFA verified and session rotated
+     */
+    200: AuthSessionResponse;
+};
+
+export type VerifyTotpMfaResponse = VerifyTotpMfaResponses[keyof VerifyTotpMfaResponses];
+
+export type DisableTotpMfaData = {
+    body: StepUpPasswordRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/totp/disable';
+};
+
+export type DisableTotpMfaErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type DisableTotpMfaError = DisableTotpMfaErrors[keyof DisableTotpMfaErrors];
+
+export type DisableTotpMfaResponses = {
+    /**
+     * TOTP disabled
+     */
+    200: AuthSessionResponse;
+};
+
+export type DisableTotpMfaResponse = DisableTotpMfaResponses[keyof DisableTotpMfaResponses];
+
+export type VerifyRecoveryCodeMfaData = {
+    body: CodeRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/recovery/verify';
+};
+
+export type VerifyRecoveryCodeMfaErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type VerifyRecoveryCodeMfaError = VerifyRecoveryCodeMfaErrors[keyof VerifyRecoveryCodeMfaErrors];
+
+export type VerifyRecoveryCodeMfaResponses = {
+    /**
+     * Recovery code consumed and session rotated
+     */
+    200: AuthSessionResponse;
+};
+
+export type VerifyRecoveryCodeMfaResponse = VerifyRecoveryCodeMfaResponses[keyof VerifyRecoveryCodeMfaResponses];
+
+export type RegenerateRecoveryCodesData = {
+    body: StepUpPasswordRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/recovery/regenerate';
+};
+
+export type RegenerateRecoveryCodesErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type RegenerateRecoveryCodesError = RegenerateRecoveryCodesErrors[keyof RegenerateRecoveryCodesErrors];
+
+export type RegenerateRecoveryCodesResponses = {
+    /**
+     * New recovery codes shown once
+     */
+    200: RecoveryCodesResponse;
+};
+
+export type RegenerateRecoveryCodesResponse = RegenerateRecoveryCodesResponses[keyof RegenerateRecoveryCodesResponses];
+
+export type ListPasskeysData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/passkeys';
+};
+
+export type ListPasskeysErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type ListPasskeysError = ListPasskeysErrors[keyof ListPasskeysErrors];
+
+export type ListPasskeysResponses = {
+    /**
+     * Registered passkeys
+     */
+    200: PasskeyList;
+};
+
+export type ListPasskeysResponse = ListPasskeysResponses[keyof ListPasskeysResponses];
+
+export type DeletePasskeyData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/auth/passkeys/{id}';
+};
+
+export type DeletePasskeyErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+};
+
+export type DeletePasskeyError = DeletePasskeyErrors[keyof DeletePasskeyErrors];
+
+export type DeletePasskeyResponses = {
+    /**
+     * Passkey removed
+     */
+    204: void;
+};
+
+export type DeletePasskeyResponse = DeletePasskeyResponses[keyof DeletePasskeyResponses];
+
+export type BeginPasskeyRegistrationData = {
+    body?: PasskeyNameRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/passkeys/register/begin';
+};
+
+export type BeginPasskeyRegistrationErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type BeginPasskeyRegistrationError = BeginPasskeyRegistrationErrors[keyof BeginPasskeyRegistrationErrors];
+
+export type BeginPasskeyRegistrationResponses = {
+    /**
+     * WebAuthn registration options
+     */
+    200: WebAuthnChallengeResponse;
+};
+
+export type BeginPasskeyRegistrationResponse = BeginPasskeyRegistrationResponses[keyof BeginPasskeyRegistrationResponses];
+
+export type FinishPasskeyRegistrationData = {
+    body: WebAuthnFinishRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/passkeys/register/finish';
+};
+
+export type FinishPasskeyRegistrationErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type FinishPasskeyRegistrationError = FinishPasskeyRegistrationErrors[keyof FinishPasskeyRegistrationErrors];
+
+export type FinishPasskeyRegistrationResponses = {
+    /**
+     * Passkey registered
+     */
+    201: Passkey;
+};
+
+export type FinishPasskeyRegistrationResponse = FinishPasskeyRegistrationResponses[keyof FinishPasskeyRegistrationResponses];
+
+export type BeginPasskeyMfaData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/passkey/begin';
+};
+
+export type BeginPasskeyMfaErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type BeginPasskeyMfaError = BeginPasskeyMfaErrors[keyof BeginPasskeyMfaErrors];
+
+export type BeginPasskeyMfaResponses = {
+    /**
+     * WebAuthn MFA assertion options
+     */
+    200: WebAuthnChallengeResponse;
+};
+
+export type BeginPasskeyMfaResponse = BeginPasskeyMfaResponses[keyof BeginPasskeyMfaResponses];
+
+export type FinishPasskeyMfaData = {
+    body: WebAuthnFinishRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/mfa/passkey/finish';
+};
+
+export type FinishPasskeyMfaErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type FinishPasskeyMfaError = FinishPasskeyMfaErrors[keyof FinishPasskeyMfaErrors];
+
+export type FinishPasskeyMfaResponses = {
+    /**
+     * Passkey MFA verified and session rotated
+     */
+    200: AuthSessionResponse;
+};
+
+export type FinishPasskeyMfaResponse = FinishPasskeyMfaResponses[keyof FinishPasskeyMfaResponses];
+
+export type BeginPasskeyLoginData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/passkey/login/begin';
+};
+
+export type BeginPasskeyLoginErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+};
+
+export type BeginPasskeyLoginError = BeginPasskeyLoginErrors[keyof BeginPasskeyLoginErrors];
+
+export type BeginPasskeyLoginResponses = {
+    /**
+     * Discoverable WebAuthn login options
+     */
+    200: WebAuthnChallengeResponse;
+};
+
+export type BeginPasskeyLoginResponse = BeginPasskeyLoginResponses[keyof BeginPasskeyLoginResponses];
+
+export type FinishPasskeyLoginData = {
+    body: WebAuthnFinishRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/passkey/login/finish';
+};
+
+export type FinishPasskeyLoginErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+};
+
+export type FinishPasskeyLoginError = FinishPasskeyLoginErrors[keyof FinishPasskeyLoginErrors];
+
+export type FinishPasskeyLoginResponses = {
+    /**
+     * Passwordless passkey login succeeded
+     */
+    200: AuthSessionResponse;
+};
+
+export type FinishPasskeyLoginResponse = FinishPasskeyLoginResponses[keyof FinishPasskeyLoginResponses];
 
 export type ListSourcesData = {
     body?: never;
@@ -754,6 +1556,50 @@ export type CreateConsumerKeyResponses = {
 
 export type CreateConsumerKeyResponse = CreateConsumerKeyResponses[keyof CreateConsumerKeyResponses];
 
+export type ListApiKeysData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        cursor?: string;
+    };
+    url: '/api/v1/keys';
+};
+
+export type ListApiKeysResponses = {
+    /**
+     * API keys metadata page (never returns secrets or hashes)
+     */
+    200: ApiKeyList;
+};
+
+export type ListApiKeysResponse = ListApiKeysResponses[keyof ListApiKeysResponses];
+
+export type CreateApiKeyData = {
+    body: CreateApiKeyRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/keys';
+};
+
+export type CreateApiKeyErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+};
+
+export type CreateApiKeyError = CreateApiKeyErrors[keyof CreateApiKeyErrors];
+
+export type CreateApiKeyResponses = {
+    /**
+     * API key created (plaintext shown once)
+     */
+    201: ApiKeyCreated;
+};
+
+export type CreateApiKeyResponse = CreateApiKeyResponses[keyof CreateApiKeyResponses];
+
 export type RevokeApiKeyData = {
     body?: never;
     path: {
@@ -971,6 +1817,7 @@ export type ListDeliveriesData = {
         cursor?: string;
         status?: 'pending' | 'leased' | 'retry' | 'acknowledged' | 'dead_letter';
         subscription_id?: string;
+        event_id?: string;
     };
     url: '/api/v1/deliveries';
 };
@@ -1101,6 +1948,59 @@ export type ReplayDeliveryResponses = {
 };
 
 export type ReplayDeliveryResponse = ReplayDeliveryResponses[keyof ReplayDeliveryResponses];
+
+export type ListAuditLogsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        cursor?: string;
+        resource?: string;
+        status_min?: number;
+    };
+    url: '/api/v1/audit-logs';
+};
+
+export type ListAuditLogsResponses = {
+    /**
+     * Redacted audit log entries
+     */
+    200: AuditLogList;
+};
+
+export type ListAuditLogsResponse = ListAuditLogsResponses[keyof ListAuditLogsResponses];
+
+export type GetOverviewData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/overview';
+};
+
+export type GetOverviewResponses = {
+    /**
+     * Dashboard summary counts
+     */
+    200: Overview;
+};
+
+export type GetOverviewResponse = GetOverviewResponses[keyof GetOverviewResponses];
+
+export type GetSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/settings';
+};
+
+export type GetSettingsResponses = {
+    /**
+     * Non-sensitive server runtime settings
+     */
+    200: SystemSettings;
+};
+
+export type GetSettingsResponse = GetSettingsResponses[keyof GetSettingsResponses];
 
 export type ReceiveWebhookData = {
     body: {

@@ -62,7 +62,11 @@ func (s *Server) ListDeliveries(ctx context.Context, req gen.ListDeliveriesReque
 	if req.Params.SubscriptionId != nil {
 		sub = uuid.UUID(*req.Params.SubscriptionId).String()
 	}
-	rows, next, err := s.store.ListDeliveries(ctx, limit, cursor, status, sub)
+	eventID := ""
+	if req.Params.EventId != nil {
+		eventID = uuid.UUID(*req.Params.EventId).String()
+	}
+	rows, next, err := s.store.ListDeliveries(ctx, limit, cursor, status, sub, eventID)
 	if err != nil {
 		return nil, err
 	}

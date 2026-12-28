@@ -42,7 +42,8 @@ func idempotencyEligible(method, fullPath, rawPath string) bool {
 	switch key {
 	case "POST /api/v1/sources",
 		"POST /api/v1/sources/:id/webhook/rotate-secret",
-		"POST /api/v1/consumers/:id/keys":
+		"POST /api/v1/consumers/:id/keys",
+		"POST /api/v1/keys":
 		return false
 	}
 	return true

@@ -245,15 +245,17 @@ SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_at
 FROM deliveries
 WHERE ($1::text IS NULL OR status = $1::text)
   AND ($2::uuid IS NULL OR subscription_id = $2::uuid)
-  AND ($3::timestamptz IS NULL
-       OR (created_at, id) < ($3::timestamptz, $4::uuid))
+  AND ($3::uuid IS NULL OR event_id = $3::uuid)
+  AND ($4::timestamptz IS NULL
+       OR (created_at, id) < ($4::timestamptz, $5::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $5::bigint
+LIMIT $6::bigint
 `
 
 type ListDeliveriesParams struct {
 	Status         *string
 	SubscriptionID *uuid.UUID
+	EventID        *uuid.UUID
 	CursorAt       *time.Time
 	CursorID       *uuid.UUID
 	Limit          int64
@@ -263,6 +265,7 @@ func (q *Queries) ListDeliveries(ctx context.Context, arg ListDeliveriesParams) 
 	rows, err := q.db.Query(ctx, listDeliveries,
 		arg.Status,
 		arg.SubscriptionID,
+		arg.EventID,
 		arg.CursorAt,
 		arg.CursorID,
 		arg.Limit,

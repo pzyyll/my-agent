@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -150,7 +153,12 @@ var scopeByRoute = map[string]string{
 	"GET /api/v1/consumers/:id":                      "consumers:read",
 	"PATCH /api/v1/consumers/:id":                    "consumers:write",
 	"POST /api/v1/consumers/:id/keys":                "keys:manage",
+	"GET /api/v1/keys":                               "keys:manage",
+	"POST /api/v1/keys":                              "keys:manage",
 	"DELETE /api/v1/keys/:id":                        "keys:manage",
+	"GET /api/v1/audit-logs":                         "audit:read",
+	"GET /api/v1/overview":                           "events:read",
+	"GET /api/v1/settings":                           "settings:read",
 	"GET /api/v1/subscriptions":                      "subscriptions:read",
 	"POST /api/v1/subscriptions":                     "subscriptions:write",
 	"GET /api/v1/subscriptions/:id":                  "subscriptions:read",
@@ -391,8 +399,49 @@ func registerRoutes(r *gin.Engine, srv *Server) {
 		},
 	})
 	r.NoRoute(func(c *gin.Context) {
+		p := c.Request.URL.Path
+		if srv.cfg.WebDir != "" && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) &&
+			!strings.HasPrefix(p, "/api/") && p != "/api" && !strings.HasPrefix(p, "/hooks/") && p != "/hooks" {
+			if serveSPA(c, srv.cfg.WebDir) {
+				return
+			}
+		}
 		writeProblem(c, http.StatusNotFound, "not_found", "Not Found", "route not found")
 	})
+}
+
+func serveSPA(c *gin.Context, webDir string) bool {
+	absRoot, err := filepath.Abs(webDir)
+	if err != nil {
+		return false
+	}
+	cleanURL := path.Clean("/" + strings.TrimLeft(c.Request.URL.Path, "/"))
+	rel := filepath.FromSlash(strings.TrimPrefix(cleanURL, "/"))
+	candidate := filepath.Join(absRoot, rel)
+	// Reject any path escape outside absRoot.
+	if candidate != absRoot && !strings.HasPrefix(candidate, absRoot+string(os.PathSeparator)) {
+		return false
+	}
+	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		if strings.HasPrefix(cleanURL, "/assets/") || strings.HasPrefix(cleanURL, "/static/") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		} else if filepath.Base(candidate) == "index.html" {
+			c.Header("Cache-Control", "no-cache")
+		}
+		http.ServeFile(c.Writer, c.Request, candidate)
+		return true
+	}
+	// Do not mask missing static bundle files behind index.html.
+	if strings.HasPrefix(cleanURL, "/assets/") || strings.HasPrefix(cleanURL, "/static/") {
+		return false
+	}
+	indexPath := filepath.Join(absRoot, "index.html")
+	if info, err := os.Stat(indexPath); err == nil && !info.IsDir() {
+		c.Header("Cache-Control", "no-cache")
+		http.ServeFile(c.Writer, c.Request, indexPath)
+		return true
+	}
+	return false
 }
 
 func writeProblem(c *gin.Context, status int, typ, title, detail string) {

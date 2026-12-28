@@ -2,7 +2,7 @@
 
 import { client } from './client.gen.ts';
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client/index.ts';
-import type { AckDeliveryData, AckDeliveryErrors, AckDeliveryResponses, CheckWatcherData, CheckWatcherErrors, CheckWatcherResponses, ClaimDeliveriesData, ClaimDeliveriesErrors, ClaimDeliveriesResponses, CreateConsumerData, CreateConsumerErrors, CreateConsumerKeyData, CreateConsumerKeyErrors, CreateConsumerKeyResponses, CreateConsumerResponses, CreateSourceData, CreateSourceErrors, CreateSourceResponses, CreateSubscriptionData, CreateSubscriptionErrors, CreateSubscriptionResponses, DeleteSourceData, DeleteSourceErrors, DeleteSourceResponses, DeleteSubscriptionData, DeleteSubscriptionErrors, DeleteSubscriptionResponses, GetConsumerData, GetConsumerErrors, GetConsumerResponses, GetEventData, GetEventErrors, GetEventResponses, GetHealthzData, GetHealthzResponses, GetReadyzData, GetReadyzErrors, GetReadyzResponses, GetSourceData, GetSourceErrors, GetSourceResponses, GetSourceWebhookData, GetSourceWebhookErrors, GetSourceWebhookResponses, GetSubscriptionData, GetSubscriptionErrors, GetSubscriptionResponses, GetWatcherData, GetWatcherErrors, GetWatcherResponses, ListConsumersData, ListConsumersResponses, ListDeliveriesData, ListDeliveriesResponses, ListEventsData, ListEventsResponses, ListSourcesData, ListSourcesErrors, ListSourcesResponses, ListSubscriptionsData, ListSubscriptionsResponses, NackDeliveryData, NackDeliveryErrors, NackDeliveryResponses, PatchConsumerData, PatchConsumerErrors, PatchConsumerResponses, PatchSourceData, PatchSourceErrors, PatchSourceResponses, PatchSubscriptionData, PatchSubscriptionErrors, PatchSubscriptionResponses, PatchWatcherData, PatchWatcherErrors, PatchWatcherResponses, ReceiveWebhookData, ReceiveWebhookErrors, ReceiveWebhookResponses, ReplayDeliveryData, ReplayDeliveryErrors, ReplayDeliveryResponses, RevokeApiKeyData, RevokeApiKeyErrors, RevokeApiKeyResponses, RotateWebhookSecretData, RotateWebhookSecretErrors, RotateWebhookSecretResponses, VerifyWebhookData, VerifyWebhookErrors, VerifyWebhookResponses } from './types.gen.ts';
+import type { AckDeliveryData, AckDeliveryErrors, AckDeliveryResponses, BeginPasskeyLoginData, BeginPasskeyLoginErrors, BeginPasskeyLoginResponses, BeginPasskeyMfaData, BeginPasskeyMfaErrors, BeginPasskeyMfaResponses, BeginPasskeyRegistrationData, BeginPasskeyRegistrationErrors, BeginPasskeyRegistrationResponses, BeginTotpEnrollmentData, BeginTotpEnrollmentErrors, BeginTotpEnrollmentResponses, ChangeAdminPasswordData, ChangeAdminPasswordErrors, ChangeAdminPasswordResponses, CheckWatcherData, CheckWatcherErrors, CheckWatcherResponses, ClaimDeliveriesData, ClaimDeliveriesErrors, ClaimDeliveriesResponses, ConfirmTotpEnrollmentData, ConfirmTotpEnrollmentErrors, ConfirmTotpEnrollmentResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateConsumerData, CreateConsumerErrors, CreateConsumerKeyData, CreateConsumerKeyErrors, CreateConsumerKeyResponses, CreateConsumerResponses, CreateSourceData, CreateSourceErrors, CreateSourceResponses, CreateSubscriptionData, CreateSubscriptionErrors, CreateSubscriptionResponses, DeletePasskeyData, DeletePasskeyErrors, DeletePasskeyResponses, DeleteSourceData, DeleteSourceErrors, DeleteSourceResponses, DeleteSubscriptionData, DeleteSubscriptionErrors, DeleteSubscriptionResponses, DisableTotpMfaData, DisableTotpMfaErrors, DisableTotpMfaResponses, FinishPasskeyLoginData, FinishPasskeyLoginErrors, FinishPasskeyLoginResponses, FinishPasskeyMfaData, FinishPasskeyMfaErrors, FinishPasskeyMfaResponses, FinishPasskeyRegistrationData, FinishPasskeyRegistrationErrors, FinishPasskeyRegistrationResponses, GetAuthMeData, GetAuthMeErrors, GetAuthMeResponses, GetConsumerData, GetConsumerErrors, GetConsumerResponses, GetEventData, GetEventErrors, GetEventResponses, GetHealthzData, GetHealthzResponses, GetOverviewData, GetOverviewResponses, GetReadyzData, GetReadyzErrors, GetReadyzResponses, GetSettingsData, GetSettingsResponses, GetSetupStatusData, GetSetupStatusResponses, GetSourceData, GetSourceErrors, GetSourceResponses, GetSourceWebhookData, GetSourceWebhookErrors, GetSourceWebhookResponses, GetSubscriptionData, GetSubscriptionErrors, GetSubscriptionResponses, GetWatcherData, GetWatcherErrors, GetWatcherResponses, ListAdminSessionsData, ListAdminSessionsErrors, ListAdminSessionsResponses, ListApiKeysData, ListApiKeysResponses, ListAuditLogsData, ListAuditLogsResponses, ListConsumersData, ListConsumersResponses, ListDeliveriesData, ListDeliveriesResponses, ListEventsData, ListEventsResponses, ListPasskeysData, ListPasskeysErrors, ListPasskeysResponses, ListSourcesData, ListSourcesErrors, ListSourcesResponses, ListSubscriptionsData, ListSubscriptionsResponses, LoginAdminData, LoginAdminErrors, LoginAdminResponses, LogoutAdminData, LogoutAdminErrors, LogoutAdminResponses, NackDeliveryData, NackDeliveryErrors, NackDeliveryResponses, PatchConsumerData, PatchConsumerErrors, PatchConsumerResponses, PatchSourceData, PatchSourceErrors, PatchSourceResponses, PatchSubscriptionData, PatchSubscriptionErrors, PatchSubscriptionResponses, PatchWatcherData, PatchWatcherErrors, PatchWatcherResponses, ReceiveWebhookData, ReceiveWebhookErrors, ReceiveWebhookResponses, RegenerateRecoveryCodesData, RegenerateRecoveryCodesErrors, RegenerateRecoveryCodesResponses, ReplayDeliveryData, ReplayDeliveryErrors, ReplayDeliveryResponses, RevokeAdminSessionData, RevokeAdminSessionErrors, RevokeAdminSessionResponses, RevokeApiKeyData, RevokeApiKeyErrors, RevokeApiKeyResponses, RevokeOtherAdminSessionsData, RevokeOtherAdminSessionsErrors, RevokeOtherAdminSessionsResponses, RotateWebhookSecretData, RotateWebhookSecretErrors, RotateWebhookSecretResponses, SetupAdminData, SetupAdminErrors, SetupAdminResponses, VerifyRecoveryCodeMfaData, VerifyRecoveryCodeMfaErrors, VerifyRecoveryCodeMfaResponses, VerifyTotpMfaData, VerifyTotpMfaErrors, VerifyTotpMfaResponses, VerifyWebhookData, VerifyWebhookErrors, VerifyWebhookResponses } from './types.gen.ts';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -21,6 +21,253 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
 export const getHealthz = <ThrowOnError extends boolean = false>(options?: Options<GetHealthzData, ThrowOnError>): RequestResult<GetHealthzResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetHealthzResponses, unknown, ThrowOnError>({ url: '/healthz', ...options });
 
 export const getReadyz = <ThrowOnError extends boolean = false>(options?: Options<GetReadyzData, ThrowOnError>): RequestResult<GetReadyzResponses, GetReadyzErrors, ThrowOnError> => (options?.client ?? client).get<GetReadyzResponses, GetReadyzErrors, ThrowOnError>({ url: '/readyz', ...options });
+
+export const getSetupStatus = <ThrowOnError extends boolean = false>(options?: Options<GetSetupStatusData, ThrowOnError>): RequestResult<GetSetupStatusResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetSetupStatusResponses, unknown, ThrowOnError>({ url: '/api/v1/auth/setup/status', ...options });
+
+export const setupAdmin = <ThrowOnError extends boolean = false>(options: Options<SetupAdminData, ThrowOnError>): RequestResult<SetupAdminResponses, SetupAdminErrors, ThrowOnError> => (options.client ?? client).post<SetupAdminResponses, SetupAdminErrors, ThrowOnError>({
+    url: '/api/v1/auth/setup',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const loginAdmin = <ThrowOnError extends boolean = false>(options: Options<LoginAdminData, ThrowOnError>): RequestResult<LoginAdminResponses, LoginAdminErrors, ThrowOnError> => (options.client ?? client).post<LoginAdminResponses, LoginAdminErrors, ThrowOnError>({
+    url: '/api/v1/auth/login',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const getAuthMe = <ThrowOnError extends boolean = false>(options?: Options<GetAuthMeData, ThrowOnError>): RequestResult<GetAuthMeResponses, GetAuthMeErrors, ThrowOnError> => (options?.client ?? client).get<GetAuthMeResponses, GetAuthMeErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/me',
+    ...options
+});
+
+export const logoutAdmin = <ThrowOnError extends boolean = false>(options?: Options<LogoutAdminData, ThrowOnError>): RequestResult<LogoutAdminResponses, LogoutAdminErrors, ThrowOnError> => (options?.client ?? client).post<LogoutAdminResponses, LogoutAdminErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/logout',
+    ...options
+});
+
+export const listAdminSessions = <ThrowOnError extends boolean = false>(options?: Options<ListAdminSessionsData, ThrowOnError>): RequestResult<ListAdminSessionsResponses, ListAdminSessionsErrors, ThrowOnError> => (options?.client ?? client).get<ListAdminSessionsResponses, ListAdminSessionsErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/sessions',
+    ...options
+});
+
+export const revokeOtherAdminSessions = <ThrowOnError extends boolean = false>(options?: Options<RevokeOtherAdminSessionsData, ThrowOnError>): RequestResult<RevokeOtherAdminSessionsResponses, RevokeOtherAdminSessionsErrors, ThrowOnError> => (options?.client ?? client).post<RevokeOtherAdminSessionsResponses, RevokeOtherAdminSessionsErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/sessions/revoke-others',
+    ...options
+});
+
+export const revokeAdminSession = <ThrowOnError extends boolean = false>(options: Options<RevokeAdminSessionData, ThrowOnError>): RequestResult<RevokeAdminSessionResponses, RevokeAdminSessionErrors, ThrowOnError> => (options.client ?? client).delete<RevokeAdminSessionResponses, RevokeAdminSessionErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/sessions/{id}',
+    ...options
+});
+
+export const changeAdminPassword = <ThrowOnError extends boolean = false>(options: Options<ChangeAdminPasswordData, ThrowOnError>): RequestResult<ChangeAdminPasswordResponses, ChangeAdminPasswordErrors, ThrowOnError> => (options.client ?? client).post<ChangeAdminPasswordResponses, ChangeAdminPasswordErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/password',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const beginTotpEnrollment = <ThrowOnError extends boolean = false>(options?: Options<BeginTotpEnrollmentData, ThrowOnError>): RequestResult<BeginTotpEnrollmentResponses, BeginTotpEnrollmentErrors, ThrowOnError> => (options?.client ?? client).post<BeginTotpEnrollmentResponses, BeginTotpEnrollmentErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/totp/begin',
+    ...options
+});
+
+export const confirmTotpEnrollment = <ThrowOnError extends boolean = false>(options: Options<ConfirmTotpEnrollmentData, ThrowOnError>): RequestResult<ConfirmTotpEnrollmentResponses, ConfirmTotpEnrollmentErrors, ThrowOnError> => (options.client ?? client).post<ConfirmTotpEnrollmentResponses, ConfirmTotpEnrollmentErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/totp/confirm',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const verifyTotpMfa = <ThrowOnError extends boolean = false>(options: Options<VerifyTotpMfaData, ThrowOnError>): RequestResult<VerifyTotpMfaResponses, VerifyTotpMfaErrors, ThrowOnError> => (options.client ?? client).post<VerifyTotpMfaResponses, VerifyTotpMfaErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/totp/verify',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const disableTotpMfa = <ThrowOnError extends boolean = false>(options: Options<DisableTotpMfaData, ThrowOnError>): RequestResult<DisableTotpMfaResponses, DisableTotpMfaErrors, ThrowOnError> => (options.client ?? client).post<DisableTotpMfaResponses, DisableTotpMfaErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/totp/disable',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const verifyRecoveryCodeMfa = <ThrowOnError extends boolean = false>(options: Options<VerifyRecoveryCodeMfaData, ThrowOnError>): RequestResult<VerifyRecoveryCodeMfaResponses, VerifyRecoveryCodeMfaErrors, ThrowOnError> => (options.client ?? client).post<VerifyRecoveryCodeMfaResponses, VerifyRecoveryCodeMfaErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/recovery/verify',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const regenerateRecoveryCodes = <ThrowOnError extends boolean = false>(options: Options<RegenerateRecoveryCodesData, ThrowOnError>): RequestResult<RegenerateRecoveryCodesResponses, RegenerateRecoveryCodesErrors, ThrowOnError> => (options.client ?? client).post<RegenerateRecoveryCodesResponses, RegenerateRecoveryCodesErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/recovery/regenerate',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const listPasskeys = <ThrowOnError extends boolean = false>(options?: Options<ListPasskeysData, ThrowOnError>): RequestResult<ListPasskeysResponses, ListPasskeysErrors, ThrowOnError> => (options?.client ?? client).get<ListPasskeysResponses, ListPasskeysErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/passkeys',
+    ...options
+});
+
+export const deletePasskey = <ThrowOnError extends boolean = false>(options: Options<DeletePasskeyData, ThrowOnError>): RequestResult<DeletePasskeyResponses, DeletePasskeyErrors, ThrowOnError> => (options.client ?? client).delete<DeletePasskeyResponses, DeletePasskeyErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/passkeys/{id}',
+    ...options
+});
+
+export const beginPasskeyRegistration = <ThrowOnError extends boolean = false>(options?: Options<BeginPasskeyRegistrationData, ThrowOnError>): RequestResult<BeginPasskeyRegistrationResponses, BeginPasskeyRegistrationErrors, ThrowOnError> => (options?.client ?? client).post<BeginPasskeyRegistrationResponses, BeginPasskeyRegistrationErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/passkeys/register/begin',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options?.headers
+    }
+});
+
+export const finishPasskeyRegistration = <ThrowOnError extends boolean = false>(options: Options<FinishPasskeyRegistrationData, ThrowOnError>): RequestResult<FinishPasskeyRegistrationResponses, FinishPasskeyRegistrationErrors, ThrowOnError> => (options.client ?? client).post<FinishPasskeyRegistrationResponses, FinishPasskeyRegistrationErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/passkeys/register/finish',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const beginPasskeyMfa = <ThrowOnError extends boolean = false>(options?: Options<BeginPasskeyMfaData, ThrowOnError>): RequestResult<BeginPasskeyMfaResponses, BeginPasskeyMfaErrors, ThrowOnError> => (options?.client ?? client).post<BeginPasskeyMfaResponses, BeginPasskeyMfaErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/passkey/begin',
+    ...options
+});
+
+export const finishPasskeyMfa = <ThrowOnError extends boolean = false>(options: Options<FinishPasskeyMfaData, ThrowOnError>): RequestResult<FinishPasskeyMfaResponses, FinishPasskeyMfaErrors, ThrowOnError> => (options.client ?? client).post<FinishPasskeyMfaResponses, FinishPasskeyMfaErrors, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'ec_admin_session',
+            type: 'apiKey'
+        }],
+    url: '/api/v1/auth/mfa/passkey/finish',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const beginPasskeyLogin = <ThrowOnError extends boolean = false>(options?: Options<BeginPasskeyLoginData, ThrowOnError>): RequestResult<BeginPasskeyLoginResponses, BeginPasskeyLoginErrors, ThrowOnError> => (options?.client ?? client).post<BeginPasskeyLoginResponses, BeginPasskeyLoginErrors, ThrowOnError>({ url: '/api/v1/auth/passkey/login/begin', ...options });
+
+export const finishPasskeyLogin = <ThrowOnError extends boolean = false>(options: Options<FinishPasskeyLoginData, ThrowOnError>): RequestResult<FinishPasskeyLoginResponses, FinishPasskeyLoginErrors, ThrowOnError> => (options.client ?? client).post<FinishPasskeyLoginResponses, FinishPasskeyLoginErrors, ThrowOnError>({
+    url: '/api/v1/auth/passkey/login/finish',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 export const listSources = <ThrowOnError extends boolean = false>(options?: Options<ListSourcesData, ThrowOnError>): RequestResult<ListSourcesResponses, ListSourcesErrors, ThrowOnError> => (options?.client ?? client).get<ListSourcesResponses, ListSourcesErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -142,6 +389,22 @@ export const createConsumerKey = <ThrowOnError extends boolean = false>(options:
     }
 });
 
+export const listApiKeys = <ThrowOnError extends boolean = false>(options?: Options<ListApiKeysData, ThrowOnError>): RequestResult<ListApiKeysResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListApiKeysResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/keys',
+    ...options
+});
+
+export const createApiKey = <ThrowOnError extends boolean = false>(options: Options<CreateApiKeyData, ThrowOnError>): RequestResult<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError> => (options.client ?? client).post<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/keys',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
 export const revokeApiKey = <ThrowOnError extends boolean = false>(options: Options<RevokeApiKeyData, ThrowOnError>): RequestResult<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError> => (options.client ?? client).delete<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/keys/{id}',
@@ -237,6 +500,24 @@ export const nackDelivery = <ThrowOnError extends boolean = false>(options: Opti
 export const replayDelivery = <ThrowOnError extends boolean = false>(options: Options<ReplayDeliveryData, ThrowOnError>): RequestResult<ReplayDeliveryResponses, ReplayDeliveryErrors, ThrowOnError> => (options.client ?? client).post<ReplayDeliveryResponses, ReplayDeliveryErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/deliveries/{id}/replay',
+    ...options
+});
+
+export const listAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<ListAuditLogsData, ThrowOnError>): RequestResult<ListAuditLogsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListAuditLogsResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/audit-logs',
+    ...options
+});
+
+export const getOverview = <ThrowOnError extends boolean = false>(options?: Options<GetOverviewData, ThrowOnError>): RequestResult<GetOverviewResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetOverviewResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/overview',
+    ...options
+});
+
+export const getSettings = <ThrowOnError extends boolean = false>(options?: Options<GetSettingsData, ThrowOnError>): RequestResult<GetSettingsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetSettingsResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/settings',
     ...options
 });
 

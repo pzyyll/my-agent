@@ -146,8 +146,8 @@ func (s *Store) GetDelivery(ctx context.Context, id uuid.UUID) (DeliveryRow, err
 	return deliveryFromGenerated(d), nil
 }
 
-// ListDeliveries lists deliveries newest first with optional status/subscription filter.
-func (s *Store) ListDeliveries(ctx context.Context, limit int, cursor, status, subscriptionID string) ([]DeliveryRow, *string, error) {
+// ListDeliveries lists deliveries newest first with optional status, subscription and event filters.
+func (s *Store) ListDeliveries(ctx context.Context, limit int, cursor, status, subscriptionID, eventID string) ([]DeliveryRow, *string, error) {
 	var statusPtr *string
 	if status != "" {
 		statusPtr = &status
@@ -159,6 +159,14 @@ func (s *Store) ListDeliveries(ctx context.Context, limit int, cursor, status, s
 			return nil, nil, fmt.Errorf("%w: subscription_id", ErrInvalid)
 		}
 		subscriptionIDPtr = &id
+	}
+	var eventIDPtr *uuid.UUID
+	if eventID != "" {
+		id, err := uuid.Parse(eventID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: event_id", ErrInvalid)
+		}
+		eventIDPtr = &id
 	}
 	var cursorAt *time.Time
 	var cursorID *uuid.UUID
@@ -173,6 +181,7 @@ func (s *Store) ListDeliveries(ctx context.Context, limit int, cursor, status, s
 	rows, err := s.queries.ListDeliveries(ctx, generated.ListDeliveriesParams{
 		Status:         statusPtr,
 		SubscriptionID: subscriptionIDPtr,
+		EventID:        eventIDPtr,
 		CursorAt:       cursorAt,
 		CursorID:       cursorID,
 		Limit:          int64(limit + 1),

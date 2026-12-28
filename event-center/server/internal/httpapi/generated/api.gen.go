@@ -403,6 +403,25 @@ type APIKeyCreated struct {
 	Scopes     []string            `json:"scopes"`
 }
 
+// APIKeyList defines model for APIKeyList.
+type APIKeyList struct {
+	Items      []APIKeySummary `json:"items"`
+	NextCursor *string         `json:"next_cursor,omitempty"`
+}
+
+// APIKeySummary defines model for APIKeySummary.
+type APIKeySummary struct {
+	ConsumerId *openapi_types.UUID `json:"consumer_id"`
+	CreatedAt  time.Time           `json:"created_at"`
+	Id         openapi_types.UUID  `json:"id"`
+	LastUsedAt *time.Time          `json:"last_used_at"`
+	Name       string              `json:"name"`
+	Prefix     string              `json:"prefix"`
+	Revoked    bool                `json:"revoked"`
+	RevokedAt  *time.Time          `json:"revoked_at"`
+	Scopes     []string            `json:"scopes"`
+}
+
 // AdminSession defines model for AdminSession.
 type AdminSession struct {
 	CreatedAt  time.Time          `json:"created_at"`
@@ -433,6 +452,27 @@ type AdminUser struct {
 
 // AdminUserStatus defines model for AdminUser.Status.
 type AdminUserStatus string
+
+// AuditLog defines model for AuditLog.
+type AuditLog struct {
+	Action       string              `json:"action"`
+	ActorKeyId   *openapi_types.UUID `json:"actor_key_id"`
+	ActorName    string              `json:"actor_name"`
+	ActorUserId  *openapi_types.UUID `json:"actor_user_id"`
+	At           time.Time           `json:"at"`
+	Id           int64               `json:"id"`
+	Metadata     JsonObject          `json:"metadata"`
+	RequestId    string              `json:"request_id"`
+	ResourceId   string              `json:"resource_id"`
+	ResourceType string              `json:"resource_type"`
+	Status       int                 `json:"status"`
+}
+
+// AuditLogList defines model for AuditLogList.
+type AuditLogList struct {
+	Items      []AuditLog `json:"items"`
+	NextCursor *string    `json:"next_cursor,omitempty"`
+}
 
 // AuthSessionResponse defines model for AuthSessionResponse.
 type AuthSessionResponse struct {
@@ -507,6 +547,12 @@ type ConsumerStatus string
 type ConsumerList struct {
 	Items      []Consumer `json:"items"`
 	NextCursor *string    `json:"next_cursor,omitempty"`
+}
+
+// CreateAPIKeyRequest defines model for CreateAPIKeyRequest.
+type CreateAPIKeyRequest struct {
+	Name   string   `json:"name"`
+	Scopes []string `json:"scopes"`
 }
 
 // CreateConsumerKeyRequest defines model for CreateConsumerKeyRequest.
@@ -614,6 +660,45 @@ type LoginRequest struct {
 type NackRequest struct {
 	Error      *string `json:"error,omitempty"`
 	LeaseToken string  `json:"lease_token"`
+}
+
+// Overview defines model for Overview.
+type Overview struct {
+	Consumers       OverviewConsumers     `json:"consumers"`
+	Deliveries      OverviewDeliveries    `json:"deliveries"`
+	Events24h       int64                 `json:"events_24h"`
+	FailingWatchers int64                 `json:"failing_watchers"`
+	Sources         OverviewSources       `json:"sources"`
+	Subscriptions   OverviewSubscriptions `json:"subscriptions"`
+}
+
+// OverviewConsumers defines model for OverviewConsumers.
+type OverviewConsumers struct {
+	Active int64 `json:"active"`
+	Total  int64 `json:"total"`
+}
+
+// OverviewDeliveries defines model for OverviewDeliveries.
+type OverviewDeliveries struct {
+	Acknowledged int64 `json:"acknowledged"`
+	DeadLetter   int64 `json:"dead_letter"`
+	Leased       int64 `json:"leased"`
+	Pending      int64 `json:"pending"`
+	Retry        int64 `json:"retry"`
+}
+
+// OverviewSources defines model for OverviewSources.
+type OverviewSources struct {
+	Active   int64 `json:"active"`
+	Archived int64 `json:"archived"`
+	Paused   int64 `json:"paused"`
+	Total    int64 `json:"total"`
+}
+
+// OverviewSubscriptions defines model for OverviewSubscriptions.
+type OverviewSubscriptions struct {
+	Enabled int64 `json:"enabled"`
+	Total   int64 `json:"total"`
 }
 
 // Passkey defines model for Passkey.
@@ -773,6 +858,24 @@ type SubscriptionList struct {
 	NextCursor *string        `json:"next_cursor,omitempty"`
 }
 
+// SystemSettings defines model for SystemSettings.
+type SystemSettings struct {
+	AcknowledgedRetentionDays int    `json:"acknowledged_retention_days"`
+	BodyLimitBytes            int64  `json:"body_limit_bytes"`
+	ClaimDefaultWaitSeconds   int    `json:"claim_default_wait_seconds"`
+	ClaimMaxWaitSeconds       int    `json:"claim_max_wait_seconds"`
+	Env                       string `json:"env"`
+	LeaseTtlSeconds           int    `json:"lease_ttl_seconds"`
+	MaxAttempts               int    `json:"max_attempts"`
+	PublicBaseUrl             string `json:"public_base_url"`
+	RateLimitEnabled          bool   `json:"rate_limit_enabled"`
+	RequestValidationEnabled  bool   `json:"request_validation_enabled"`
+	RetryBaseSeconds          int    `json:"retry_base_seconds"`
+	RetryMaxSeconds           int    `json:"retry_max_seconds"`
+	WebauthnRpDisplayName     string `json:"webauthn_rp_display_name"`
+	WebauthnRpId              string `json:"webauthn_rp_id"`
+}
+
 // TOTPBeginResponse defines model for TOTPBeginResponse.
 type TOTPBeginResponse struct {
 	OtpauthUri string `json:"otpauth_uri"`
@@ -860,6 +963,14 @@ type Limit = int
 // PathId defines model for PathId.
 type PathId = openapi_types.UUID
 
+// ListAuditLogsParams defines parameters for ListAuditLogs.
+type ListAuditLogsParams struct {
+	Limit     *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor    *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Resource  *string `form:"resource,omitempty" json:"resource,omitempty"`
+	StatusMin *int    `form:"status_min,omitempty" json:"status_min,omitempty"`
+}
+
 // ListConsumersParams defines parameters for ListConsumers.
 type ListConsumersParams struct {
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
@@ -877,6 +988,7 @@ type ListDeliveriesParams struct {
 	Cursor         *Cursor                     `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Status         *ListDeliveriesParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 	SubscriptionId *openapi_types.UUID         `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+	EventId        *openapi_types.UUID         `form:"event_id,omitempty" json:"event_id,omitempty"`
 }
 
 // ListDeliveriesParamsStatus defines parameters for ListDeliveries.
@@ -888,6 +1000,12 @@ type ListEventsParams struct {
 	Cursor   *Cursor             `form:"cursor,omitempty" json:"cursor,omitempty"`
 	SourceId *openapi_types.UUID `form:"source_id,omitempty" json:"source_id,omitempty"`
 	Type     *string             `form:"type,omitempty" json:"type,omitempty"`
+}
+
+// ListApiKeysParams defines parameters for ListApiKeys.
+type ListApiKeysParams struct {
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // ListSourcesParams defines parameters for ListSources.
@@ -979,6 +1097,9 @@ type AckDeliveryJSONRequestBody = LeaseRequest
 // NackDeliveryJSONRequestBody defines body for NackDelivery for application/json ContentType.
 type NackDeliveryJSONRequestBody = NackRequest
 
+// CreateApiKeyJSONRequestBody defines body for CreateApiKey for application/json ContentType.
+type CreateApiKeyJSONRequestBody = CreateAPIKeyRequest
+
 // CreateSourceJSONRequestBody defines body for CreateSource for application/json ContentType.
 type CreateSourceJSONRequestBody = CreateSourceRequest
 
@@ -999,6 +1120,9 @@ type ReceiveWebhookJSONRequestBody ReceiveWebhookJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+
+	// (GET /api/v1/audit-logs)
+	ListAuditLogs(c *gin.Context, params ListAuditLogsParams)
 
 	// (POST /api/v1/auth/login)
 	LoginAdmin(c *gin.Context)
@@ -1105,8 +1229,20 @@ type ServerInterface interface {
 	// (GET /api/v1/events/{id})
 	GetEvent(c *gin.Context, id PathId)
 
+	// (GET /api/v1/keys)
+	ListApiKeys(c *gin.Context, params ListApiKeysParams)
+
+	// (POST /api/v1/keys)
+	CreateApiKey(c *gin.Context)
+
 	// (DELETE /api/v1/keys/{id})
 	RevokeApiKey(c *gin.Context, id PathId)
+
+	// (GET /api/v1/overview)
+	GetOverview(c *gin.Context)
+
+	// (GET /api/v1/settings)
+	GetSettings(c *gin.Context)
 
 	// (GET /api/v1/sources)
 	ListSources(c *gin.Context, params ListSourcesParams)
@@ -1174,6 +1310,57 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(c *gin.Context)
+
+// ListAuditLogs operation middleware
+func (siw *ServerInterfaceWrapper) ListAuditLogs(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAuditLogsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "resource" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "resource", c.Request.URL.Query(), &params.Resource, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter resource: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status_min" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status_min", c.Request.URL.Query(), &params.StatusMin, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status_min: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListAuditLogs(c, params)
+}
 
 // LoginAdmin operation middleware
 func (siw *ServerInterfaceWrapper) LoginAdmin(c *gin.Context) {
@@ -1689,6 +1876,14 @@ func (siw *ServerInterfaceWrapper) ListDeliveries(c *gin.Context) {
 		return
 	}
 
+	// ------------- Optional query parameter "event_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "event_id", c.Request.URL.Query(), &params.EventId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter event_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1863,6 +2058,54 @@ func (siw *ServerInterfaceWrapper) GetEvent(c *gin.Context) {
 	siw.Handler.GetEvent(c, id)
 }
 
+// ListApiKeys operation middleware
+func (siw *ServerInterfaceWrapper) ListApiKeys(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListApiKeysParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListApiKeys(c, params)
+}
+
+// CreateApiKey operation middleware
+func (siw *ServerInterfaceWrapper) CreateApiKey(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateApiKey(c)
+}
+
 // RevokeApiKey operation middleware
 func (siw *ServerInterfaceWrapper) RevokeApiKey(c *gin.Context) {
 
@@ -1886,6 +2129,32 @@ func (siw *ServerInterfaceWrapper) RevokeApiKey(c *gin.Context) {
 	}
 
 	siw.Handler.RevokeApiKey(c, id)
+}
+
+// GetOverview operation middleware
+func (siw *ServerInterfaceWrapper) GetOverview(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetOverview(c)
+}
+
+// GetSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetSettings(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetSettings(c)
 }
 
 // ListSources operation middleware
@@ -2489,6 +2758,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/api/v1/consumers/:id", wrapper.GetConsumer)
 	router.PATCH(options.BaseURL+"/api/v1/consumers/:id", wrapper.PatchConsumer)
 	router.POST(options.BaseURL+"/api/v1/consumers/:id/keys", wrapper.CreateConsumerKey)
+	router.GET(options.BaseURL+"/api/v1/keys", wrapper.ListApiKeys)
+	router.POST(options.BaseURL+"/api/v1/keys", wrapper.CreateApiKey)
 	router.DELETE(options.BaseURL+"/api/v1/keys/:id", wrapper.RevokeApiKey)
 	router.GET(options.BaseURL+"/api/v1/subscriptions", wrapper.ListSubscriptions)
 	router.POST(options.BaseURL+"/api/v1/subscriptions", wrapper.CreateSubscription)
@@ -2502,10 +2773,35 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/api/v1/deliveries/:id/ack", wrapper.AckDelivery)
 	router.POST(options.BaseURL+"/api/v1/deliveries/:id/nack", wrapper.NackDelivery)
 	router.POST(options.BaseURL+"/api/v1/deliveries/:id/replay", wrapper.ReplayDelivery)
+	router.GET(options.BaseURL+"/api/v1/audit-logs", wrapper.ListAuditLogs)
+	router.GET(options.BaseURL+"/api/v1/overview", wrapper.GetOverview)
+	router.GET(options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
 	router.POST(options.BaseURL+"/hooks/:public_id", wrapper.ReceiveWebhook)
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type ListAuditLogsRequestObject struct {
+	Params ListAuditLogsParams
+}
+
+type ListAuditLogsResponseObject interface {
+	VisitListAuditLogsResponse(w http.ResponseWriter) error
+}
+
+type ListAuditLogs200JSONResponse AuditLogList
+
+func (response ListAuditLogs200JSONResponse) VisitListAuditLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type LoginAdminRequestObject struct {
 	Body *LoginAdminJSONRequestBody
@@ -4053,6 +4349,66 @@ func (response GetEvent404ApplicationProblemPlusJSONResponse) VisitGetEventRespo
 	return err
 }
 
+type ListApiKeysRequestObject struct {
+	Params ListApiKeysParams
+}
+
+type ListApiKeysResponseObject interface {
+	VisitListApiKeysResponse(w http.ResponseWriter) error
+}
+
+type ListApiKeys200JSONResponse APIKeyList
+
+func (response ListApiKeys200JSONResponse) VisitListApiKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateApiKeyRequestObject struct {
+	Body *CreateApiKeyJSONRequestBody
+}
+
+type CreateApiKeyResponseObject interface {
+	VisitCreateApiKeyResponse(w http.ResponseWriter) error
+}
+
+type CreateApiKey201JSONResponse APIKeyCreated
+
+func (response CreateApiKey201JSONResponse) VisitCreateApiKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateApiKey400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response CreateApiKey400ApplicationProblemPlusJSONResponse) VisitCreateApiKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeApiKeyRequestObject struct {
 	Id PathId `json:"id"`
 }
@@ -4081,6 +4437,48 @@ func (response RevokeApiKey404ApplicationProblemPlusJSONResponse) VisitRevokeApi
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewRequestObject struct {
+}
+
+type GetOverviewResponseObject interface {
+	VisitGetOverviewResponse(w http.ResponseWriter) error
+}
+
+type GetOverview200JSONResponse Overview
+
+func (response GetOverview200JSONResponse) VisitGetOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSettingsRequestObject struct {
+}
+
+type GetSettingsResponseObject interface {
+	VisitGetSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetSettings200JSONResponse SystemSettings
+
+func (response GetSettings200JSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4894,6 +5292,9 @@ func (response GetReadyz503ApplicationProblemPlusJSONResponse) VisitGetReadyzRes
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 
+	// (GET /api/v1/audit-logs)
+	ListAuditLogs(ctx context.Context, request ListAuditLogsRequestObject) (ListAuditLogsResponseObject, error)
+
 	// (POST /api/v1/auth/login)
 	LoginAdmin(ctx context.Context, request LoginAdminRequestObject) (LoginAdminResponseObject, error)
 
@@ -4999,8 +5400,20 @@ type StrictServerInterface interface {
 	// (GET /api/v1/events/{id})
 	GetEvent(ctx context.Context, request GetEventRequestObject) (GetEventResponseObject, error)
 
+	// (GET /api/v1/keys)
+	ListApiKeys(ctx context.Context, request ListApiKeysRequestObject) (ListApiKeysResponseObject, error)
+
+	// (POST /api/v1/keys)
+	CreateApiKey(ctx context.Context, request CreateApiKeyRequestObject) (CreateApiKeyResponseObject, error)
+
 	// (DELETE /api/v1/keys/{id})
 	RevokeApiKey(ctx context.Context, request RevokeApiKeyRequestObject) (RevokeApiKeyResponseObject, error)
+
+	// (GET /api/v1/overview)
+	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
+
+	// (GET /api/v1/settings)
+	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
 
 	// (GET /api/v1/sources)
 	ListSources(ctx context.Context, request ListSourcesRequestObject) (ListSourcesResponseObject, error)
@@ -5118,6 +5531,32 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictGinServerOptions
+}
+
+// ListAuditLogs operation middleware
+func (sh *strictHandler) ListAuditLogs(ctx *gin.Context, params ListAuditLogsParams) {
+	var request ListAuditLogsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ListAuditLogs(ctx, request.(ListAuditLogsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAuditLogs")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListAuditLogsResponseObject); ok {
+		if err := validResponse.VisitListAuditLogsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // LoginAdmin operation middleware
@@ -6316,6 +6755,74 @@ func (sh *strictHandler) GetEvent(ctx *gin.Context, id PathId) {
 	}
 }
 
+// ListApiKeys operation middleware
+func (sh *strictHandler) ListApiKeys(ctx *gin.Context, params ListApiKeysParams) {
+	var request ListApiKeysRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ListApiKeys(ctx, request.(ListApiKeysRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListApiKeys")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListApiKeysResponseObject); ok {
+		if err := validResponse.VisitListApiKeysResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateApiKey operation middleware
+func (sh *strictHandler) CreateApiKey(ctx *gin.Context) {
+	var request CreateApiKeyRequestObject
+
+	var body CreateApiKeyJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.CreateApiKey(ctx, request.(CreateApiKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateApiKey")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateApiKeyResponseObject); ok {
+		if err := validResponse.VisitCreateApiKeyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RevokeApiKey operation middleware
 func (sh *strictHandler) RevokeApiKey(ctx *gin.Context, id PathId) {
 	var request RevokeApiKeyRequestObject
@@ -6335,6 +6842,54 @@ func (sh *strictHandler) RevokeApiKey(ctx *gin.Context, id PathId) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(RevokeApiKeyResponseObject); ok {
 		if err := validResponse.VisitRevokeApiKeyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOverview operation middleware
+func (sh *strictHandler) GetOverview(ctx *gin.Context) {
+	var request GetOverviewRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetOverview(ctx, request.(GetOverviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOverview")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetOverviewResponseObject); ok {
+		if err := validResponse.VisitGetOverviewResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSettings operation middleware
+func (sh *strictHandler) GetSettings(ctx *gin.Context) {
+	var request GetSettingsRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetSettings(ctx, request.(GetSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetSettingsResponseObject); ok {
+		if err := validResponse.VisitGetSettingsResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -6945,79 +7500,92 @@ func (sh *strictHandler) GetReadyz(ctx *gin.Context) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"7H1Zc9u4lvBfYfH7HrprlEjONhO/+TrdczOd7nbZ3bcfUikVTB5LuCYBXgC0o0n5v09hIQmSABeJlJyp",
+	"ebNFEDgbDs6Gw29hRNOMEiCCh+ffwgwxlIIApv67zBmnTP6FSXge/isHtgsXIUEphOdhpJ8uQh5tIUVy",
+	"mNhl8gkXDJNN+PS0CD/GkGZUAIl2v8CunGoLKAZWzWUNeyHH2ZOm6OsnIBuxDc9frVYLxyKfcIqFD8xE",
+	"PbQnjOEO5YkIz9+uFnJ2nOZpeH4m504xMf+V62AiYANMLXSFxPZjXK6UIbGtFsJxuAgZ/CvHDOLwXLAc",
+	"7FXvKEuRCM/DPFcjm2g8yZd5RgkHRfwrRm8TSOWfESUCiMIQZVmCIyQwJctMj/i3f3JK5LNqrf/P4C48",
+	"D//fsuLuUj/ly2JetWIMPGI4k9OF5+H1z5fB+zdv/z0wY4IPIBBOuMLdvC+nv7j6+AvsLhkgAYoaGaMZ",
+	"MIE15BElPE+BrXHsQpzkSYJuEyhI1CDEInS/1hp2r+Wp9btmh+NBxuAOf3U+4hHNNPBYQMqdY8wPiDG0",
+	"C5+ebF5/1sxXK5fraAjLub+UM9Dbf0Ik5JSakJ8wF20qloCUf3RxVc90k6cpYrs2tIuQwFexjsoN3d5E",
+	"NWzUkn6Ii3UmZ32kZWqNRO31GAl4IbCi7r7ikiAu1jnvnrwXwH2Ei8EDvYfYenZLaQKIWA8PAmoe6TWz",
+	"VvDX2OMUjjjF5AY4x5Q4ZGMP3kY5Y0bztUkHXzPMgM8hLDhzElHJEAcgo9bMObA12tTx8O08CQ7Owtpb",
+	"FR1qLGjAUyNIH3sm0Tk2u3tFzK9S5DR/cmDTiAykCCdy+FTnTIY4v4fdOqJ5jYOlYSARjegDMDkmBr5m",
+	"EgYiX3eO5gKJXOEHRNoan0MUCfwgsYkxlyDH4RcHIIKKbA1ED3DuCCkzHg3lkrNyeAlTY5Em8h2Y9iuH",
+	"PMbiE920uSyx1wqjhTKKBGVrCcCeB4qewKu19WO11fZdYH/lg4l49yZcOCQkBYFiJHptuf/ilPxeUljy",
+	"F7gwmDiOIU5zFkHvc/3EMaISXIdt3JIupZIs+i8KRjeXqoNWw8MSzJImXcI1iVozc81pReViaxTntbH5",
+	"HdsiF1sgQlr7vv0+4ATsFeD0Dq1TEFsa10lU6CapECpF0FQBbkXVoBrXqK7vMYntqQklEGoIMiCxViN3",
+	"eZI4Z83NEdF7JKmzpMmMOjUbMLl4dLlFZANXiPNHyuJrLZOOI0qfzOvMDGx6rG/fKa+y+P/MZVPC4/6v",
+	"N9BsgdOY3olpgnDqRTApnOvhnvIifERYGiYRJTGvvfvOfnXldLJ98Pn2ybjdrSaD+AMkWArxAXZLc6YW",
+	"YLF5sh5oaMCDMRG74P9JDZK2KCAO631sYP2moPdA+pWYjUT9VQcIBQ5uctE8/qlAsUGp0WedfMOERbzH",
+	"leec00eN+1EG0QMw7jNHeK4BcD1T1B7MAw/QDeLb8Cz0qWqgNzOYZdv00L+4GUFj8KszqdPrOujdm5Eq",
+	"qH4s2Avr4MA0dv7ATeU1/fa1wvMsHglrh7NdWjc1t85aoouOUxg7JU/mM3Z0nFAHjrxyV7CpGeztOTqH",
+	"RD5STD7qh2c9ur5gij9gp3EpiLYPQm0q9iwyLclcGPsRvVHKpkNZkDu86RMxPcmlHquMVgGMoMTnhzSt",
+	"xEe43VJ6H0qrQkRbYM5tuZ/LtKfYZYw+4BiYDeYGi21+Gy7CDRBgOAq/DCK+wdeas4Md+W0Zru9iSlcI",
+	"toVLZ0DhDiei3+q24fpZv1Ges8PAaB0hFQ72RC7S+O0vFB0aWEVCQJqJrtDPWHLvFdKSVtPQBcaEw4Ex",
+	"rdt7KTHY2uydKUVf14au3E1Sde4UpB9Dp/aRXrmVCgEdXRAqPYiie0IfE4g36ucYULxOQAiPfuGWjA9l",
+	"xTSmQnPlRWN7lNJhmRN1wW0QvU3hcfZHseOmsD/8fthk9ofH54ikPzLI5bI8lwHH10DZoJFy1ccpggzt",
+	"EorisWHBCPDDyJXGKO8ev2iQp9NQ9HUyl85OgX+dfHUUFzZnvfIwheyWIjGT4P4dUCK2bSjbao7e91sb",
+	"5i3XQpa8yGMzjrHUNSi5spatafPq1U+AuN9AHBVpsAe7oPxEN9hv9hwQf7OzJrVXRzq+VjqlM972G4ru",
+	"vXiUR7IFydnK4TkspqXu7w/AHjA8+g3K3v1QTHFZvqAqTJSCxzD49Q/VG4Xtw9ev3mwH5k7uEE4w2ayN",
+	"s8AHvqZ1z2Agb8zwhmUw/P3aS629amZfWMRvLlQjbY1ODhp0cfzS5m87M/cAAykoqEDJoLENbPWLi2K1",
+	"Llg/1KSpZe5XBt0wkG2jb9gbxowcNriwPoeN1obpHvQ71Mhtk/mm2gwHCARi0VaeykOphfLhpJ1K2Mpl",
+	"LXA7KdPc7A3tXTnTx0CiWM4F8ZVJ2LVgvEXRfZ6tIcEbrBw1l+NvBnGBhGfE91uqxfGGdLn0giHCM8rE",
+	"VCVV1oS11XtrJgwPpzBWzVQH5LvMDL+hFMbEJM8GRj2v5Fk1T9Bz32C/F8yeuOhRY5EdqBnVNgaxIRHG",
+	"mSKGXqD+QsqK8cKDSZTkMawzBgzUEcjdsMk9zh5Q4sxM/8e7N7W89uuB2WmrTruZ/hWmEq2tBwkXiHiS",
+	"kD1lPP4inEUosEjgAC+8zCnKaRZdLuO1KQKRyUTuz83Xy8UOUKeNiVwg3YDIM7/QFmWBTQ/PWe83rSf5",
+	"biZHUmF8U8pDQ1MCxHzN5RDXbmgsaY92LlUmzSeo0JwmgnaKPNFUmaAhattpkc6Uh27moPbMTNdSfSfU",
+	"0xLRjHIsKHPfEZE+5J25R1PWOxaM2KYoWvMtevX2XbgIbwExpyw9eQkwhb2mZ/oLi+1fRq7nCzS212oB",
+	"XxXN9AMdPlVbsOcFc7QbHSbfqwDofE8Pq5LK5j0pMQyEPn7tq003W/pIAkqSXUBJBMHjFkggthCYFwON",
+	"YIB5YAT+Ze8G0q+4KSog+zObv3iwr/rPCZtlex2ePt7rAJgr5TwQ5nHJjWkUrS+lXVGjRH2kzm1TosVU",
+	"+Ko1r6rGHmWG6f/HWm6dQE6iHa355lSMOy4gvQEhMNn0hBzXDAQQdaDEaOcx0G9pvFuritr17U7A0OB0",
+	"JEtN1+be6rpZXOsbL5O+/WOBPLjvOumEgUi6X+9P52f5bYKj9a2cLmduh4ghAYYuncqh8I0eUIJjfXr3",
+	"jBdsp5fuxEKPk7h0DnuEW1lHTtYsW8eYZwna+e+W2IOdlm5DDCUj2tRyMaKVz3eg6cKpU5C8UuOQ2kWn",
+	"5HeyycnrFrE6SO3ap3/8/sfV30ClB32eKBWZnG+dM+x2q0vDoefQ1+MWtQldMBnT5nILMtvH1YXz1mEr",
+	"H448PGU5v072eGR0L8uraUhUgNVWdPlWbZTnsP9Hmvit8EE51jH9wglaB4Y+n3tYQWSdTIPxlRuuM26t",
+	"wuYDRKq/2GtcbZg+bOW6B616QL2gbU45uGvY4mQo3MrLWORyi5IEyAb8GiQqhgw1HOmwlLAdaWhtQ2vJ",
+	"asIuRH7GBPOt3+MYi0TEIJbKHSVj8FiMyAR0IGwt7sFZ+m4XUQSZsxNFnOtuGZ4Ull1X2R9nHV9XU/dS",
+	"HVa5iYMpz1WDMWxvDinpmnS/LUKf5TZFJKWY5SCEOlSCtqPakHbw7EYd835l4DUXnhNdO0jSnr40gdpU",
+	"0eZRzrDY3cjNbvLIalmpdMrmM2p/qZ8rVLdCZLpQmt5jKIZjEp6bn6oOOhCtkbzAuTaXM6tJUIZlWyDV",
+	"swaTO9oO8KhivOASiAAW/GP18ixIEUEbSIGIRRnlQSQOihttwcXVx5dltqMxw8XVR00lrqdfvTx7udJK",
+	"HQjKcHgevn65evlahWvFVhFkiTK8fDhbInmB+EVCtce40WIihUdRW/YPCqUPXNwz5uGi1nfps1vNVkOW",
+	"ut/R06J3oGng9LQwBG+0RiquXXf3cHK/q9XeOsWk2axJh2Xfvn9vXxJdubJpXxotj16tVh3tjsa1Oard",
+	"CHf1OoIYRQLiQHErSOgmACJ01dnTIhRIcu9zqOQx/CJ/qtgrtstEFiMqtUC5i7/ysbqMXHlDf6PxbjL0",
+	"asWQT/WdLtXj06ykbd9ed1D4wr5xHVAW/PrzRVBCuTA9wBR0NyBeXGplUIOiKYtykTerlQ/AEuOqyZUc",
+	"fzZy/Otx41+9P2aProtIeQBBQqN7TVaGBATKn26S9RoE2724uDMxwS66Wio+PP/8xdoAUmE75Z/monMD",
+	"0FxUO6Amim8c8XktT0HVa2hv8RjD7jra32qH1OcvT/10SMGr4/8ThJzoVwhPvxcvdWIgUOosMMdroKu7",
+	"TkC0O7Q0/SSWt9CpSFVUx1Qe/XqH5iSl3xV0ELQYrJQa4hyYfBAUHtppaXqnfEA/UbWP2KDq9GeU2yV9",
+	"noeVIYZiZ+GMKGux2CuMCiSe77k1ifwURTZLBqp0wTjObiG6LsfUaoFmkiV3QvXIsuQuenJI02/wGBTE",
+	"DFTFUsBNAjqCUzNXiffOz9h/qOc2rvOpCLsXxfNUDNc2GwOTxZ1cNRxdGgQV2aCz9w8qsp8Io0mSgukA",
+	"NxND2kkcBzvkoEAHKhQPTBYm+PP6Y1Doozg8IU1VrJmlfqpe6gEOuv6v2l6DdaXiqEkEKpb2KM5nf4oq",
+	"MTBV5X4x+KAHSDGYT70+i1NzoKJVclAW45+QdcPOx3kZ9/zPxTkN5aPyvXCaVERvjDuqQnDPxiH9gLlS",
+	"m3L7BKV3qpCqe6WrvYk7lpaj3NCKmv/niEplnQDngaGnYSPPowgg/l6c0MHi0p0muSoGzcgb+56d0wfY",
+	"YC6AQRyUIJ9MUcnJNThjlJVGQT+caZc57gc+tT9rcfqIHbNIccKAXZudo/TlERh6gNo8m1qqumJ2rNye",
+	"34GHULL9G46fTJdYENDm9gf1+5XVdrkvh1LRI6UPBTHezInc2MS1+X7O0xcXVYoLEB63WbVjVgml4oic",
+	"y/Z2Nn5+3tZCYC4JfAcbwPgJPbUR1qclZj35W9/EcKZc5cW8oAT8dDRb6vToCyqKzja+2Lwc9rsc1UNJ",
+	"hxpRr5XYlhnZE2Ldpyo1ujame+WcvyN9WV7rdfNfXQyes/ykdtf6yBbBQNX4kWBZOGpS3jkHVtzs0+EK",
+	"vCEQB5gc05kaWVmyej+j86VEaFlVufpqGOxL5jMqYnuZXm4q2IvyhRGI11qZeQ+fqiHW7IV5c1bA1dqE",
+	"u2pCCjSDDG2gVvVW0UnpLLdBVutSPZpUjQ9DakrMYMw5e2kfWWOVROrgQqGc9tr4Lr65xL48SX2b3WLn",
+	"7HLZSQ3TPGWfI9kjxPsdvPJFEW3bxKq1K5otouJoiXRkR2QQt2rex5sZZXdZhAv3Z+cAZfaLcbjnVkfW",
+	"9wOObUPVvuDaxdqLq4+BDCr8kCUIEwFfhZWR/XEOjtc7hnpPaasV5Knq58seKRXRp2487l261RR8+JeG",
+	"PVPafcQHzzWnAVPrM+5KeZUS0LZgLCHyCNdSXXfuCDjJxzUhm0Uh2N/emjlcXv+OlmvTJ+qLVkFFpOCH",
+	"jHKOb5NdAGkmdgG6E8CChJJNkNEk+XG8XzOOSUrpo+h+Bp1/Ed0XEjbXJQ27OfaRz+0SNf/G2QU1VTRa",
+	"lR9gqA7lPJmH9bID98y8t5t8P0fWy8FxLmuu7uQdEnk2ycsk8jR6oU+jZyoSDGQviBmE4lpNXBOLUzKI",
+	"AQcRCBoUpsRzYEbVeMJrl/2kh5zMJrMuuR5sEhUXY71hwDnNn+o7FQ4xUQ8ddo9hkINpvb6/mjKcGyEv",
+	"MlO4/CX2UwTaeytTLtSl5O88Sqg9QW/qS3t/PCjaZiqJC34g8ADq1MgZ4aYem8vzY4v4FviPNa4oQvYF",
+	"EjUxZ3W7658gfG4ed+FoF0mKLod7td/2MIxoyPjQ9FrFoL7EWoHKIYm1SaN4FsbU+s6JTxOW30KZcd+V",
+	"a7hsAMS3txSxOOB5miJVCp8T0XsznVuN6jrSOXrMnLmcets81wUpSl5wIBybzDpT6iQnAqfy3/LFbnSr",
+	"r1R4dXTxJYtTmSOmsW47QDSkW/EecadRTYRnPVisVrgOAdBPCwNmj9KCQi4KIeg7X26KThfPOE1V/6zA",
+	"kQ8oR8NhH9vquapn1o5h9f5QQWqrmIHFeqWMDag90YQsN+chR6S9Bbxq3wPa6iTyM4GpX9v3c+T2LIrN",
+	"lNnbY7ufhl1TpPd6t9fSalzpk2LTOXHWSzeNvpjtOnI9IDCH8CE0qT7PNpcQ2wSbSYobX2c5shgPZtcU",
+	"Mmzxq0eIl6od5hyJajnv8baB3b3WlTCSjwP5egJ7EXcRvl29mo8Z1ccEus/Fv0pjfM67KvYXC5z3U+SA",
+	"QDcrzc39lB8esdjSXJgYy2EJd0OPqVxpF62X+vrni6o/4tRRejV/rUvjEdjWaAfpaflh+hI0b6wfzq0+",
+	"oltXlqeltr7r/By2R9HBym5caTewmpbIza88+uMLtZGnijI0Pi5xaNpjvxzKrMGE5vcjXMaqzYp2ZqTO",
+	"095wgTX6mQcNHJ/sO3bowCZWD2fqsYMjpTObvPdt9aF+fl04Bnj7NgH03Ad6Uy1h9ho4nbCuTiMDU/j/",
+	"7e08SxSgSb65YgH77uITcXCSkIBjV24BJWL7310m+9/NkBlJoZdwXrhkNALO5XfCkCyRaF0/0VhIk2L5",
+	"zXzLxeiUhnyqgzdDYludu+X4sMn3nhoEX0GL6hJvW2/7SS+KYywfoeTKaoJe68Jetgo/rvff+ACAi2GY",
+	"bFRhU/EpgACVoxfhq9WrYwKjCx1sAOYPn488Ys9eT3HnrGFWM0DxrnNTX+sRJ9nTNzITG4FuDo8EukVc",
+	"RuYhUGDrIMXrY/Z4/gAZkFiajwGhogCjpWjqP9Qb8uvrpzqxqvWN+tBAuJQu/P8MAA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
