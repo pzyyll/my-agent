@@ -262,6 +262,8 @@ export type WebhookAccepted = {
 
 export type SetupStatus = {
     needs_setup: boolean;
+    turnstile_enabled: boolean;
+    turnstile_site_key?: string;
 };
 
 export type SetupRequest = {
@@ -292,6 +294,11 @@ export type AuthSessionResponse = {
 export type LoginRequest = {
     username: string;
     password: string;
+    turnstile_token?: string;
+};
+
+export type PasskeyLoginBeginRequest = {
+    turnstile_token?: string;
 };
 
 export type AdminSession = {
@@ -574,6 +581,10 @@ export type LoginAdminErrors = {
      * Account locked or rate limited
      */
     429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
 };
 
 export type LoginAdminError = LoginAdminErrors[keyof LoginAdminErrors];
@@ -1058,7 +1069,7 @@ export type FinishPasskeyMfaResponses = {
 export type FinishPasskeyMfaResponse = FinishPasskeyMfaResponses[keyof FinishPasskeyMfaResponses];
 
 export type BeginPasskeyLoginData = {
-    body?: never;
+    body?: PasskeyLoginBeginRequest;
     path?: never;
     query?: never;
     url: '/api/v1/auth/passkey/login/begin';
@@ -1069,6 +1080,14 @@ export type BeginPasskeyLoginErrors = {
      * RFC 9457 Problem Details
      */
     400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
 };
 
 export type BeginPasskeyLoginError = BeginPasskeyLoginErrors[keyof BeginPasskeyLoginErrors];

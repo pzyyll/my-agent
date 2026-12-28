@@ -4,10 +4,16 @@ import { createContext, useContext, type ReactNode } from "react";
 import { unwrap } from "./api.ts";
 import type { AuthGateState } from "./auth-guard.ts";
 
+export type TurnstileConfig = {
+  enabled: boolean;
+  siteKey: string | null;
+};
+
 export type AuthContextValue = {
   loading: boolean;
   gate: AuthGateState;
   session: AuthSessionResponse | null;
+  turnstile: TurnstileConfig;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
 };
@@ -42,6 +48,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const needsSetup = setupQuery.data?.needs_setup === true;
+  const turnstile: TurnstileConfig = {
+    enabled: setupQuery.data?.turnstile_enabled === true && Boolean(setupQuery.data?.turnstile_site_key),
+    siteKey: setupQuery.data?.turnstile_site_key ?? null,
+  };
   const session = needsSetup ? null : (meQuery.data ?? null);
   const gate: AuthGateState = {
     needsSetup,
@@ -68,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthCtx.Provider value={{ loading, gate, session, refresh, logout }}>
+    <AuthCtx.Provider value={{ loading, gate, session, turnstile, refresh, logout }}>
       {children}
     </AuthCtx.Provider>
   );

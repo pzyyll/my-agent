@@ -14,6 +14,8 @@ Event Center V0.1 runs as two containers: `postgres` (PostgreSQL 18, persistent 
 
 WebAuthn (Passkey) requires HTTPS in production (`http://localhost` is allowed for local development) and `EVENT_CENTER_PUBLIC_BASE_URL` matching the browser origin (override with `EVENT_CENTER_WEBAUTHN_RP_ID` / `EVENT_CENTER_WEBAUTHN_RP_ORIGINS` if needed).
 
+To enable optional Cloudflare Turnstile verification on `/login` (password and Passkey login begin), set both `EVENT_CENTER_TURNSTILE_SITE_KEY` and `EVENT_CENTER_TURNSTILE_SECRET_KEY` in `deploy/.env`. Leave both empty to keep Turnstile disabled. Setting only one of the pair fails startup. Use `EVENT_CENTER_TURNSTILE_VERIFY_URL` only if you must override the default `https://challenges.cloudflare.com/turnstile/v0/siteverify` endpoint.
+
 The server applies Goose and River migrations at startup, before it reports ready. `GET /readyz` checks PostgreSQL; the container healthcheck calls it.
 
 ## Reverse proxy and HTTPS

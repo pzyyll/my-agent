@@ -9,13 +9,20 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/pquerna/otp/totp"
+	"go.uber.org/zap"
+
+	"github.com/czllo/event-center/server/internal/config"
+	"github.com/czllo/event-center/server/internal/httpapi"
+	"github.com/czllo/event-center/server/internal/store"
 )
 
 func resetAdminAuthTables(t *testing.T) {
@@ -673,5 +680,181 @@ func TestPasskeyRegisterMFAAndPasswordlessLogin(t *testing.T) {
 	resp, _ = call(t, http.MethodDelete, "/api/v1/auth/passkeys/"+passkeyID, "", nil, webHeaders(pLoginCookies, nil))
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete passkey = %d, want 204", resp.StatusCode)
+	}
+}
+
+func TestLoginTurnstileProtection(t *testing.T) {
+	resetAdminAuthTables(t)
+
+	// Setup an admin user on the default (Turnstile-disabled) server first.
+	const pw = "Correct-Horse-Battery-Staple-99!"
+	resp, data := call(t, http.MethodPost, "/api/v1/auth/setup", "", map[string]any{
+		"username": "turnstile-admin",
+		"password": pw,
+	}, webHeaders(nil, nil))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("setup = %d %s", resp.StatusCode, data)
+	}
+
+	// Default server reports Turnstile disabled and omits site key.
+	resp, data = call(t, http.MethodGet, "/api/v1/auth/setup/status", "", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("setup status (disabled) = %d %s", resp.StatusCode, data)
+	}
+	stDisabled := decode(t, data)
+	if stDisabled["turnstile_enabled"] != false {
+		t.Fatalf("expected turnstile_enabled=false, got %s", data)
+	}
+	if _, exists := stDisabled["turnstile_site_key"]; exists {
+		t.Fatalf("expected no turnstile_site_key when disabled, got %s", data)
+	}
+
+	// Stand up a fake Cloudflare siteverify endpoint.
+	const siteKey = "0x4AAAAAAA_test_site_key"
+	const secretKey = "0x4BBBBBBB_test_secret_key"
+	var upstreamStatus int = http.StatusOK
+	verifySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if upstreamStatus != http.StatusOK {
+			w.WriteHeader(upstreamStatus)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["secret"] != secretKey {
+			t.Errorf("siteverify secret mismatch: got %v", body["secret"])
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if body["response"] == "valid-token" {
+			_, _ = w.Write([]byte(`{"success":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"success":false,"error-codes":["invalid-input-response"]}`))
+	}))
+	defer verifySrv.Close()
+
+	cfg := config.Config{
+		Env:                      "test",
+		PublicBaseURL:            "https://events.test",
+		BodyLimitBytes:           4096,
+		RequestValidationEnabled: true,
+		SessionTTL:               time.Hour,
+		MFAPendingTTL:            5 * time.Minute,
+		TurnstileSiteKey:         siteKey,
+		TurnstileSecretKey:       secretKey,
+		TurnstileVerifyURL:       verifySrv.URL,
+	}
+	srv := httpapi.NewServer(cfg, zap.NewNop(), store.New(testApp.Pool()), nil, nil, testApp.Pool())
+	router := httpapi.NewRouter(httpapi.Dependencies{Logger: zap.NewNop(), Server: srv, Ready: testApp.Pool().Ping})
+	tsHTTP := httptest.NewServer(router)
+	defer tsHTTP.Close()
+
+	callTS := func(method, path string, body any) (*http.Response, []byte) {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, tsHTTP.URL+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Origin", "https://events.test")
+		req.Header.Set("X-Requested-With", "fetch")
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, b
+	}
+
+	// Status exposes public site key and never leaks secret key.
+	resp, data = callTS(http.MethodGet, "/api/v1/auth/setup/status", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("setup status (enabled) = %d %s", resp.StatusCode, data)
+	}
+	stEnabled := decode(t, data)
+	if stEnabled["turnstile_enabled"] != true || stEnabled["turnstile_site_key"] != siteKey {
+		t.Fatalf("unexpected enabled setup status: %s", data)
+	}
+	if strings.Contains(string(data), secretKey) {
+		t.Fatalf("secret key leaked in setup status response!")
+	}
+
+	// Missing token -> 400.
+	resp, data = callTS(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username": "turnstile-admin",
+		"password": pw,
+	})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("login missing token = %d %s, want 400", resp.StatusCode, data)
+	}
+
+	// Invalid token -> 403 and must NOT increment failed_login_count.
+	resp, data = callTS(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username":        "turnstile-admin",
+		"password":        "wrong-password",
+		"turnstile_token": "bad-token",
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("login invalid token = %d %s, want 403", resp.StatusCode, data)
+	}
+	var failCount int
+	if err := testApp.Pool().QueryRow(t.Context(), `SELECT failed_login_count FROM admin_users WHERE username = 'turnstile-admin'`).Scan(&failCount); err != nil {
+		t.Fatal(err)
+	}
+	if failCount != 0 {
+		t.Fatalf("failed_login_count = %d after failed turnstile, want 0", failCount)
+	}
+
+	// Upstream siteverify 500 -> 503 (fail closed).
+	upstreamStatus = http.StatusInternalServerError
+	resp, data = callTS(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username":        "turnstile-admin",
+		"password":        pw,
+		"turnstile_token": "valid-token",
+	})
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("login upstream failure = %d %s, want 503", resp.StatusCode, data)
+	}
+	upstreamStatus = http.StatusOK
+
+	// Valid token + valid password -> 200.
+	resp, data = callTS(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"username":        "turnstile-admin",
+		"password":        pw,
+		"turnstile_token": "valid-token",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login valid token = %d %s, want 200", resp.StatusCode, data)
+	}
+
+	// Passkey login begin also requires a valid Turnstile token when enabled.
+	resp, data = callTS(http.MethodPost, "/api/v1/auth/passkey/login/begin", nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("passkey begin missing token = %d %s, want 400", resp.StatusCode, data)
+	}
+	resp, data = callTS(http.MethodPost, "/api/v1/auth/passkey/login/begin", map[string]any{
+		"turnstile_token": "bad-token",
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("passkey begin invalid token = %d %s, want 403", resp.StatusCode, data)
+	}
+	resp, data = callTS(http.MethodPost, "/api/v1/auth/passkey/login/begin", map[string]any{
+		"turnstile_token": "valid-token",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("passkey begin valid token = %d %s, want 200", resp.StatusCode, data)
 	}
 }

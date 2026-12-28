@@ -53,6 +53,14 @@ type Config struct {
 	WebAuthnRPID              string
 	WebAuthnRPOrigins         []string
 	WebAuthnRPDisplayName     string
+	TurnstileSiteKey          string
+	TurnstileSecretKey        string
+	TurnstileVerifyURL        string
+}
+
+// TurnstileEnabled reports whether Cloudflare Turnstile verification is active for admin login.
+func (c Config) TurnstileEnabled() bool {
+	return c.TurnstileSiteKey != "" && c.TurnstileSecretKey != ""
 }
 
 // Load reads configuration from environment variables prefixed EVENT_CENTER_ (plus an optional .env file).
@@ -107,6 +115,9 @@ func Load() (Config, error) {
 	v.SetDefault("webauthn_rp_id", "")
 	v.SetDefault("webauthn_rp_origins", "")
 	v.SetDefault("webauthn_rp_display_name", "Event Center")
+	v.SetDefault("turnstile_site_key", "")
+	v.SetDefault("turnstile_secret_key", "")
+	v.SetDefault("turnstile_verify_url", "https://challenges.cloudflare.com/turnstile/v0/siteverify")
 
 	cfg := Config{
 		Env:                       v.GetString("env"),
@@ -148,6 +159,9 @@ func Load() (Config, error) {
 		WebAuthnRPID:              strings.TrimSpace(v.GetString("webauthn_rp_id")),
 		WebAuthnRPOrigins:         splitCSV(v.GetString("webauthn_rp_origins")),
 		WebAuthnRPDisplayName:     strings.TrimSpace(v.GetString("webauthn_rp_display_name")),
+		TurnstileSiteKey:          strings.TrimSpace(v.GetString("turnstile_site_key")),
+		TurnstileSecretKey:        strings.TrimSpace(v.GetString("turnstile_secret_key")),
+		TurnstileVerifyURL:        strings.TrimRight(strings.TrimSpace(v.GetString("turnstile_verify_url")), "/"),
 	}
 	rawKey := v.GetString("master_key")
 	if rawKey == "" {
@@ -166,6 +180,12 @@ func Load() (Config, error) {
 	}
 	if cfg.RateLimitEnabled && (cfg.RateLimitGlobalPerMinute <= 0 || cfg.RateLimitGlobalBurst <= 0 || cfg.RateLimitAPIPerMinute <= 0 || cfg.RateLimitAPIBurst <= 0 || cfg.RateLimitWebhookPerMinute <= 0 || cfg.RateLimitWebhookBurst <= 0) {
 		return Config{}, errors.New("rate limit settings must be positive when enabled")
+	}
+	if (cfg.TurnstileSiteKey == "") != (cfg.TurnstileSecretKey == "") {
+		return Config{}, errors.New("both EVENT_CENTER_TURNSTILE_SITE_KEY and EVENT_CENTER_TURNSTILE_SECRET_KEY must be set when Turnstile is enabled")
+	}
+	if cfg.TurnstileVerifyURL == "" {
+		cfg.TurnstileVerifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 	}
 	return cfg, nil
 }

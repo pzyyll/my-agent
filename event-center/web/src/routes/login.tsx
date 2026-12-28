@@ -7,21 +7,41 @@ import { useState } from "react";
 import { unwrap } from "../lib/api.ts";
 import { useAuth } from "../lib/auth.tsx";
 import { ProblemAlert, useToast } from "../components/ui/primitives.tsx";
+import { TurnstileWidget } from "../components/auth/TurnstileWidget.tsx";
 import { AuthLayout } from "./setup.tsx";
 
 export function LoginPage() {
-  const { refresh } = useAuth();
+  const { refresh, turnstile } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const [error, setError] = useState<unknown>(null);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReset, setTurnstileReset] = useState(0);
+
+  const turnstileReady = !turnstile.enabled || Boolean(turnstileToken);
+
+  const resetTurnstile = () => {
+    if (!turnstile.enabled) return;
+    setTurnstileToken("");
+    setTurnstileReset((n) => n + 1);
+  };
 
   const form = useForm({
     defaultValues: { username: "", password: "" },
     onSubmit: async ({ value }) => {
+      if (!turnstileReady) return;
       setError(null);
       try {
-        const res = unwrap(await loginAdmin({ body: { username: value.username, password: value.password } }));
+        const res = unwrap(
+          await loginAdmin({
+            body: {
+              username: value.username,
+              password: value.password,
+              ...(turnstile.enabled ? { turnstile_token: turnstileToken } : {}),
+            },
+          }),
+        );
         await refresh();
         if (res.session_kind === "mfa_pending") {
           await navigate({ to: "/login/mfa" });
@@ -30,16 +50,22 @@ export function LoginPage() {
           await navigate({ to: "/" });
         }
       } catch (err) {
+        resetTurnstile();
         setError(err);
       }
     },
   });
 
   const handlePasskeyLogin = async () => {
+    if (!turnstileReady) return;
     setError(null);
     setPasskeyBusy(true);
     try {
-      const begin = unwrap(await beginPasskeyLogin());
+      const begin = unwrap(
+        await beginPasskeyLogin(
+          turnstile.enabled ? { body: { turnstile_token: turnstileToken } } : undefined,
+        ),
+      );
       const optionsJSON = (begin.options as { publicKey?: unknown }).publicKey ?? begin.options;
       const credential = await startAuthentication({
         optionsJSON: optionsJSON as Parameters<typeof startAuthentication>[0]["optionsJSON"],
@@ -56,6 +82,7 @@ export function LoginPage() {
       toast.push("Passkey 验证通过", "success");
       await navigate({ to: "/" });
     } catch (err) {
+      resetTurnstile();
       setError(err);
     } finally {
       setPasskeyBusy(false);
@@ -111,9 +138,21 @@ export function LoginPage() {
               </div>
             )}
           </form.Field>
+          {turnstile.enabled && turnstile.siteKey && (
+            <TurnstileWidget
+              siteKey={turnstile.siteKey}
+              resetNonce={turnstileReset}
+              onToken={setTurnstileToken}
+              onError={(msg) => setError(new Error(msg))}
+            />
+          )}
           <form.Subscribe selector={(s) => s.isSubmitting}>
             {(isSubmitting) => (
-              <button type="submit" className="ec-btn ec-btn-primary w-full" disabled={isSubmitting || passkeyBusy}>
+              <button
+                type="submit"
+                className="ec-btn ec-btn-primary w-full"
+                disabled={isSubmitting || passkeyBusy || !turnstileReady}
+              >
                 {isSubmitting ? "正在验证…" : "登录"}
               </button>
             )}
@@ -127,7 +166,7 @@ export function LoginPage() {
         <button
           type="button"
           className="ec-btn ec-btn-accent w-full"
-          disabled={passkeyBusy}
+          disabled={passkeyBusy || !turnstileReady}
           onClick={() => void handlePasskeyLogin()}
         >
           <Fingerprint className="w-4 h-4" aria-hidden="true" />

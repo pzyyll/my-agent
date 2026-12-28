@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -11,11 +12,41 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/czllo/event-center/server/internal/auth"
 	gen "github.com/czllo/event-center/server/internal/httpapi/generated"
 	"github.com/czllo/event-center/server/internal/store"
 )
+
+var turnstileHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
+func (s *Server) verifyLoginTurnstile(ctx context.Context, token *string) *gen.Problem {
+	if !s.cfg.TurnstileEnabled() {
+		return nil
+	}
+	tok := ""
+	if token != nil {
+		tok = *token
+	}
+	err := auth.VerifyTurnstile(ctx, turnstileHTTPClient, s.cfg.TurnstileVerifyURL, s.cfg.TurnstileSecretKey, tok, requestMetaFrom(ctx).IP)
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, auth.ErrTurnstileRequired):
+		p := newProblem(400, "turnstile_required", "Bad Request", "human verification token is required")
+		return &p
+	case errors.Is(err, auth.ErrTurnstileInvalid):
+		s.logger().Warn("turnstile_rejected", zap.Error(err))
+		p := newProblem(403, "turnstile_failed", "Forbidden", "human verification failed, please try again")
+		return &p
+	default:
+		s.logger().Warn("turnstile_unavailable", zap.Error(err))
+		p := newProblem(503, "turnstile_unavailable", "Service Unavailable", "human verification service is temporarily unavailable")
+		return &p
+	}
+}
 
 const (
 	loginMaxFailures = 5
@@ -69,7 +100,15 @@ func (s *Server) GetSetupStatus(ctx context.Context, _ gen.GetSetupStatusRequest
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetSetupStatus200JSONResponse{NeedsSetup: needs}, nil
+	resp := gen.GetSetupStatus200JSONResponse{
+		NeedsSetup:       needs,
+		TurnstileEnabled: s.cfg.TurnstileEnabled(),
+	}
+	if s.cfg.TurnstileEnabled() {
+		sk := s.cfg.TurnstileSiteKey
+		resp.TurnstileSiteKey = &sk
+	}
+	return resp, nil
 }
 
 // SetupAdmin implements POST /api/v1/auth/setup.
@@ -225,6 +264,17 @@ func (s *Server) LoginAdmin(ctx context.Context, req gen.LoginAdminRequestObject
 	if req.Body == nil || strings.TrimSpace(req.Body.Username) == "" || req.Body.Password == "" {
 		p := newProblem(400, "bad_request", "Bad Request", "username and password are required")
 		return gen.LoginAdmin400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+	}
+	if tp := s.verifyLoginTurnstile(ctx, req.Body.TurnstileToken); tp != nil {
+		s.auditAdmin(ctx, nil, "POST auth/login", "", tp.Status)
+		switch tp.Status {
+		case http.StatusBadRequest:
+			return gen.LoginAdmin400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(*tp)}, nil
+		case http.StatusForbidden:
+			return gen.LoginAdmin403ApplicationProblemPlusJSONResponse(*tp), nil
+		default:
+			return gen.LoginAdmin503ApplicationProblemPlusJSONResponse(*tp), nil
+		}
 	}
 	user, err := s.store.GetAdminUserByUsername(ctx, strings.TrimSpace(req.Body.Username))
 	if err != nil {
@@ -852,7 +902,22 @@ func (s *Server) FinishPasskeyMfa(ctx context.Context, req gen.FinishPasskeyMfaR
 }
 
 // BeginPasskeyLogin implements POST /api/v1/auth/passkey/login/begin.
-func (s *Server) BeginPasskeyLogin(ctx context.Context, _ gen.BeginPasskeyLoginRequestObject) (gen.BeginPasskeyLoginResponseObject, error) {
+func (s *Server) BeginPasskeyLogin(ctx context.Context, req gen.BeginPasskeyLoginRequestObject) (gen.BeginPasskeyLoginResponseObject, error) {
+	var tok *string
+	if req.Body != nil {
+		tok = req.Body.TurnstileToken
+	}
+	if tp := s.verifyLoginTurnstile(ctx, tok); tp != nil {
+		s.auditAdmin(ctx, nil, "POST auth/passkey/login/begin", "", tp.Status)
+		switch tp.Status {
+		case http.StatusBadRequest:
+			return gen.BeginPasskeyLogin400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(*tp)}, nil
+		case http.StatusForbidden:
+			return gen.BeginPasskeyLogin403ApplicationProblemPlusJSONResponse(*tp), nil
+		default:
+			return gen.BeginPasskeyLogin503ApplicationProblemPlusJSONResponse(*tp), nil
+		}
+	}
 	wa, err := auth.NewWebAuthn(s.cfg)
 	if err != nil {
 		return gen.BeginPasskeyLogin400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: prob(400, "webauthn_config", "Bad Request", err.Error())}, nil
