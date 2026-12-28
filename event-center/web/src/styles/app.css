@@ -211,6 +211,23 @@ body {
   .ec-textarea::placeholder {
     color: var(--color-muted);
   }
+  .ec-select {
+    appearance: none;
+    padding-right: 2.25rem;
+    cursor: pointer;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--color-muted) 50%),
+      linear-gradient(135deg, var(--color-muted) 50%, transparent 50%);
+    background-position:
+      calc(100% - 1.05rem) 50%,
+      calc(100% - 0.75rem) 50%;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+  }
+  .ec-select option {
+    background-color: var(--color-base-100);
+    color: var(--color-base-content);
+  }
 
   .ec-badge {
     display: inline-flex;
@@ -339,8 +356,7 @@ body {
   .ec-nav-item:hover {
     background-color: var(--color-surface-hover);
   }
-  .ec-nav-item[data-active="true"],
-  .ec-nav-item[aria-current="page"] {
+  .ec-nav-item[data-active="true"] {
     background-color: var(--color-primary);
     color: var(--color-primary-content);
     border-color: color-mix(in oklab, var(--color-primary-content) 20%, var(--color-primary));
@@ -402,12 +418,12 @@ body {
     color: var(--color-muted);
     text-transform: uppercase;
     letter-spacing: 0.03em;
-    padding: 0.7rem 0.9rem;
+    padding: 0.75rem 1.25rem;
     border-bottom: var(--border) solid var(--color-border);
     white-space: nowrap;
   }
   .ec-table td {
-    padding: 0.75rem 0.9rem;
+    padding: 0.8rem 1.25rem;
     border-bottom: var(--border) solid var(--color-border);
     vertical-align: middle;
   }
@@ -506,7 +522,7 @@ textarea:focus-visible {
   .ec-card,
   .ec-btn,
   .ec-badge,
-  .ec-nav-item[aria-current="page"] {
+  .ec-nav-item[data-active="true"] {
     border: 1px solid CanvasText;
   }
 }

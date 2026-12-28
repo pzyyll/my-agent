@@ -114,14 +114,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const sidebar = (
     <>
-      <div className="p-4 flex items-center justify-between gap-2.5 border-b border-[var(--color-border)]">
+      <div className="h-16 px-4 shrink-0 flex items-center justify-between gap-2.5 border-b border-[var(--color-border)]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-[var(--radius-field)] bg-[var(--color-primary)] text-[var(--color-primary-content)] flex items-center justify-center border border-[var(--color-border-strong)] shrink-0">
-            <Zap className="w-5 h-5" aria-hidden="true" />
+          <div className="w-8 h-8 rounded-[var(--radius-field)] bg-[var(--color-primary)] text-[var(--color-primary-content)] flex items-center justify-center border border-[var(--color-border-strong)] shrink-0">
+            <Zap className="w-4 h-4" aria-hidden="true" />
           </div>
           <div className="min-w-0">
             <div className="font-extrabold text-sm leading-tight truncate">Event Center</div>
-            <div className="text-xs text-[var(--color-muted)] font-mono-code">Web Admin</div>
+            <div className="text-xs text-[var(--color-muted)] leading-tight font-mono-code">Web Admin</div>
           </div>
         </div>
         <button
@@ -147,6 +147,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Link
                     key={item.to}
                     to={item.to}
+                    activeOptions={{ exact: Boolean(item.exact) }}
                     className="ec-nav-item"
                     data-active={isActive ? "true" : undefined}
                     onClick={() => setMobileOpen(false)}
@@ -211,52 +212,54 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="ec-header sticky top-0 z-30 border-b border-[var(--color-border)] px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              className="ec-btn ec-btn-sm lg:hidden !px-2"
-              aria-label="打开菜单"
-              onClick={() => setMobileOpen(true)}
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-extrabold truncate">{meta.title}</h1>
-                <span className="hidden sm:inline-flex ec-badge ec-badge-soft font-mono-code">{pathname}</span>
+        <header className="ec-header sticky top-0 z-30 h-16 shrink-0 border-b border-[var(--color-border)] flex items-center">
+          <div className="w-full max-w-[1440px] mx-auto px-4 lg:px-6 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                className="ec-btn ec-btn-sm lg:hidden !px-2"
+                aria-label="打开菜单"
+                onClick={() => setMobileOpen(true)}
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-base font-extrabold leading-tight truncate">{meta.title}</h1>
+                  <span className="hidden sm:inline-flex ec-badge ec-badge-soft font-mono-code leading-none">{pathname}</span>
+                </div>
+                <p className="hidden sm:block text-xs text-[var(--color-muted)] leading-tight mt-0.5 truncate">{meta.subtitle}</p>
               </div>
-              <p className="hidden sm:block text-xs text-[var(--color-muted)] truncate">{meta.subtitle}</p>
             </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`hidden md:inline-flex ec-badge ${readyQuery.isError ? "ec-badge-outline-error" : "ec-badge-outline-success"}`}
-            >
+            <div className="flex items-center gap-2 shrink-0">
               <span
-                className="w-2 h-2 rounded-full"
-                style={{
-                  backgroundColor: readyQuery.isError ? "var(--color-error)" : "var(--color-success)",
-                }}
-              />
-              {readyQuery.isError ? "Degraded" : "Ready"}
-            </span>
-            <button
-              type="button"
-              className="ec-btn ec-btn-sm !px-2.5"
-              aria-label="切换 Light / Dark 模式"
-              title="切换 Light (bumblebee) / Dark (sunset)"
-              onClick={handleToggleTheme}
-            >
-              <span className="theme-icon-moon items-center gap-1.5">
-                <Moon className="w-4 h-4" aria-hidden="true" />
-                <span className="hidden sm:inline text-xs">Dark</span>
+                className={`hidden md:inline-flex ec-badge ${readyQuery.isError ? "ec-badge-outline-error" : "ec-badge-outline-success"}`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{
+                    backgroundColor: readyQuery.isError ? "var(--color-error)" : "var(--color-success)",
+                  }}
+                />
+                {readyQuery.isError ? "Degraded" : "Ready"}
               </span>
-              <span className="theme-icon-sun items-center gap-1.5">
-                <Sun className="w-4 h-4" aria-hidden="true" />
-                <span className="hidden sm:inline text-xs">Light</span>
-              </span>
-            </button>
+              <button
+                type="button"
+                className="ec-btn ec-btn-sm !px-2.5"
+                aria-label="切换 Light / Dark 模式"
+                title="切换 Light (bumblebee) / Dark (sunset)"
+                onClick={handleToggleTheme}
+              >
+                <span className="theme-icon-moon items-center gap-1.5">
+                  <Moon className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden sm:inline text-xs">Dark</span>
+                </span>
+                <span className="theme-icon-sun items-center gap-1.5">
+                  <Sun className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden sm:inline text-xs">Light</span>
+                </span>
+              </button>
+            </div>
           </div>
         </header>
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">{children}</main>

@@ -53,6 +53,9 @@ func TestAdminManagementAPIs(t *testing.T) {
 	if len(auditItems) == 0 {
 		t.Fatalf("expected auth audit entries, got %s", data)
 	}
+	if rid, _ := auditItems[0].(map[string]any)["request_id"].(string); rid == "" {
+		t.Fatalf("expected non-empty request_id on audit log entry, got %s", data)
+	}
 
 	// Overview returns aggregate counts across resources and delivery states.
 	resp, data = call(t, http.MethodGet, "/api/v1/overview", "", nil, webHeaders(cookies, nil))

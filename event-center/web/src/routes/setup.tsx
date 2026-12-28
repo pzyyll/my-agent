@@ -13,7 +13,7 @@ export function AuthLayout({ badge, children }: { badge: string; children: React
   const toast = useToast();
   return (
     <div className="min-h-screen flex flex-col bg-[var(--color-base-200)]">
-      <header className="ec-header px-4 lg:px-6 h-14 flex items-center justify-between border-b border-[var(--color-border)]">
+      <header className="ec-header h-16 shrink-0 px-4 lg:px-6 flex items-center justify-between border-b border-[var(--color-border)]">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-[var(--radius-field)] bg-[var(--color-primary)] text-[var(--color-primary-content)] flex items-center justify-center border border-[var(--color-border-strong)]">
             <Zap className="w-4 h-4" aria-hidden="true" />

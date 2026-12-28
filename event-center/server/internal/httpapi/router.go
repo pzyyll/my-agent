@@ -64,10 +64,12 @@ func requestIDMiddleware() gin.HandlerFunc {
 		if id == "" {
 			id = uuid.NewString()
 		}
+		meta := requestMeta{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}
 		c.Set("request_id", id)
+		c.Set("request_meta", meta)
 		c.Header("X-Request-ID", id)
 		ctx := context.WithValue(c.Request.Context(), requestIDKey{}, id)
-		ctx = context.WithValue(ctx, requestMetaKey{}, requestMeta{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()})
+		ctx = context.WithValue(ctx, requestMetaKey{}, meta)
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
@@ -83,11 +85,25 @@ type requestMeta struct {
 type requestMetaKey struct{}
 
 func requestMetaFrom(ctx context.Context) requestMeta {
+	if g, ok := ctx.(interface{ Get(any) (any, bool) }); ok {
+		if v, ok := g.Get("request_meta"); ok {
+			if m, ok := v.(requestMeta); ok {
+				return m
+			}
+		}
+	}
 	v, _ := ctx.Value(requestMetaKey{}).(requestMeta)
 	return v
 }
 
 func requestIDFrom(ctx context.Context) string {
+	if g, ok := ctx.(interface{ Get(any) (any, bool) }); ok {
+		if v, ok := g.Get("request_id"); ok {
+			if s, ok := v.(string); ok {
+				return s
+			}
+		}
+	}
 	v, _ := ctx.Value(requestIDKey{}).(string)
 	return v
 }
