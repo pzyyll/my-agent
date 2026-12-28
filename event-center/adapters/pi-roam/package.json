@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check:plugin": "node --disable-warning=ExperimentalWarning node_modules/@earendil-works/pi-roam/dist/pi-roam.js plugin check .",
+    "check:plugin": "pi-roam plugin check .",
     "test:plugin": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"tests/*.test.ts\" && node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"tests/*.test.tsx\""
   },
   "peerDependencies": {
@@ -20,11 +20,6 @@
   },
   "dependencies": {
     "@event-center/sdk": "file:../../sdk/typescript"
-  },
-  "chord": {
-    "external": [
-      "@event-center/sdk"
-    ]
   },
   "exports": {
     "./contract": "./contract.ts"
