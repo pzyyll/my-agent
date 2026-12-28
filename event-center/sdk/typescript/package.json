@@ -6,7 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./agent-tools": "./src/agent-tools.ts",
-    "./pi-roam": "./src/pi-roam-adapter.ts"
+    "./pi-roam": "./src/pi-roam-adapter.ts",
+    "./generated": "./src/generated/index.ts",
+    "./generated/client": "./src/generated/client.gen.ts"
   },
   "scripts": {
     "generate": "openapi-ts -f openapi-ts.config.ts",
