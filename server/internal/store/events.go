@@ -132,3 +132,17 @@ func (s *Store) ListEvents(ctx context.Context, limit int, cursor, sourceID, eve
 	items, next := encodeNextCursor(out, limit, func(e EventRow) (time.Time, uuid.UUID) { return e.ReceivedAt, e.ID })
 	return items, next, nil
 }
+
+// DispatchEvent creates deliveries for eventID's matching active subscriptions in one transaction.
+func (s *Store) DispatchEvent(ctx context.Context, eventID uuid.UUID, maxAttempts int) ([]uuid.UUID, error) {
+	var created []uuid.UUID
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		ev, err := scanEvent(tx.QueryRow(ctx, `SELECT `+eventColumns+` FROM events WHERE id=$1`, eventID))
+		if err != nil {
+			return err
+		}
+		created, err = s.DispatchEventTx(ctx, tx, ev, maxAttempts)
+		return err
+	})
+	return created, err
+}
