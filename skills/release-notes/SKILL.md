@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Write user-facing release notes for a PR or release from the previous release tag to final code, with related commit hashes ranked by relevance. Use when asked to summarize a release or PR, draft release notes or a changelog entry, or explain what changed and what users must do since the previous release.
+description: Write concise English user-facing release notes for a PR or release from the previous release tag to final code, with related commit hashes ranked by relevance. Use when asked to summarize a release or PR, draft release notes or a changelog entry, or explain what changed and what users must do since the previous release.
 ---
 
 # Release Notes
@@ -61,6 +61,37 @@ Return only the Markdown body. Use these section headings in this order, and omi
 * **Short outcome name:** What was broken in the previous release and now works. (abc1234)
 
 Start each bullet with a short, bold, user-facing name followed by a colon. Keep the description concise and in one paragraph, then put the parenthesized hashes at the very end. Write the release notes and changelog entries in English, regardless of the language of the request, discussion, commits, or UI text.
+
+## 6. Editing a release-please pull request
+
+A release-please release PR is recognized by its body, not its title. If you rewrite the body and drop the structure below, release-please treats the PR as an ordinary pull request: merging it creates no release and no tag, and the next run re-proposes every unreleased commit as a new, higher version. Keep the wrapper exactly, and replace only the release notes between the version heading and the closing delimiter.
+
+```markdown
+:robot: I have created a release *beep* *boop*
+---
+
+
+## [1.2.3](https://github.com/owner/repo/compare/pkg-v1.2.2...pkg-v1.2.3) (2026-12-28)
+
+
+### Features
+
+* **Short outcome name:** What users can now do. (abc1234)
+
+---
+This PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).
+```
+
+Required, in this order:
+
+- The opening line `:robot: I have created a release *beep* *boop*`.
+- A `---` delimiter line, then a blank line.
+- The version heading copied from the existing body, starting with `##` and containing the `x.y.z` version. Do not reword, translate, or drop it.
+- The rewritten release notes.
+- A closing `---` delimiter line.
+- The closing line `This PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).`
+
+The changelog file in the repository is separate from the PR body and does not need this wrapper. After editing the PR body, confirm it still parses: both delimiter lines, the version heading, and both wrapper lines are present and unchanged.
 
 ## Final gate
 
