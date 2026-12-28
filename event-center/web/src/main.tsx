@@ -33,8 +33,8 @@ import { SourcesPage } from "./routes/sources/index.tsx";
 import { SubscriptionsPage } from "./routes/subscriptions.tsx";
 import "./styles/app.css";
 
-// Restore depth preference synchronously on boot.
-if (!getDepthEnabled()) setDepthEnabled(false);
+// Restore optional depth preference synchronously on boot (flat by default).
+setDepthEnabled(getDepthEnabled());
 
 function RootGate() {
   const { loading, gate } = useAuth();

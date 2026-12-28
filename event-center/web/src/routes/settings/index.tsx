@@ -89,7 +89,7 @@ export function SettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--color-border)]">
           <div className="text-xs">
             <div className="font-bold">Depth 立体质感</div>
-            <div className="text-[var(--color-muted)]">控制按钮、卡片与开关的微高光与阴影（--depth: {depth ? 1 : 0}）</div>
+            <div className="text-[var(--color-muted)]">默认扁平（--depth: 0）；开启后为按钮、卡片与输入框添加微高光与阴影（当前 --depth: {depth ? 1 : 0}）</div>
           </div>
           <ToggleSwitch checked={depth} onCheckedChange={handleToggleDepth} ariaLabel="切换 Depth 立体质感" />
         </div>

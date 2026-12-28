@@ -53,7 +53,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           return (
             <div
               key={t.id}
-              className="pointer-events-auto flex items-start gap-2.5 p-3 ec-card text-xs shadow-lg"
+              className="pointer-events-auto flex items-start gap-2.5 p-3 ec-card text-xs !border-[var(--color-border-strong)]"
             >
               <span className={`ec-badge ${badgeCls} !min-h-0 !p-1`}>
                 <Icon className="w-3.5 h-3.5" aria-hidden="true" />

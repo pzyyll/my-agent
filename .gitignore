@@ -205,3 +205,6 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Frontend source libraries (avoid matching Python's top-level lib/ ignore)
+!event-center/web/src/lib/

@@ -9,7 +9,7 @@
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
-  --depth: 1;
+  --depth: 0;
   --noise: 0;
 
   /* Exact DaisyUI bumblebee (light) and sunset (dark) OKLCH tokens */
@@ -50,11 +50,10 @@
   --color-code-bg: light-dark(oklch(34% 0.01 67.558), oklch(16% 0.018 237.69));
   --color-code-fg: light-dark(oklch(93% 0.004 48.717), oklch(85% 0.032 245.096));
 
-  --shadow-card: light-dark(0 1px 0 0 rgba(255, 255, 255, 0.9) inset, 0 1px 0 0 rgba(255, 255, 255, 0.05) inset),
-    light-dark(0 2px 6px -2px rgba(0, 0, 0, 0.05), 0 4px 12px -4px rgba(0, 0, 0, 0.35));
-  --shadow-btn: light-dark(0 1px 0 0 rgba(255, 255, 255, 0.45) inset, 0 1px 0 0 rgba(255, 255, 255, 0.14) inset),
-    light-dark(0 2px 0 0 rgba(0, 0, 0, 0.08), 0 2px 0 0 rgba(0, 0, 0, 0.35));
-  --shadow-control-inset: light-dark(0 1px 2px 0 rgba(0, 0, 0, 0.04) inset, 0 1px 2px 0 rgba(0, 0, 0, 0.28) inset);
+  /* Flat style by default (--depth: 0); enable opt-in elevation via [data-depth="1"]. */
+  --shadow-card: none;
+  --shadow-btn: none;
+  --shadow-control-inset: none;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -63,11 +62,13 @@
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
 }
-:root[data-depth="0"] {
-  --depth: 0;
-  --shadow-card: none;
-  --shadow-btn: none;
-  --shadow-control-inset: none;
+:root[data-depth="1"] {
+  --depth: 1;
+  --shadow-card: light-dark(0 1px 0 0 rgba(255, 255, 255, 0.9) inset, 0 1px 0 0 rgba(255, 255, 255, 0.05) inset),
+    light-dark(0 2px 6px -2px rgba(0, 0, 0, 0.05), 0 4px 12px -4px rgba(0, 0, 0, 0.35));
+  --shadow-btn: light-dark(0 1px 0 0 rgba(255, 255, 255, 0.45) inset, 0 1px 0 0 rgba(255, 255, 255, 0.14) inset),
+    light-dark(0 2px 0 0 rgba(0, 0, 0, 0.08), 0 2px 0 0 rgba(0, 0, 0, 0.35));
+  --shadow-control-inset: light-dark(0 1px 2px 0 rgba(0, 0, 0, 0.04) inset, 0 1px 2px 0 rgba(0, 0, 0, 0.28) inset);
 }
 
 .theme-icon-moon {
@@ -145,13 +146,10 @@ body {
     cursor: pointer;
     white-space: nowrap;
     box-shadow: var(--shadow-btn);
-    transition: transform 100ms ease, background-color 140ms ease, border-color 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease;
   }
   .ec-btn:hover:not(:disabled) {
     background-color: var(--color-surface-hover);
-  }
-  .ec-btn:active:not(:disabled) {
-    transform: translateY(1px);
   }
   .ec-btn:disabled {
     opacity: 0.48;
@@ -165,7 +163,7 @@ body {
   .ec-btn-primary {
     background-color: var(--color-primary);
     color: var(--color-primary-content);
-    border-color: color-mix(in oklab, var(--color-primary-content) 22%, var(--color-primary));
+    border-color: transparent;
   }
   .ec-btn-primary:hover:not(:disabled) {
     background-color: color-mix(in oklab, var(--color-primary) 92%, var(--color-primary-content));
@@ -173,17 +171,17 @@ body {
   .ec-btn-accent {
     background-color: var(--color-accent);
     color: var(--color-accent-content);
-    border-color: color-mix(in oklab, var(--color-accent-content) 15%, var(--color-accent));
+    border-color: transparent;
   }
   .ec-btn-neutral {
     background-color: var(--color-neutral);
     color: var(--color-neutral-content);
-    border-color: color-mix(in oklab, var(--color-neutral-content) 14%, var(--color-neutral));
+    border-color: transparent;
   }
   .ec-btn-error {
     background-color: var(--color-error);
     color: var(--color-error-content);
-    border-color: color-mix(in oklab, var(--color-error-content) 20%, var(--color-error));
+    border-color: transparent;
   }
   .ec-btn-ghost {
     background-color: transparent;
@@ -345,7 +343,6 @@ body {
     border-radius: 9999px;
     background-color: var(--color-base-100);
     border: var(--border) solid color-mix(in oklab, var(--color-base-content) 18%, transparent);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
     transform: translateX(0);
     transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -375,7 +372,7 @@ body {
   .ec-nav-item[data-active="true"] {
     background-color: var(--color-primary);
     color: var(--color-primary-content);
-    border-color: color-mix(in oklab, var(--color-primary-content) 20%, var(--color-primary));
+    border-color: transparent;
     font-weight: 700;
     box-shadow: var(--shadow-btn);
   }
