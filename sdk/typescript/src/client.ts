@@ -1,8 +1,12 @@
 // Minimal typed HTTP client for the Event Center V0.1 OpenAPI surface (fetch + Bearer API keys).
 export type EventCenterOptions = { baseUrl: string; apiKey?: string; fetch?: typeof fetch };
 export class EventCenterError extends Error {
-  constructor(readonly status: number, readonly problem: { title?: string; detail?: string; type?: string }, message?: string) {
+  readonly status: number;
+  readonly problem: { title?: string; detail?: string; type?: string };
+  constructor(status: number, problem: { title?: string; detail?: string; type?: string }, message?: string) {
     super(message ?? problem.detail ?? problem.title ?? `HTTP ${status}`);
+    this.status = status;
+    this.problem = problem;
   }
 }
 export class EventCenterClient {
@@ -39,6 +43,7 @@ export class EventCenterClient {
   patchSource(id: string, input: Record<string, unknown>) { return this.patch<any>(`/api/v1/sources/${encodeURIComponent(id)}`, input); }
   listSubscriptions(query = "") { return this.get<any>(`/api/v1/subscriptions${query}`); }
   createSubscription(input: Record<string, unknown>) { return this.post<any>("/api/v1/subscriptions", input); }
+  rotateWebhookSecret(id: string) { return this.post<any>(`/api/v1/sources/${encodeURIComponent(id)}/webhook/rotate-secret`, {}); }
   deleteSubscription(id: string) { return this.delete<void>(`/api/v1/subscriptions/${encodeURIComponent(id)}`); }
   listEvents(query = "") { return this.get<any>(`/api/v1/events${query}`); }
   claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal) {

@@ -12,5 +12,16 @@
   },
   "devDependencies": {
     "@earendil-works/pi-roam": "1.11.0"
+  },
+  "dependencies": {
+    "@event-center/sdk": "file:../../sdk/typescript"
+  },
+  "chord": {
+    "external": [
+      "@event-center/sdk"
+    ]
+  },
+  "exports": {
+    "./contract": "./contract.ts"
   }
 }

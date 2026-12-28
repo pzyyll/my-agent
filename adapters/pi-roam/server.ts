@@ -1,10 +1,14 @@
 // Event Center consumer on the Pi Roam server: long-poll claimed deliveries, place each as a plugin-author input in the
 // target session's main conversation (stable event id as request id), ACK only after Roam accepts placement, retry ACK
 // transport failures, and leave refused inputs unacknowledged (NACK) for redelivery/recovery.
-import { contribute, defineFacet, sleep } from "@earendil-works/pi-roam/v1";
+import { type Admit, type Admission, allow, contribute, defineFacet, deny, type PiRoamPrincipal, sleep } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
+import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from "./contract.ts";
 import { eventCenterPlugin } from "./plugin.ts";
+import { EventCenterClient, createAgentTools, createGitHubRegistrar } from "@event-center/sdk";
 
 type Delivery = {
   delivery_id: string;
@@ -85,7 +89,43 @@ async function ackWithRetry(cfg: Settings, item: Delivery, signal?: AbortSignal)
   }
 }
 
+const EventCenterSwitches = eventCenterPlugin.thingValue(EventCenterToolsKind, "switches", switchesValue(EVENT_CENTER_SWITCHES));
+const TOOL_ALLOW: Admission<Record<string, never>> = allow({});
+const TOOL_DENY: Admission<Record<string, never>> = deny("event-center: management tools are available only to a session's worker");
+const admitWorker: Admit<typeof EventCenterAdmin, PiRoamPrincipal> = (_params, principal, self) =>
+  self.derive([], () => (principal.kind === "worker" ? TOOL_ALLOW : TOOL_DENY));
+
+// Management tools use their own server-side credential. EVENT_CENTER_CONSUMER_KEY is never used as a fallback.
+function adminTools() {
+  const baseUrl = process.env.EVENT_CENTER_URL?.trim().replace(/\/+$/, "");
+  const adminKey = process.env.EVENT_CENTER_ADMIN_KEY?.trim();
+  if (!baseUrl || !adminKey) throw new Error("event-center: management tools are not authorized (set EVENT_CENTER_URL and EVENT_CENTER_ADMIN_KEY)");
+  const ghToken = process.env.EVENT_CENTER_GITHUB_TOKEN?.trim();
+  const registrar = ghToken
+    ? createGitHubRegistrar({ baseUrl: process.env.EVENT_CENTER_GITHUB_API_URL?.trim() || "https://api.github.com", token: ghToken })
+    : undefined;
+  const consumerId = process.env.EVENT_CENTER_CONSUMER_ID?.trim() || undefined;
+  return createAgentTools({ client: new EventCenterClient({ baseUrl, apiKey: adminKey }), registerGitHubWebhook: registrar, consumerId });
+}
+
 export default defineFacet((host) => {
+  serveToolSwitches(host, EventCenterToolsKind, EVENT_CENTER_SWITCHES, EventCenterSwitches);
+  host.serve(
+    EventCenterAdmin,
+    (_params, _principal, _admitted) => ({
+      listSources: async ({ query }: { query?: string }) => adminTools().events_list_sources(query ?? ""),
+      watchGithubRepository: async (args: any) => adminTools().events_watch_github_repository(args),
+      watchGithubReleases: async (args: any) => adminTools().events_watch_github_releases(args),
+      createWebhook: async (args: any) => adminTools().events_create_webhook(args),
+      listSubscriptions: async ({ query }: { query?: string }) => adminTools().events_list_subscriptions(query ?? ""),
+      subscribe: async (args: any) => adminTools().events_subscribe(args),
+      unsubscribe: async ({ subscription_id }: { subscription_id: string }) => adminTools().events_unsubscribe(subscription_id),
+      pause: async ({ source_id }: { source_id: string }) => adminTools().events_pause(source_id),
+      resume: async ({ source_id }: { source_id: string }) => adminTools().events_resume(source_id),
+      history: async ({ query }: { query?: string }) => adminTools().events_history(query ?? ""),
+    }),
+    { admit: admitWorker },
+  );
   contribute(host, eventCenterPlugin.id("consumer"), (routine) => {
     const runtime = routine.registry(ServerRuntime);
     routine.onLive(async (ctx) => {

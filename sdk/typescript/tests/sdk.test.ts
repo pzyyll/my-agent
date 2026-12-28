@@ -60,10 +60,11 @@ describe("Event Center SDK", () => {
   test("GitHub registration failure keeps a pending_repair state instead of a duplicate source", async () => {
     const created = { source: { id: "src-1" }, webhook: { url: "https://events.test/hooks/wh_1" }, webhook_secret: "sec" };
     const fakeClient: any = { async createSource() { return created; }, async listSources() { return { items: [] }; } };
-    const tools = createAgentTools({ client: fakeClient, registerGitHubWebhook: async () => { throw new Error("github 403"); } });
+    const tools = createAgentTools({ client: fakeClient, registerGitHubWebhook: { list: async () => [], register: async () => { throw new Error("RAW github 403 body"); } } });
     const result: any = await tools.events_watch_github_repository({ repository: "acme/repo", register: true });
     expect(result.created).toBe(true);
-    expect(result.pending_repair.reason).toContain("github 403");
+    expect(result.pending_repair.reason).not.toContain("RAW github 403 body");
+    expect(result.pending_repair.reason).toContain("registration_failed");
     expect(tools.pendingRepairs()).toHaveLength(1);
   });
 });

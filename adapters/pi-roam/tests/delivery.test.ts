@@ -2,7 +2,7 @@
 // real local session and worker, deliver events from a local Event Center HTTP endpoint via SessionControl.send, and
 // verify ACK-after-accept, retry of a lost ACK, stable-event-id dedup, and offline recovery.
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,13 +14,7 @@ import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 
-const PLUGIN = fileURLToPath(new URL("../", import.meta.url));
-// Load a copy of the plugin sources (without node_modules) as a repository of its own; this mirrors installing the
-// plugin folder into a Pi root while keeping its dev dependencies in the package's own node_modules.
-const ROOT = mkdtempSync(path.join(tmpdir(), "event-center-pi-plugin-"));
-for (const file of ["plugin.json", "plugin.ts", "server.ts", "package.json", "README.md"]) {
-  try { copyFileSync(path.join(PLUGIN, file), path.join(ROOT, file)); } catch {}
-}
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 type FakeDelivery = { delivery_id: string; lease_token: string; lease_expires_at: string; event: any; acked: boolean };
 const state = { deliveries: [] as FakeDelivery[], offline: false, ackFailures: 0, ackAttempts: new Map<string, number>() };
@@ -167,6 +161,5 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
     await t?.close(context);
     await new Promise<void>((resolve) => fake.close(() => resolve()));
     try { rmSync(dir, { recursive: true, force: true }); } catch {}
-    try { rmSync(ROOT, { recursive: true, force: true }); } catch {}
   }
 });

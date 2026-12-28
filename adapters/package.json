@@ -1,0 +1,7 @@
+{
+  "name": "@event-center/adapters",
+  "private": true,
+  "workspaces": [
+    "pi-roam"
+  ]
+}

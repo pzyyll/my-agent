@@ -3,7 +3,7 @@
   "name": "event.center",
   "version": "0.1.0",
   "title": "Event Center",
-  "description": "Consumes Event Center deliveries and delivers them to a Pi Roam session as plugin inputs.",
+  "description": "Consumes Event Center deliveries into Pi Roam and registers switchable management tools with a separate admin credential.",
   "icon": "forum",
   "requires": [
     "pi.harness",
