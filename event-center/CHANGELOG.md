@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/pzyyll/my-agent/compare/event-center-v0.6.0...event-center-v0.6.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **event-center:** span header and main full width for left-right alignment ([123365b](https://github.com/pzyyll/my-agent/commit/123365baaffe0c8fb44ae50d0e2b67137f368721))
+
 ## [0.6.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.5.0...event-center-v0.6.0) (2026-12-28)
 
 
