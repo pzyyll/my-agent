@@ -31,8 +31,9 @@ export function formatEventInput(event: ClaimedDelivery["event"]): string {
 }
 export function createPiRoamAdapter(options: PiRoamAdapterOptions): EventHandler {
   return async (event, _delivery, signal) => {
-    const session = options.route?.(event) ?? options.session;
-    if (!session) return; // unrouted event: treated as accepted by routing policy
+    const target = options.route ? options.route(event) : options.session;
+    const session = typeof target === "string" ? target.trim() : "";
+    if (session === "") throw new Error("event-center: no target Pi Roam session for event " + event.id);
     await options.control.sendInput({
       session, requestId: event.id, whenBusy: "followUp",
       author: { kind: "plugin", plugin: "event-center", name: "Event Center" },

@@ -173,7 +173,12 @@ func authMiddleware() gin.HandlerFunc {
 			return
 		}
 		scope, ok := scopeByRoute[c.Request.Method+" "+c.FullPath()]
-		if ok && !principal.Has(scope) {
+		if !ok {
+			writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "route is not mapped to a scope")
+			c.Abort()
+			return
+		}
+		if !principal.Has(scope) {
 			writeProblem(c, http.StatusForbidden, "forbidden", "Forbidden", "missing scope: "+scope)
 			c.Abort()
 			return
@@ -219,6 +224,9 @@ func registerRoutes(r *gin.Engine, srv *Server) {
 		ErrorHandler: func(c *gin.Context, err error, status int) {
 			writeProblem(c, status, "", "Request failed", err.Error())
 		},
+	})
+	r.NoRoute(func(c *gin.Context) {
+		writeProblem(c, http.StatusNotFound, "not_found", "Not Found", "route not found")
 	})
 }
 

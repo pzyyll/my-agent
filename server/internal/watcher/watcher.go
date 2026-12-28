@@ -154,22 +154,43 @@ func Eligible(r Release, includePrereleases bool) bool {
 	return includePrereleases || !r.Prerelease
 }
 
-// EventsFor compares fetched releases with the known eligible ids and returns new events plus the updated known set.
-func EventsFor(repo string, releases []Release, known []int64, includePrereleases bool, now time.Time) ([]NewEvent, []int64) {
-	knownSet := map[int64]bool{}
-	for _, id := range known {
-		knownSet[id] = true
+// EventsFor compares fetched releases with the known stable and known-prerelease id sets. A prerelease that was already
+// collected (include_prereleases=true) is still emitted once more when the same release id turns stable: promotions are
+// new github.release.published events. Prereleases ignored by configuration are not recorded, so a later promotion is
+// emitted as well. Multiple new releases are ordered oldest first.
+func EventsFor(repo string, releases []Release, knownStable, knownPrerelease []int64, includePrereleases bool, now time.Time) ([]NewEvent, []int64, []int64) {
+	stableSet := map[int64]bool{}
+	for _, id := range knownStable {
+		stableSet[id] = true
+	}
+	preSet := map[int64]bool{}
+	for _, id := range knownPrerelease {
+		if !stableSet[id] {
+			preSet[id] = true
+		}
 	}
 	var newly []Release
 	for _, r := range releases {
-		if !Eligible(r, includePrereleases) {
+		if r.Draft {
 			continue
 		}
-		if !knownSet[r.ID] {
+		if r.Prerelease {
+			if !includePrereleases {
+				continue // not recorded: if it later turns stable it will be emitted then
+			}
+			if !preSet[r.ID] && !stableSet[r.ID] {
+				newly = append(newly, r)
+				preSet[r.ID] = true
+			}
+			continue
+		}
+		// Stable release: unknown stable ids are new, including ids that were previously collected as prereleases.
+		if !stableSet[r.ID] {
 			newly = append(newly, r)
+			stableSet[r.ID] = true
+			delete(preSet, r.ID)
 		}
 	}
-	// oldest first so consumers see releases in publication order.
 	for i := 0; i < len(newly); i++ {
 		for j := i + 1; j < len(newly); j++ {
 			if releaseTime(newly[j]).Before(releaseTime(newly[i])) {
@@ -190,13 +211,18 @@ func EventsFor(repo string, releases []Release, known []int64, includePrerelease
 		}
 		out = append(out, NewEvent{ExternalID: fmt.Sprintf("release:%d", r.ID), Type: "github.release.published", Subject: r.TagName, Payload: payload, SourceURI: "https://github.com/" + repo, OccurredAt: occ})
 	}
-	for _, r := range releases {
-		if Eligible(r, includePrereleases) && !knownSet[r.ID] {
-			knownSet[r.ID] = true
-			known = append(known, r.ID)
+	// Rebuild both sets as fresh sorted slices so callers can persist them deterministically.
+	newStable := make([]int64, 0, len(stableSet))
+	for id := range stableSet {
+		newStable = append(newStable, id)
+	}
+	newPre := make([]int64, 0, len(preSet))
+	for id := range preSet {
+		if !stableSet[id] {
+			newPre = append(newPre, id)
 		}
 	}
-	return out, known
+	return out, newStable, newPre
 }
 
 func releaseTime(r Release) time.Time {
@@ -215,7 +241,7 @@ type Service struct {
 	Client  *Client
 	MaxWait time.Duration
 	// EmitEvents persists the new events and the updated watcher state in one transaction (the worker layer supplies it).
-	EmitEvents func(ctx context.Context, sourceID uuid.UUID, events []NewEvent, baseURI string, known []int64, etag *string, checkedAt, next time.Time) error
+	EmitEvents func(ctx context.Context, sourceID uuid.UUID, events []NewEvent, baseURI string, knownStable, knownPrerelease []int64, etag *string, checkedAt, next time.Time) error
 }
 
 // CheckResult summarizes one watcher poll.
@@ -245,17 +271,18 @@ func (svc *Service) CheckNow(ctx context.Context, sourceID uuid.UUID) (CheckResu
 				delay = time.Duration(w.IntervalSeconds) * time.Second
 			}
 			msg := err.Error()
-			_ = svc.Store.UpdateWatcherCheck(ctx, sourceID, w.KnownIDs, w.ETag, now, now.Add(delay), &msg)
+			_ = svc.Store.UpdateWatcherCheck(ctx, sourceID, w.KnownIDs, w.KnownPrereleaseIDs, w.ETag, now, now.Add(delay), &msg)
 			updated, _ := svc.Store.GetWatcher(ctx, sourceID)
 			return CheckResult{CheckedAt: now, Watcher: updated}, err
 		}
 		msg := err.Error()
-		_ = svc.Store.UpdateWatcherCheck(ctx, sourceID, w.KnownIDs, w.ETag, now, next, &msg)
+		_ = svc.Store.UpdateWatcherCheck(ctx, sourceID, w.KnownIDs, w.KnownPrereleaseIDs, w.ETag, now, next, &msg)
 		updated, _ := svc.Store.GetWatcher(ctx, sourceID)
 		return CheckResult{CheckedAt: now, Watcher: updated}, err
 	}
 	var events []NewEvent
 	known := w.KnownIDs
+	knownPre := w.KnownPrereleaseIDs
 	newETag := etag
 	if newETag == "" {
 		newETag = deref(w.ETag)
@@ -265,13 +292,13 @@ func (svc *Service) CheckNow(ctx context.Context, sourceID uuid.UUID) (CheckResu
 		etagPtr = &newETag
 	}
 	if releases != nil {
-		events, known = EventsFor(w.Config.Repository, releases, known, w.Config.IncludePrereleases, now)
+		events, known, knownPre = EventsFor(w.Config.Repository, releases, known, knownPre, w.Config.IncludePrereleases, now)
 	}
 	if svc.EmitEvents != nil {
-		if err := svc.EmitEvents(ctx, sourceID, events, "https://github.com/"+w.Config.Repository, known, etagPtr, now, next); err != nil {
+		if err := svc.EmitEvents(ctx, sourceID, events, "https://github.com/"+w.Config.Repository, known, knownPre, etagPtr, now, next); err != nil {
 			return CheckResult{}, err
 		}
-	} else if err := svc.Store.UpdateWatcherCheck(ctx, sourceID, known, etagPtr, now, next, nil); err != nil {
+	} else if err := svc.Store.UpdateWatcherCheck(ctx, sourceID, known, knownPre, etagPtr, now, next, nil); err != nil {
 		return CheckResult{}, err
 	}
 	updated, _ := svc.Store.GetWatcher(ctx, sourceID)
@@ -285,15 +312,23 @@ func deref(s *string) string {
 	return *s
 }
 
-// BaselineKnown filters releases eligible at creation time into the initial known id list.
-func BaselineKnown(releases []Release, includePrereleases bool) []int64 {
-	out := []int64{}
+// BaselineKnown filters releases at watcher creation: historical eligible stable ids are known stable, and when
+// include_prereleases is true historical prereleases are recorded as known prereleases so a later promotion still emits.
+func BaselineKnown(releases []Release, includePrereleases bool) (stable []int64, prerelease []int64) {
+	stable, prerelease = []int64{}, []int64{}
 	for _, r := range releases {
-		if Eligible(r, includePrereleases) {
-			out = append(out, r.ID)
+		if r.Draft {
+			continue
 		}
+		if r.Prerelease {
+			if includePrereleases {
+				prerelease = append(prerelease, r.ID)
+			}
+			continue
+		}
+		stable = append(stable, r.ID)
 	}
-	return out
+	return stable, prerelease
 }
 
 // SweepDue checks every active watcher whose next_check_at is due.

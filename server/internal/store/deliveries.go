@@ -192,45 +192,60 @@ func (s *Store) ListDeliveries(ctx context.Context, limit int, cursor, status, s
 	return items, next, nil
 }
 
-// AckDelivery acknowledges a leased delivery; same-token retries are idempotent.
+// AckDelivery acknowledges a leased delivery atomically: the row is locked, the consumer, lease token and expiry are
+// checked against the latest committed state, and the acknowledgement is written under the same lock. A retry with the
+// same token after acknowledgement succeeds idempotently.
 func (s *Store) AckDelivery(ctx context.Context, id, consumerID uuid.UUID, token string) (DeliveryRow, error) {
-	d, err := s.GetDelivery(ctx, id)
-	if err != nil {
-		return DeliveryRow{}, err
-	}
-	if d.ConsumerID != consumerID {
-		return DeliveryRow{}, fmt.Errorf("%w: wrong consumer", ErrNotFound)
-	}
-	if d.Status == "acknowledged" && d.LeaseToken != nil && *d.LeaseToken == token {
-		return d, nil
-	}
-	if d.Status != "leased" || d.LeaseToken == nil || *d.LeaseToken != token {
-		return DeliveryRow{}, fmt.Errorf("%w: lease token is not current", ErrLeaseConflict)
-	}
-	return scanDelivery(s.pool.QueryRow(ctx, `UPDATE deliveries SET status='acknowledged', acked_at=now(), lease_expires_at=NULL, updated_at=now() WHERE id=$1 AND status='leased' AND lease_token=$2 RETURNING `+deliveryColumns, id, token))
+	var out DeliveryRow
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		d, err := scanDelivery(tx.QueryRow(ctx, `SELECT `+deliveryColumns+` FROM deliveries WHERE id=$1 FOR UPDATE`, id))
+		if err != nil {
+			return err
+		}
+		if d.ConsumerID != consumerID {
+			return fmt.Errorf("%w: wrong consumer", ErrNotFound)
+		}
+		if d.Status == "acknowledged" && d.LeaseToken != nil && *d.LeaseToken == token {
+			out = d
+			return nil
+		}
+		if d.Status != "leased" || d.LeaseToken == nil || *d.LeaseToken != token || d.LeaseExpiresAt == nil || !d.LeaseExpiresAt.After(time.Now()) {
+			return fmt.Errorf("%w: lease token is not current or has expired", ErrLeaseConflict)
+		}
+		out, err = scanDelivery(tx.QueryRow(ctx, `UPDATE deliveries SET status='acknowledged', acked_at=now(), lease_expires_at=NULL, updated_at=now() WHERE id=$1 RETURNING `+deliveryColumns, id))
+		return err
+	})
+	return out, err
 }
 
-// NackDelivery releases a lease: retry after backoff, or dead letter when max attempts are reached.
+// NackDelivery releases a leased delivery atomically: the row is locked and the lease token and expiry are validated
+// before any transition, so a stale NACK can never overwrite a newer lease or acknowledgement.
 func (s *Store) NackDelivery(ctx context.Context, id, consumerID uuid.UUID, token, errText string, backoff func(attempt int) time.Duration) (DeliveryRow, error) {
-	d, err := s.GetDelivery(ctx, id)
-	if err != nil {
-		return DeliveryRow{}, err
-	}
-	if d.ConsumerID != consumerID {
-		return DeliveryRow{}, fmt.Errorf("%w: wrong consumer", ErrNotFound)
-	}
-	if d.Status != "leased" || d.LeaseToken == nil || *d.LeaseToken != token {
-		return DeliveryRow{}, fmt.Errorf("%w: lease token is not current", ErrLeaseConflict)
-	}
-	var lastErr *string
-	if errText != "" {
-		lastErr = &errText
-	}
-	if d.AttemptCount >= d.MaxAttempts {
-		return scanDelivery(s.pool.QueryRow(ctx, `UPDATE deliveries SET status='dead_letter', lease_token=NULL, lease_expires_at=NULL, last_error=$2, updated_at=now() WHERE id=$1 RETURNING `+deliveryColumns, id, lastErr))
-	}
-	next := time.Now().UTC().Add(backoff(d.AttemptCount))
-	return scanDelivery(s.pool.QueryRow(ctx, `UPDATE deliveries SET status='retry', lease_token=NULL, lease_expires_at=NULL, next_attempt_at=$2, last_error=$3, updated_at=now() WHERE id=$1 RETURNING `+deliveryColumns, id, next, lastErr))
+	var out DeliveryRow
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		d, err := scanDelivery(tx.QueryRow(ctx, `SELECT `+deliveryColumns+` FROM deliveries WHERE id=$1 FOR UPDATE`, id))
+		if err != nil {
+			return err
+		}
+		if d.ConsumerID != consumerID {
+			return fmt.Errorf("%w: wrong consumer", ErrNotFound)
+		}
+		if d.Status != "leased" || d.LeaseToken == nil || *d.LeaseToken != token || d.LeaseExpiresAt == nil || !d.LeaseExpiresAt.After(time.Now()) {
+			return fmt.Errorf("%w: lease token is not current or has expired", ErrLeaseConflict)
+		}
+		var lastErr *string
+		if errText != "" {
+			lastErr = &errText
+		}
+		if d.AttemptCount >= d.MaxAttempts {
+			out, err = scanDelivery(tx.QueryRow(ctx, `UPDATE deliveries SET status='dead_letter', lease_token=NULL, lease_expires_at=NULL, last_error=$2, updated_at=now() WHERE id=$1 RETURNING `+deliveryColumns, id, lastErr))
+			return err
+		}
+		next := time.Now().UTC().Add(backoff(d.AttemptCount))
+		out, err = scanDelivery(tx.QueryRow(ctx, `UPDATE deliveries SET status='retry', lease_token=NULL, lease_expires_at=NULL, next_attempt_at=$2, last_error=$3, updated_at=now() WHERE id=$1 RETURNING `+deliveryColumns, id, next, lastErr))
+		return err
+	})
+	return out, err
 }
 
 // ReplayDelivery resets a delivery to pending for manual reprocessing.

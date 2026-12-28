@@ -249,8 +249,9 @@ func (s *Store) SetWebhookExternalHookID(ctx context.Context, sourceID uuid.UUID
 type WatcherRow struct {
 	SourceID        uuid.UUID
 	IntervalSeconds int
-	Config          WatcherConfig
-	KnownIDs        []int64
+	Config              WatcherConfig
+	KnownIDs            []int64
+	KnownPrereleaseIDs  []int64
 	ETag            *string
 	LastCheckedAt   *time.Time
 	NextCheckAt     *time.Time
@@ -266,22 +267,26 @@ type WatcherConfig struct {
 }
 
 // CreateWatcher inserts the watcher of a watcher source.
-func (s *Store) CreateWatcher(ctx context.Context, sourceID uuid.UUID, interval int, cfg WatcherConfig, knownIDs []int64, nextCheck time.Time) (WatcherRow, error) {
+func (s *Store) CreateWatcher(ctx context.Context, sourceID uuid.UUID, interval int, cfg WatcherConfig, knownIDs, knownPrereleaseIDs []int64, nextCheck time.Time) (WatcherRow, error) {
 	if knownIDs == nil {
 		knownIDs = []int64{}
 	}
+	if knownPrereleaseIDs == nil {
+		knownPrereleaseIDs = []int64{}
+	}
 	cfgBytes, _ := json.Marshal(cfg)
 	knownBytes, _ := json.Marshal(knownIDs)
-	w := WatcherRow{SourceID: sourceID, IntervalSeconds: interval, Config: cfg, KnownIDs: knownIDs, NextCheckAt: &nextCheck}
-	err := s.pool.QueryRow(ctx, `INSERT INTO watchers(source_id,interval_seconds,config,known_ids,next_check_at) VALUES($1,$2,$3,$4,$5) RETURNING created_at, updated_at`,
-		sourceID, interval, cfgBytes, knownBytes, nextCheck).Scan(&w.CreatedAt, &w.UpdatedAt)
+	preBytes, _ := json.Marshal(knownPrereleaseIDs)
+	w := WatcherRow{SourceID: sourceID, IntervalSeconds: interval, Config: cfg, KnownIDs: knownIDs, KnownPrereleaseIDs: knownPrereleaseIDs, NextCheckAt: &nextCheck}
+	err := s.pool.QueryRow(ctx, `INSERT INTO watchers(source_id,interval_seconds,config,known_ids,known_prerelease_ids,next_check_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING created_at, updated_at`,
+		sourceID, interval, cfgBytes, knownBytes, preBytes, nextCheck).Scan(&w.CreatedAt, &w.UpdatedAt)
 	return w, err
 }
 
 func scanWatcher(row pgx.Row) (WatcherRow, error) {
 	var w WatcherRow
-	var cfg, known []byte
-	err := row.Scan(&w.SourceID, &w.IntervalSeconds, &cfg, &known, &w.ETag, &w.LastCheckedAt, &w.NextCheckAt, &w.LastError, &w.CreatedAt, &w.UpdatedAt)
+	var cfg, known, knownPre []byte
+	err := row.Scan(&w.SourceID, &w.IntervalSeconds, &cfg, &known, &knownPre, &w.ETag, &w.LastCheckedAt, &w.NextCheckAt, &w.LastError, &w.CreatedAt, &w.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WatcherRow{}, fmt.Errorf("%w: watcher", ErrNotFound)
 	}
@@ -290,13 +295,17 @@ func scanWatcher(row pgx.Row) (WatcherRow, error) {
 	}
 	_ = json.Unmarshal(cfg, &w.Config)
 	_ = json.Unmarshal(known, &w.KnownIDs)
+	_ = json.Unmarshal(knownPre, &w.KnownPrereleaseIDs)
 	if w.KnownIDs == nil {
 		w.KnownIDs = []int64{}
+	}
+	if w.KnownPrereleaseIDs == nil {
+		w.KnownPrereleaseIDs = []int64{}
 	}
 	return w, nil
 }
 
-const watcherColumns = `source_id,interval_seconds,config,known_ids,etag,last_checked_at,next_check_at,last_error,created_at,updated_at`
+const watcherColumns = `source_id,interval_seconds,config,known_ids,known_prerelease_ids,etag,last_checked_at,next_check_at,last_error,created_at,updated_at`
 
 // GetWatcher reads the watcher of source.
 func (s *Store) GetWatcher(ctx context.Context, sourceID uuid.UUID) (WatcherRow, error) {
@@ -316,7 +325,7 @@ func (s *Store) PatchWatcher(ctx context.Context, sourceID uuid.UUID, interval *
 		cur.Config.IncludePrereleases = *include
 	}
 	cfgBytes, _ := json.Marshal(cur.Config)
-	err = s.pool.QueryRow(ctx, `UPDATE watchers SET interval_seconds=$2, config=$3, updated_at=now() WHERE source_id=$1 RETURNING `+watcherColumns, sourceID, cur.IntervalSeconds, cfgBytes).Scan(&cur.SourceID, &cur.IntervalSeconds, &cfgBytes, &cur.KnownIDs, &cur.ETag, &cur.LastCheckedAt, &cur.NextCheckAt, &cur.LastError, &cur.CreatedAt, &cur.UpdatedAt)
+	err = s.pool.QueryRow(ctx, `UPDATE watchers SET interval_seconds=$2, config=$3, updated_at=now() WHERE source_id=$1 RETURNING `+watcherColumns, sourceID, cur.IntervalSeconds, cfgBytes).Scan(&cur.SourceID, &cur.IntervalSeconds, &cfgBytes, &cur.KnownIDs, &cur.KnownPrereleaseIDs, &cur.ETag, &cur.LastCheckedAt, &cur.NextCheckAt, &cur.LastError, &cur.CreatedAt, &cur.UpdatedAt)
 	if err != nil {
 		return WatcherRow{}, err
 	}
@@ -325,19 +334,23 @@ func (s *Store) PatchWatcher(ctx context.Context, sourceID uuid.UUID, interval *
 }
 
 // UpdateWatcherCheck stores the outcome of one poll.
-func (s *Store) UpdateWatcherCheck(ctx context.Context, sourceID uuid.UUID, knownIDs []int64, etag *string, checkedAt, nextCheck time.Time, lastError *string) error {
+func (s *Store) UpdateWatcherCheck(ctx context.Context, sourceID uuid.UUID, knownIDs, knownPrereleaseIDs []int64, etag *string, checkedAt, nextCheck time.Time, lastError *string) error {
 	if knownIDs == nil {
 		knownIDs = []int64{}
 	}
+	if knownPrereleaseIDs == nil {
+		knownPrereleaseIDs = []int64{}
+	}
 	knownBytes, _ := json.Marshal(knownIDs)
-	_, err := s.pool.Exec(ctx, `UPDATE watchers SET known_ids=$2, etag=$3, last_checked_at=$4, next_check_at=$5, last_error=$6, updated_at=now() WHERE source_id=$1`,
-		sourceID, knownBytes, etag, checkedAt, nextCheck, lastError)
+	preBytes, _ := json.Marshal(knownPrereleaseIDs)
+	_, err := s.pool.Exec(ctx, `UPDATE watchers SET known_ids=$2, known_prerelease_ids=$3, etag=$4, last_checked_at=$5, next_check_at=$6, last_error=$7, updated_at=now() WHERE source_id=$1`,
+		sourceID, knownBytes, preBytes, etag, checkedAt, nextCheck, lastError)
 	return err
 }
 
 // ListDueWatchers returns active watcher sources due at now.
 func (s *Store) ListDueWatchers(ctx context.Context, now time.Time, limit int) ([]WatcherRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT w.source_id,w.interval_seconds,w.config,w.known_ids,w.etag,w.last_checked_at,w.next_check_at,w.last_error,w.created_at,w.updated_at
+	rows, err := s.pool.Query(ctx, `SELECT w.source_id,w.interval_seconds,w.config,w.known_ids,w.known_prerelease_ids,w.etag,w.last_checked_at,w.next_check_at,w.last_error,w.created_at,w.updated_at
 		FROM watchers w JOIN sources s ON s.id=w.source_id
 		WHERE s.status='active' AND (w.next_check_at IS NULL OR w.next_check_at <= $1) ORDER BY w.next_check_at NULLS FIRST LIMIT $2`, now, limit)
 	if err != nil {
@@ -347,12 +360,13 @@ func (s *Store) ListDueWatchers(ctx context.Context, now time.Time, limit int) (
 	var out []WatcherRow
 	for rows.Next() {
 		var w WatcherRow
-		var cfg, known []byte
-		if err := rows.Scan(&w.SourceID, &w.IntervalSeconds, &cfg, &known, &w.ETag, &w.LastCheckedAt, &w.NextCheckAt, &w.LastError, &w.CreatedAt, &w.UpdatedAt); err != nil {
+		var cfg, known, knownPre []byte
+		if err := rows.Scan(&w.SourceID, &w.IntervalSeconds, &cfg, &known, &knownPre, &w.ETag, &w.LastCheckedAt, &w.NextCheckAt, &w.LastError, &w.CreatedAt, &w.UpdatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(cfg, &w.Config)
 		_ = json.Unmarshal(known, &w.KnownIDs)
+		_ = json.Unmarshal(knownPre, &w.KnownPrereleaseIDs)
 		out = append(out, w)
 	}
 	return out, rows.Err()

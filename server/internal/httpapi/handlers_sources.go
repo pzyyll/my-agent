@@ -136,19 +136,19 @@ func (s *Server) CreateSource(ctx context.Context, req gen.CreateSourceRequestOb
 		if err != nil {
 			return badRequest400("could not establish GitHub release baseline: " + err.Error()), nil
 		}
-		known := watcher.BaselineKnown(releases, include)
+		known, knownPre := watcher.BaselineKnown(releases, include)
 		row, err := s.store.CreateSource(ctx, store.CreateSourceParams{Name: name, Kind: kind, Provider: "github", ExternalID: repo, Metadata: metadata})
 		if err != nil {
 			return s.createSourceError(err), nil
 		}
 		now := time.Now().UTC()
-		wrow, err := s.store.CreateWatcher(ctx, row.ID, interval, store.WatcherConfig{Repository: repo, IncludePrereleases: include}, known, now.Add(time.Duration(interval)*time.Second))
+		wrow, err := s.store.CreateWatcher(ctx, row.ID, interval, store.WatcherConfig{Repository: repo, IncludePrereleases: include}, known, knownPre, now.Add(time.Duration(interval)*time.Second))
 		if err != nil {
 			_ = s.store.ArchiveSource(ctx, row.ID)
 			return nil, err
 		}
 		if etag != "" {
-			_ = s.store.UpdateWatcherCheck(ctx, row.ID, known, &etag, now, now.Add(time.Duration(interval)*time.Second), nil)
+			_ = s.store.UpdateWatcherCheck(ctx, row.ID, known, knownPre, &etag, now, now.Add(time.Duration(interval)*time.Second), nil)
 			if updated, err := s.store.GetWatcher(ctx, row.ID); err == nil {
 				wrow = updated
 			}

@@ -1,5 +1,6 @@
 [tools]
 go = "1.27.3"
+bun = "1.5.0"
 
 [tasks.generate]
 description = "Run all code generation"
@@ -25,9 +26,17 @@ run = "cd server && go test ./internal/... -count=1"
 description = "Run PostgreSQL integration tests (real containers)"
 run = "cd server && go test ./tests/integration -count=1"
 
+[tasks."test:sdk"]
+description = "Run the TypeScript SDK tests"
+run = "cd sdk/typescript && bun test"
+
+[tasks."test:adapter"]
+description = "Check the Pi Roam adapter plugin and run its host integration test"
+run = ["cd adapters/pi-roam && bun run check:plugin", "cd adapters/pi-roam && bun run test:plugin"]
+
 [tasks.test]
-description = "Run all server tests"
-run = "cd server && go test ./... -count=1"
+description = "Run all server, SDK and adapter tests"
+run = ["cd server && go test ./... -count=1", "mise run test:sdk", "mise run test:adapter"]
 
 [tasks."test:race"]
 description = "Run integration tests with the race detector"

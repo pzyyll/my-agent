@@ -55,7 +55,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	fakeGH = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/releases") {
+		if strings.HasPrefix(r.URL.Path, "/repos/") && strings.Contains(r.URL.Path, "/releases") {
 			if r.Header.Get("If-None-Match") == ghETag {
 				w.WriteHeader(http.StatusNotModified)
 				return

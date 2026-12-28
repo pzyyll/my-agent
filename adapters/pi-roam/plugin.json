@@ -1,0 +1,12 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "event.center",
+  "version": "0.1.0",
+  "title": "Event Center",
+  "description": "Consumes Event Center deliveries and delivers them to a Pi Roam session as plugin inputs.",
+  "icon": "forum",
+  "requires": [
+    "pi.harness",
+    "pi.sessions"
+  ]
+}

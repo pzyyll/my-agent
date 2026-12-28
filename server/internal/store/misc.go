@@ -11,6 +11,7 @@ import (
 
 // IdempotencyRecord is a stored management response keyed by Idempotency-Key.
 type IdempotencyRecord struct {
+	PrincipalID  uuid.UUID
 	Key          string
 	Method       string
 	Path         string
@@ -22,10 +23,10 @@ type IdempotencyRecord struct {
 }
 
 // GetIdempotency reads a stored record; ErrNotFound when absent.
-func (s *Store) GetIdempotency(ctx context.Context, key string) (IdempotencyRecord, error) {
+func (s *Store) GetIdempotency(ctx context.Context, principalID uuid.UUID, key string) (IdempotencyRecord, error) {
 	var r IdempotencyRecord
-	err := s.pool.QueryRow(ctx, `SELECT key,method,path,request_hash,status,content_type,response_body,created_at FROM idempotency_keys WHERE key=$1`, key).
-		Scan(&r.Key, &r.Method, &r.Path, &r.RequestHash, &r.Status, &r.ContentType, &r.ResponseBody, &r.CreatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT principal_id,key,method,path,request_hash,status,content_type,response_body,created_at FROM idempotency_keys WHERE principal_id=$1 AND key=$2`, principalID, key).
+		Scan(&r.PrincipalID, &r.Key, &r.Method, &r.Path, &r.RequestHash, &r.Status, &r.ContentType, &r.ResponseBody, &r.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return IdempotencyRecord{}, ErrNotFound
 	}
@@ -34,8 +35,8 @@ func (s *Store) GetIdempotency(ctx context.Context, key string) (IdempotencyReco
 
 // PutIdempotency stores a response record once per key.
 func (s *Store) PutIdempotency(ctx context.Context, r IdempotencyRecord) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO idempotency_keys(key,method,path,request_hash,status,content_type,response_body) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (key) DO NOTHING`,
-		r.Key, r.Method, r.Path, r.RequestHash, r.Status, r.ContentType, r.ResponseBody)
+	_, err := s.pool.Exec(ctx, `INSERT INTO idempotency_keys(principal_id,key,method,path,request_hash,status,content_type,response_body) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (principal_id,key) DO NOTHING`,
+		r.PrincipalID, r.Key, r.Method, r.Path, r.RequestHash, r.Status, r.ContentType, r.ResponseBody)
 	return err
 }
 

@@ -44,7 +44,7 @@ func New(ctx context.Context, cfg config.Config, log *zap.Logger) (*App, error) 
 	ws := &watcher.Service{Store: st, Client: watcher.NewClient(cfg.GitHubAPIBaseURL, cfg.GitHubToken)}
 	// Events produced by a watcher check are persisted and enqueued for dispatch in the same transaction.
 	var wm *worker.Manager
-	ws.EmitEvents = func(ctx context.Context, sourceID uuid.UUID, events []watcher.NewEvent, baseURI string, known []int64, etag *string, checkedAt, next time.Time) error {
+	ws.EmitEvents = func(ctx context.Context, sourceID uuid.UUID, events []watcher.NewEvent, baseURI string, known, knownPre []int64, etag *string, checkedAt, next time.Time) error {
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			return err
@@ -65,7 +65,7 @@ func New(ctx context.Context, cfg config.Config, log *zap.Logger) (*App, error) 
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
-		return st.UpdateWatcherCheck(ctx, sourceID, known, etag, checkedAt, next, nil)
+		return st.UpdateWatcherCheck(ctx, sourceID, known, knownPre, etag, checkedAt, next, nil)
 	}
 	wm, err = worker.New(ctx, pool, st, cfg, log, ws)
 	if err != nil {

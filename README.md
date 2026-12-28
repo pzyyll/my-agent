@@ -11,6 +11,26 @@ mise install
 mise run generate:api
 mise run lint
 mise run test
+mise run check   # generate + lint + all tests (server, SDK, adapter) + build
 ```
 
-Integration tests start a real PostgreSQL 18 container through Testcontainers and require a running Docker daemon.
+Integration tests start a real PostgreSQL 18 container through Testcontainers and require a running Docker daemon. The SDK tests run with `cd sdk/typescript && bun test`. The Pi Roam adapter test installs its package dependencies first (`cd adapters/pi-roam && bun install`).
+
+## Pi Roam adapter
+
+The native plugin in `adapters/pi-roam` installs into a Pi Roam plugins folder and long-polls Event Center deliveries. It places each event in the target session's main conversation as an untrusted plugin input (`author.kind = plugin`, `requestId = event.id`) and ACKs only after Pi Roam accepts it.
+
+Environment read on each poll:
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `EVENT_CENTER_URL` | yes | Event Center base URL |
+| `EVENT_CENTER_CONSUMER_KEY` | yes | Consumer API key |
+| `EVENT_CENTER_SESSION` | yes | Target Pi Roam session id |
+| `EVENT_CENTER_WAIT_SECONDS` | no | Long-poll wait (default 20) |
+| `EVENT_CENTER_LIMIT` | no | Claim batch size (default 10) |
+| `EVENT_CENTER_POLL_INTERVAL_MS` | no | Idle/reconnect poll interval (default 300) |
+
+## Deployment check
+
+`docker compose -f deploy/compose.yaml up -d --wait` starts PostgreSQL 18 and Event Center. Data persists across container restarts in the named PostgreSQL volume; `scripts/verify-persistence.mjs` runs the create/verify phases used in the restart check.

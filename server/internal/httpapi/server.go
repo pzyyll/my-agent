@@ -93,7 +93,7 @@ func (s *Server) webhookAPI(w store.WebhookRow) gen.WebhookConfig {
 }
 
 func watcherAPI(w store.WatcherRow) gen.WatcherStatus {
-	known := len(w.KnownIDs)
+	known := len(w.KnownIDs) + len(w.KnownPrereleaseIDs)
 	return gen.WatcherStatus{
 		SourceId: uid(w.SourceID), IntervalSeconds: w.IntervalSeconds,
 		Config: gen.WatcherConfig{Repository: w.Config.Repository, IntervalSeconds: w.IntervalSeconds, IncludePrereleases: w.Config.IncludePrereleases},

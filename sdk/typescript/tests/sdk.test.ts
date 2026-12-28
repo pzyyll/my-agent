@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { EventCenterClient, EventCenterError } from "../src/client.ts";
 import { EventConsumer, type ClaimedDelivery } from "../src/consumer.ts";
 import { createPiRoamAdapter, formatEventInput } from "../src/pi-roam-adapter.ts";
-import { createAgentTools } from "../src/agent-tools.ts";
+import { createAgentTools, createGitHubRegistrar } from "../src/agent-tools.ts";
 
 function makeEvent(id: string): ClaimedDelivery {
   return { delivery_id: "d-" + id, lease_token: "lease-" + id, lease_expires_at: "2030-01-01T00:00:00Z", event: { id, type: "github.issue.opened", source_id: "s1", external_id: "ext-" + id, subject: "issue/1", payload: { repository: "acme/repo", number: 1 }, occurred_at: "2026-01-01T00:00:00Z", received_at: "2026-01-01T00:00:01Z", cloudevent: {} } };
