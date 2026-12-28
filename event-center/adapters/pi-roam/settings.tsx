@@ -1,59 +1,26 @@
+// Global Event Center connection: the Event Center token is all the user provides for management and delivery. The
+// plugin provisions each session's consumer and keys automatically. The optional GitHub token selects the built-in
+// GitHub API route; without it the plugin uses the signed-in gh CLI (and the agent may use GitHub MCP tools).
 import { useEffect, useRef, useState } from "react";
-import {
-  ActionRow,
-  ErrorLine,
-  InputRow,
-  RowList,
-  RowNote,
-  useAction,
-  useHeld,
-  useMessages,
-  type PlainAccess,
-} from "@earendil-works/pi-roam/v1/web";
+import { ActionRow, ErrorLine, InputRow, RowList, RowNote, useAction, useHeld, useMessages, type PlainAccess } from "@earendil-works/pi-roam/v1/web";
 import { EventCenterSettings } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 type Settings = PlainAccess<typeof EventCenterSettings>;
 type Status = Awaited<ReturnType<Settings["read"]>>;
-type Slot = "admin" | "consumer" | "github";
-type Fields = Pick<Status, "baseUrl" | "consumerId" | "session">;
+type Slot = "token" | "github";
 type SecretDraft = Record<Slot, string>;
-
 const CREDENTIALS = [
-  {
-    slot: "consumer",
-    label: "consumerKey",
-    setAction: "setConsumer",
-    replaceAction: "replaceConsumer",
-    removeAction: "removeConsumer",
-  },
-  {
-    slot: "admin",
-    label: "admin",
-    setAction: "setAdmin",
-    replaceAction: "replaceAdmin",
-    removeAction: "removeAdmin",
-  },
-  {
-    slot: "github",
-    label: "githubToken",
-    setAction: "setGithub",
-    replaceAction: "replaceGithub",
-    removeAction: "removeGithub",
-  },
+  { slot: "token", label: "eventCenterToken", setAction: "setToken", replaceAction: "replaceToken", removeAction: "removeToken" },
+  { slot: "github", label: "githubToken", setAction: "setGithub", replaceAction: "replaceGithub", removeAction: "removeGithub" },
 ] as const;
-const EMPTY_SECRETS: SecretDraft = { admin: "", consumer: "", github: "" };
+const EMPTY_SECRETS: SecretDraft = { token: "", github: "" };
 
 export function SettingsPanel() {
   const { t } = useMessages(messages);
   const hold = useHeld(EventCenterSettings, {}, []);
   if (hold.kind === "loading") return null;
-  if (hold.kind !== "ready")
-    return (
-      <RowList>
-        <RowNote>{t("settingsOwner")}</RowNote>
-      </RowList>
-    );
+  if (hold.kind !== "ready") return <RowList><RowNote>{t("settingsOwner")}</RowNote></RowList>;
   return <Connection settings={hold.held.plain} />;
 }
 
@@ -63,47 +30,22 @@ function Connection({ settings }: { settings: Settings }) {
   const latest = useRef(action);
   latest.current = action;
   const [saved, setSaved] = useState<Status>();
-  const [draft, setDraft] = useState<Fields>({ baseUrl: "", consumerId: "", session: "" });
+  const [baseUrl, setBaseUrl] = useState("");
   const [secrets, setSecrets] = useState<SecretDraft>(EMPTY_SECRETS);
-
   useEffect(() => {
     let current = true;
-    void latest.current
-      .overlap(async (ctx) => settings.read({}, ctx))
-      .then((result) => {
-        if (!current || result.kind !== "done") return;
-        setSaved(result.value);
-        setDraft(result.value);
-      });
-    return () => {
-      current = false;
-    };
+    void latest.current.overlap(async (ctx) => settings.read({}, ctx)).then((result) => {
+      if (!current || result.kind !== "done") return;
+      setSaved(result.value); setBaseUrl(result.value.baseUrl);
+    });
+    return () => { current = false; };
   }, [settings]);
-
   if (!saved) return action.error ? <ErrorLine text={t("settingsError")} /> : null;
-
-  const dirty =
-    draft.baseUrl.trim() !== saved.baseUrl ||
-    draft.consumerId.trim() !== saved.consumerId ||
-    draft.session.trim() !== saved.session;
-  const hasKeys = saved.admin || saved.consumer;
-  const accept = (result: Status) => {
-    setSaved(result);
-    setDraft(result);
-    setSecrets(EMPTY_SECRETS);
-  };
+  const dirty = baseUrl.trim() !== saved.baseUrl;
+  const accept = (result: Status) => { setSaved(result); setBaseUrl(result.baseUrl); setSecrets(EMPTY_SECRETS); };
   const save = async () => {
     if (action.pending) return;
-    const result = await action.run(async (ctx) =>
-      settings.save(
-        {
-          baseUrl: draft.baseUrl.trim(),
-          consumerId: draft.consumerId.trim(),
-          session: draft.session.trim(),
-        },
-        ctx,
-      ),
-    );
+    const result = await action.run(async (ctx) => settings.save({ baseUrl: baseUrl.trim() }, ctx));
     if (result.kind === "done") accept(result.value);
   };
   const setSecret = async (slot: Slot) => {
@@ -118,36 +60,13 @@ function Connection({ settings }: { settings: Settings }) {
     const result = await action.run(async (ctx) => settings.removeSecret({ slot }, ctx));
     if (result.kind === "done") accept(result.value);
   };
-
   return (
     <RowList>
-      {saved.configured && hasKeys ? (
-        <RowNote>
-          {t("keysLocked")} {saved.baseUrl}
-        </RowNote>
-      ) : (
-        <InputRow
-          label={t("baseUrl")}
-          value={draft.baseUrl}
-          onChange={(baseUrl) => setDraft({ ...draft, baseUrl })}
-        />
+      {saved.configured && saved.token ? <RowNote>{t("tokenLocked")} {saved.baseUrl}</RowNote> : (
+        <InputRow label={t("baseUrl")} value={baseUrl} onChange={setBaseUrl} />
       )}
-      <InputRow
-        label={t("consumerId")}
-        value={draft.consumerId}
-        onChange={(consumerId) => setDraft({ ...draft, consumerId })}
-      />
-      <InputRow
-        label={t("receivingSession")}
-        value={draft.session}
-        onChange={(session) => setDraft({ ...draft, session })}
-      />
       <RowNote>{t("settingsHint")}</RowNote>
-      <ActionRow
-        label={t("saveSettings")}
-        disabled={action.pending || !draft.baseUrl.trim() || !dirty}
-        onChoose={() => void save()}
-      />
+      <ActionRow label={t("saveSettings")} disabled={action.pending || !baseUrl.trim() || !dirty} onChoose={() => void save()} />
       {saved.configured && !dirty && (
         <>
           <RowNote>{t("vaultNote")}</RowNote>
@@ -155,25 +74,9 @@ function Connection({ settings }: { settings: Settings }) {
             const present = saved[slot];
             return (
               <RowList key={slot}>
-                <InputRow
-                  secret
-                  label={t(label)}
-                  value={secrets[slot]}
-                  onChange={(value) => setSecrets((before) => ({ ...before, [slot]: value }))}
-                  onSubmit={() => void setSecret(slot)}
-                />
-                <ActionRow
-                  label={t(present ? replaceAction : setAction)}
-                  disabled={action.pending || !secrets[slot].trim()}
-                  onChoose={() => void setSecret(slot)}
-                />
-                {present && (
-                  <ActionRow
-                    label={t(removeAction)}
-                    disabled={action.pending}
-                    onChoose={() => void removeSecret(slot)}
-                  />
-                )}
+                <InputRow secret label={t(label)} value={secrets[slot]} onChange={(value) => setSecrets((before) => ({ ...before, [slot]: value }))} onSubmit={() => void setSecret(slot)} />
+                <ActionRow label={t(present ? replaceAction : setAction)} disabled={action.pending || !secrets[slot].trim()} onChoose={() => void setSecret(slot)} />
+                {present && <ActionRow label={t(removeAction)} disabled={action.pending} onChoose={() => void removeSecret(slot)} />}
               </RowList>
             );
           })}

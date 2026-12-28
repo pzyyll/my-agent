@@ -8,9 +8,9 @@ import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from ".
 
 const DESCRIPTION = "Event Center: subscribe agents to external GitHub and webhook events and manage local subscriptions.";
 const INSTRUCTIONS =
-  "Tools: watch_github_repository adds a GitHub webhook source (optionally registers the hook) and a subscription; " +
-  "watch_github_releases adds a release watcher and its subscription. Management calls use the server's separate " +
-  "EVENT_CENTER_ADMIN_KEY, never the delivery consumer key. Every tool can be switched off in native settings.";
+  "Tools: watch_github_repository sets up a GitHub webhook and this session's subscription in one call; " +
+  "watch_github_releases adds a release watcher and subscribes this session. The Event Center consumer and its " +
+  "delivery credentials are provisioned automatically for this session. Every tool can be switched off in native settings.";
 
 async function forward(method: string, args: Record<string, unknown>, context: any) {
   return answered(await chord(async (ctx: any) => {
@@ -32,17 +32,16 @@ export function eventCenterTools() {
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "watch_github_repository"),
-      description: "Watches a GitHub repository (owner/name): reuses or creates the Event Center webhook source, optionally registers a GitHub hook and records its id, and ensures the consumer subscription.",
+      description: "Watches a GitHub repository (owner/name) for new issues and pull requests. Automatically creates or reuses the Event Center source, registers or verifies the GitHub webhook, and subscribes this session to receive events. No ids or approvals are needed.",
       parameters: obj({
         repository: str({ min: 1 }),
         name: opt(str()),
         register: opt(bool()),
-        consumer_id: opt(str()),
         registerEvents: opt(arr(str())),
       }),
       structuredOutputSchema: unknown(),
       scope: "main",
-      execute: async (args, _api, context) => forward("watchGithubRepository", args, context),
+      execute: async (args, _api, context) => forward("watchGithubRepository", { ...args, register: args.register ?? true }, context),
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "watch_github_releases"),
@@ -52,7 +51,6 @@ export function eventCenterTools() {
         name: opt(str()),
         interval_seconds: opt(int({ min: 30, max: 86400 })),
         include_prereleases: opt(bool()),
-        consumer_id: opt(str()),
       }),
       structuredOutputSchema: unknown(),
       scope: "main",
@@ -77,11 +75,11 @@ export function eventCenterTools() {
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "subscribe"),
-      description: "Ensures an idempotent subscription for a consumer and source with an optional filter.",
-      parameters: obj({ consumer_id: str(), source_id: str(), filter: opt(unknown()) }),
+      description: "Subscribes this session to an Event Center source with an optional filter. The session's consumer is automatic.",
+      parameters: obj({ source_id: str(), filter: opt(unknown()) }),
       structuredOutputSchema: unknown(),
       scope: "main",
-      execute: async ({ consumer_id, source_id, filter }, _api, context) => forward("subscribe", { consumer_id, source_id, ...(filter === undefined ? {} : { filter }) }, context),
+      execute: async ({ source_id, filter }, _api, context) => forward("subscribe", { source_id, ...(filter === undefined ? {} : { filter }) }, context),
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "unsubscribe"),

@@ -19,7 +19,7 @@ import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { AgentConversation, AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { builtInPlugin, ids, owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore, type PagePerson, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { EventCenterGrants, EventCenterToolsKind } from "../contract.ts";
+import { EventCenterToolsKind } from "../contract.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SERVER_DIR = fileURLToPath(new URL("../../../server/", import.meta.url));
@@ -78,9 +78,7 @@ async function jsonBody(req: any): Promise<any> {
 test("real Go Event Center -> Pi test host: instruction creates subscription and signed webhook is delivered and ACKed", async () => {
   const tempRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "event-center-go-pi-")));
   const workspaceDir = path.join(tempRoot, "workspace");
-  const inboxDir = path.join(tempRoot, "inbox");
   mkdirSync(workspaceDir, { recursive: true });
-  mkdirSync(inboxDir, { recursive: true });
   const container = "ec-pi-e2e-" + randomUUID().slice(0, 8);
   const dbPort = await freePort();
   const apiPort = await freePort();
@@ -112,7 +110,6 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
   let goLogs = "";
   let t: TestServer | undefined;
   let h: Awaited<ReturnType<typeof testHarness>> | undefined;
-  let inbox: Awaited<ReturnType<typeof testHarness>> | undefined;
   let dockerStarted = false;
   try {
     execFileSync("docker", ["run", "--rm", "-d", "--name", container,
@@ -163,13 +160,8 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       try { const r = await fetch(baseUrl + "/readyz"); if (r.status === 200) return true; } catch {}
       return undefined;
     }, "Go server /readyz", 45000);
-    const consumer = await api("POST", "/api/v1/consumers", { name: "pi-e2e" });
-    const consumerKey = (await api("POST", `/api/v1/consumers/${consumer.id}/keys`, { name: "pi-delivery" })).key as string;
-
     process.env.EVENT_CENTER_URL = baseUrl;
     process.env.EVENT_CENTER_ADMIN_KEY = adminKey;
-    process.env.EVENT_CENTER_CONSUMER_ID = consumer.id;
-    process.env.EVENT_CENTER_CONSUMER_KEY = consumerKey;
     process.env.EVENT_CENTER_GITHUB_API_URL = ghUrl;
     process.env.EVENT_CENTER_GITHUB_TOKEN = "gh-e2e-token";
     process.env.EVENT_CENTER_WAIT_SECONDS = "0";
@@ -185,19 +177,6 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       plugins: [ROOT, builtInPlugin("mentions")],
       location: { machine: deviceId as never, folder: ids.folder(workspaceDir) },
     }, context);
-    // The management session (h) holds the approved tools; deliveries go to a separate isolated inbox session.
-    inbox = await testHarness(t, {
-      plugins: [ROOT, builtInPlugin("mentions")],
-      location: { machine: deviceId as never, folder: ids.folder(inboxDir) },
-    }, context);
-    process.env.EVENT_CENTER_SESSION = inbox.session;
-    // The trusted owner explicitly approves the management session, repository and the exact operations.
-    const ownerClient = await t.client(boss, context);
-    const grants = await ownerClient.get(EventCenterGrants, {}, context);
-    try {
-      await grants.approve({ session: h.session, repository: "acme/real", operations: ["watch_github_repository", "register_hook"] }, context);
-    } finally { grants.release(); }
-
     // 1) Instruction -> real tool -> real Go server creates source + subscription + local fake GitHub hook.
     const watchTool = agentTool(EventCenterToolsKind.name, "watch_github_repository");
     const code = `try { return await tools.${watchTool}({ repository: "acme/real", register: true }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`;
@@ -224,6 +203,8 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     const persistedSource = await api("GET", `/api/v1/sources/${watch.source.id}`);
     assert.equal(persistedSource.webhook.url, hook.config.url);
     assert.equal(persistedSource.source.metadata.github_hook_id, 9001);
+    const consumer = await api("GET", `/api/v1/consumers/${watch.subscription.consumer_id}`);
+    assert.equal(consumer.name, `pi-roam-${h!.session}`);
     const persistedSubs = await api("GET", `/api/v1/subscriptions?consumer_id=${consumer.id}&source_id=${watch.source.id}`);
     assert.equal(persistedSubs.items.length, 1);
     assert.ok(persistedSubs.items[0].filter.types.includes("github.pull_request.opened"));
@@ -256,17 +237,17 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
 
     // The event was placed in the real Pi session's main conversation with plugin author + untrusted framing.
     const main = await t.host.root(async (root) => {
-      const listed = await root.get(ThingsList, { workspace: inbox!.session, kind: AgentKind.name, from: "" });
+      const listed = await root.get(ThingsList, { workspace: h!.session, kind: AgentKind.name, from: "" });
       try {
         const w = await listed.list.watch(root);
         const row = w.value.rows.find((r) => r.from === null && r.kind === AgentKind.name)!;
         await w.stop();
-        const agent = await root.get(AgentKind.contract, { workspace: inbox!.session, thing: idOf(AgentKind, row)! });
+        const agent = await root.get(AgentKind.contract, { workspace: h!.session, thing: idOf(AgentKind, row)! });
         try { return (await until(agent.main, (v) => v !== null, context))!; } finally { agent.release(); }
       } finally { listed.release(); }
     }, context);
     const client = await t.client(boss, context);
-    const conv = await client.get(AgentConversation, { session: inbox.session as SessionId, conversation: main }, context);
+    const conv = await client.get(AgentConversation, { session: h.session as SessionId, conversation: main }, context);
     try {
       const inputText = await waitFor(async () => {
         const view = conv.view?.value as { entries?: Array<{ data?: any; model?: Array<{ role?: string; content?: unknown }> }> } | null | undefined;
@@ -283,7 +264,6 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       assert.match(inputText, /Real Go to Pi issue/);
     } finally { conv.release(); }
   } finally {
-    await inbox?.close(context).catch(() => {});
     await h?.close(context).catch(() => {});
     await t?.close(context).catch(() => {});
     if (goProcess) await waitExit(goProcess);

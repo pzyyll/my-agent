@@ -1,218 +1,205 @@
-import {
-  type Ctx,
-  type FacetHost,
-  type PiRoamPrincipal,
-  type Static,
-  method,
-  nul,
-  obj,
-  str,
-  union,
-  invalid,
-} from "@earendil-works/pi-roam/v1";
+// Global Event Center connection and automatic per-session delivery identities. The connection has one Event Center
+// token and an optional built-in GitHub token, both in Pi Vault. Generated consumer keys are also Vault-held; no key
+// ever enters a thing state read by a page or agent.
+import { type Ctx, type FacetHost, type PiRoamPrincipal, type Static, arr, method, nul, obj, str, union, invalid, query } from "@earendil-works/pi-roam/v1";
 import { admitOwner, OneThing, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { EventCenterClient } from "@event-center/sdk";
 import { EventCenterSettings, EventCenterSettingsKind } from "./contract.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 
 type Context = Ctx<PiRoamPrincipal>;
-type Slot = "admin" | "consumer" | "github";
-// The row exists only after the first save. Credential columns are opaque Vault tokens.
-const fields = {
-  baseUrl: str(),
-  session: str(),
-  consumerId: str(),
-  admin: str(),
-  consumer: str(),
-  github: str(),
-};
+type Slot = "token" | "github";
+const fields = { baseUrl: str(), session: str(), consumerId: str(), admin: str(), consumer: str(), github: str() };
 const Row = obj(fields);
 type Config = Static<typeof Row>;
-const Table = eventCenterPlugin.table("connection", {
-  version: 1,
-  columns: { id: str(), ...fields },
-  key: ["id"],
-});
+const Table = eventCenterPlugin.table("connection", { version: 1, columns: { id: str(), ...fields }, key: ["id"] });
 const Store = eventCenterPlugin.local("connection-store", {
-  version: 1,
-  params: {},
-  members: { read: method(obj({}), union([Row, nul()])), save: method(Row, nul()) },
+  version: 1, params: {}, members: { read: method(obj({}), union([Row, nul()])), save: method(Row, nul()) },
+});
+
+const ConsumerRow = obj({ session: str(), baseUrl: str(), consumerId: str(), token: str() });
+type SessionConsumer = Static<typeof ConsumerRow>;
+const SessionsTable = eventCenterPlugin.table("session-consumers", {
+  version: 1, columns: { session: str(), baseUrl: str(), consumerId: str(), token: str() }, key: ["session"],
+});
+const SessionStore = eventCenterPlugin.local("session-consumers", {
+  version: 1, params: {}, members: {
+    list: method(obj({}), arr(ConsumerRow)), get: method(obj({ session: str() }), union([ConsumerRow, nul()])),
+    put: method(ConsumerRow, nul()), remove: method(obj({ session: str() }), nul()),
+  },
 });
 
 function environment(): Config {
   const env = process.env;
   return {
-    baseUrl: env.EVENT_CENTER_URL?.trim().replace(/\/+$/, "") ?? "",
-    session: env.EVENT_CENTER_SESSION?.trim() ?? "",
-    consumerId: env.EVENT_CENTER_CONSUMER_ID?.trim() ?? "",
-    admin: env.EVENT_CENTER_ADMIN_KEY?.trim() ?? "",
-    consumer: env.EVENT_CENTER_CONSUMER_KEY?.trim() ?? "",
-    github: env.EVENT_CENTER_GITHUB_TOKEN?.trim() ?? "",
-  };
-}
-function view(row: Config | null) {
-  let { baseUrl, session, consumerId } = row ?? environment();
-  // An old environment URL may contain userinfo or a query. Never send it to the page.
-  if (!row && baseUrl) {
-    try {
-      baseUrl = endpoint(baseUrl);
-    } catch {
-      baseUrl = "";
-    }
-  }
-  return {
-    configured: !!row,
-    baseUrl,
-    session,
-    consumerId,
-    admin: !!row?.admin,
-    consumer: !!row?.consumer,
-    github: !!row?.github,
+    baseUrl: env.EVENT_CENTER_URL?.trim().replace(/\/+$/, "") ?? "", session: env.EVENT_CENTER_SESSION?.trim() ?? "",
+    consumerId: env.EVENT_CENTER_CONSUMER_ID?.trim() ?? "", admin: env.EVENT_CENTER_ADMIN_KEY?.trim() ?? "",
+    consumer: env.EVENT_CENTER_CONSUMER_KEY?.trim() ?? "", github: env.EVENT_CENTER_GITHUB_TOKEN?.trim() ?? "",
   };
 }
 function endpoint(value: string) {
   let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch {
-    throw invalid("args", "Enter an HTTPS origin");
-  }
+  try { url = new URL(value.trim()); } catch { throw invalid("args", "Enter an HTTPS origin"); }
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (
-    (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  ) {
+  if ((url.protocol !== "https:" && !(local && url.protocol === "http:")) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
     throw invalid("args", "Use an HTTPS origin without credentials, path, query or fragment");
   }
   return url.origin;
+}
+function view(row: Config | null) {
+  let baseUrl = row?.baseUrl ?? environment().baseUrl;
+  if (!row && baseUrl) { try { baseUrl = endpoint(baseUrl); } catch { baseUrl = ""; } }
+  return { configured: !!row, baseUrl, token: !!(row ? row.admin : environment().admin), github: !!(row ? row.github : environment().github) };
 }
 async function binding(ctx: Context) {
   const thing = (await ctx.get(OneThing, { kind: EventCenterSettingsKind.name })).thing.value;
   if (!thing) throw new Error("Event Center settings are not ready");
   return { thing, secrets: await ctx.get(Secrets, {}) };
 }
-
-export async function connection(ctx: Context, slots: Slot[] = []) {
-  const row = await (await ctx.get(Store, {})).read({}, ctx);
-  if (!row)
-    return {
-      ...environment(),
-      configured: false,
-      githubUrl: process.env.EVENT_CENTER_GITHUB_API_URL?.trim() || undefined,
-    };
-  const config = {
-    ...row,
-    configured: true,
-    admin: "",
-    consumer: "",
-    github: "",
-    githubUrl: undefined,
-  };
-  for (const slot of slots) {
-    if (!row[slot]) continue;
-    const { thing, secrets } = await binding(ctx);
-    config[slot] = await withSecret(
-      secrets,
-      { thing, token: row[slot] },
-      (bytes) => new TextDecoder().decode(bytes),
-      ctx,
-    );
-  }
-  return config;
+async function readSecret(ctx: Context, token: string): Promise<string> {
+  if (!token) return "";
+  const { thing, secrets } = await binding(ctx);
+  return withSecret(secrets, { thing, token }, (bytes) => new TextDecoder().decode(bytes), ctx);
+}
+async function putSecret(ctx: Context, value: string): Promise<string> {
+  const { thing, secrets } = await binding(ctx);
+  const bytes = new TextEncoder().encode(value);
+  try { return await secrets.put({ thing, value: bytes }, ctx); } finally { bytes.fill(0); }
+}
+async function replaceSecret(ctx: Context, token: string, value: string): Promise<void> {
+  const { thing, secrets } = await binding(ctx);
+  const bytes = new TextEncoder().encode(value);
+  try { await secrets.replace({ thing, token, value: bytes }, ctx); } finally { bytes.fill(0); }
+}
+async function removeSecret(ctx: Context, token: string): Promise<void> {
+  if (!token) return;
+  const { thing, secrets } = await binding(ctx);
+  await secrets.remove({ thing, token }, ctx);
 }
 
+export type SettingsService = ReturnType<typeof serveSettings>;
 export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => void) {
   thingServer(host, EventCenterSettingsKind, { implement: () => ({}) });
-  host.serve(
-    Store,
-    (_params, self) => {
-      const table = self.table(Table);
-      return {
-        read: (_args, ctx) =>
-          self.tx(async (tx) => {
-            const row = await tx.get(table, { id: "global" });
-            if (!row) return null;
-            const { id, ...config } = row;
-            return config;
-          }, ctx),
-        save: (row, ctx) =>
-          self.tx(async (tx) => {
-            tx.put(table, { id: "global", ...row });
-            return null;
-          }, ctx),
-      };
-    },
-    { untraced: true },
-  );
-  // Serialize edits across owner pages so two simultaneous writes cannot lose a Vault binding.
+  host.serve(Store, (_params, self) => {
+    const table = self.table(Table);
+    return {
+      read: (_args, ctx) => self.tx(async (tx) => { const row = await tx.get(table, { id: "global" }); if (!row) return null; const { id: _id, ...rest } = row; return rest; }, ctx),
+      save: (row, ctx) => self.tx(async (tx) => { tx.put(table, { id: "global", ...row }); return null; }, ctx),
+    };
+  }, { untraced: true });
+  host.serve(SessionStore, (_params, self) => {
+    const table = self.table(SessionsTable);
+    return {
+      list: async (_args, ctx) => { const rows = []; for await (const row of table.rows(query(SessionsTable), ctx)) rows.push(row); return rows; },
+      get: ({ session }, ctx) => self.tx(async (tx) => (await tx.get(table, { session })) ?? null, ctx),
+      put: (row, ctx) => self.tx(async (tx) => { tx.put(table, row); return null; }, ctx),
+      remove: ({ session }, ctx) => self.tx(async (tx) => { tx.delete(table, { session }); return null; }, ctx),
+    };
+  }, { untraced: true });
   let previous = Promise.resolve();
-  function edit<T>(fn: () => Promise<T>) {
-    const result = previous.then(fn);
-    previous = result.then(
-      () => {},
-      () => {},
-    );
-    return result;
+  function edit<T>(fn: () => Promise<T>) { const result = previous.then(fn); previous = result.then(() => {}, () => {}); return result; }
+  async function resetSessions(ctx: Context) {
+    const store = await ctx.get(SessionStore, {});
+    for (const row of await store.list({}, ctx)) await removeSecret(ctx, row.token).catch(() => {});
+    for (const row of await store.list({}, ctx)) await store.remove({ session: row.session }, ctx);
   }
-  host.serve(
-    EventCenterSettings,
-    (_params, _principal, _admitted, self) => {
-      const store = self.get(Store, {});
-      const update = (ctx: Context, slot: Slot, input?: string) =>
-        edit(async () => {
-          const row = await store.read({}, ctx);
-          if (!row) throw invalid("args", "Save the connection first");
-          const { thing, secrets } = await binding(ctx);
-          const token = row[slot];
-          if (input === undefined) {
-            await store.save({ ...row, [slot]: "" }, ctx);
-            changed();
-            if (token) await secrets.remove({ thing, token }, ctx);
-            return view({ ...row, [slot]: "" });
-          }
-          if (!/^[!-~]+$/.test(input.trim())) throw invalid("args", "Invalid credential");
-          const value = new TextEncoder().encode(input.trim());
-          try {
-            if (token) await secrets.replace({ thing, token, value }, ctx);
-            else {
-              const added = await secrets.put({ thing, value }, ctx);
-              await store.save({ ...row, [slot]: added }, ctx);
-            }
-          } finally {
-            value.fill(0);
-          }
-          changed();
-          return view(await store.read({}, ctx));
-        });
-      return {
-        read: async (_, ctx) => view(await store.read({}, ctx)),
-        save: (args, ctx) =>
-          edit(async () => {
-            const before = await store.read({}, ctx);
-            const baseUrl = endpoint(args.baseUrl);
-            if (before && before.baseUrl !== baseUrl && (before.admin || before.consumer))
-              throw invalid("args", "Remove Event Center keys before changing servers");
-            const row = {
-              admin: "",
-              consumer: "",
-              github: "",
-              ...before,
-              baseUrl,
-              consumerId: args.consumerId.trim(),
-              session: args.session.trim(),
-            };
-            await store.save(row, ctx);
-            changed();
-            return view(row);
-          }),
-        setSecret: ({ slot, value }, ctx) => update(ctx, slot, value),
-        removeSecret: ({ slot }, ctx) => update(ctx, slot),
-      };
-    },
-    { admit: admitOwner, untraced: true },
-  );
+  async function connection(ctx: Context, slots: Slot[] = []) {
+    const row = await (await ctx.get(Store, {})).read({}, ctx);
+    if (!row) return { ...environment(), configured: false, token: environment().admin, githubUrl: process.env.EVENT_CENTER_GITHUB_API_URL?.trim() || undefined };
+    const config = { baseUrl: row.baseUrl, admin: row.admin, github: row.github, consumer: "", consumerId: "", session: "", configured: true, githubUrl: process.env.EVENT_CENTER_GITHUB_API_URL?.trim() || undefined };
+    for (const slot of slots) {
+      const token = slot === "token" ? row.admin : row.github;
+      const value = await readSecret(ctx, token);
+      if (slot === "token") config.admin = value; else config.github = value;
+    }
+    return config;
+  }
+  const provisioning = new Map<string, Promise<{ consumerId: string; key: string }>>();
+  async function ensureConsumer(ctx: Context, session: string): Promise<{ consumerId: string; key: string }> {
+    const config = await connection(ctx, ["token"]);
+    if (!config.baseUrl || !config.admin) throw new Error("event-center: configure the Event Center URL and token in global settings first");
+    const cacheKey = `${config.baseUrl}|${session}`;
+    const old = provisioning.get(cacheKey); if (old) return old;
+    const work = (async () => {
+      const store = await ctx.get(SessionStore, {});
+      const cached = await store.get({ session }, ctx);
+      if (cached && cached.baseUrl === config.baseUrl) return { consumerId: cached.consumerId, key: await readSecret(ctx, cached.token) };
+      const client = new EventCenterClient({ baseUrl: config.baseUrl, apiKey: config.admin });
+      const name = `pi-roam-${session}`;
+      let consumer: any;
+      for (let cursor: string | undefined, seen = new Set<string>(); ; ) {
+        const page = await client.listConsumers(`?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        consumer = (page.items ?? []).find((item: any) => item.name === name);
+        if (consumer || !page.next_cursor || seen.has(page.next_cursor)) break;
+        seen.add(page.next_cursor); cursor = page.next_cursor;
+      }
+      if (!consumer) {
+        try { consumer = await client.createConsumer({ name }); }
+        catch (error: any) {
+          if (error?.status !== 409) throw error;
+          const page = await client.listConsumers("?limit=100");
+          consumer = (page.items ?? []).find((item: any) => item.name === name);
+        }
+      }
+      if (!consumer?.id || consumer.status === "disabled") throw new Error("event-center: this session's consumer is unavailable");
+      const created = await client.createConsumerKey(consumer.id, { name: "Pi Roam session" });
+      const key = created?.key;
+      if (typeof key !== "string" || !key) throw new Error("event-center: no consumer key returned");
+      const vaultToken = await putSecret(ctx, key);
+      await store.put({ session, baseUrl: config.baseUrl, consumerId: consumer.id, token: vaultToken }, ctx);
+      changed();
+      return { consumerId: consumer.id, key };
+    })();
+    provisioning.set(cacheKey, work);
+    try { return await work; } finally { provisioning.delete(cacheKey); }
+  }
+  async function listConsumers(ctx: Context) {
+    const config = await connection(ctx, []);
+    if (!config.baseUrl || !(config.admin || (config as any).consumer)) return [];
+    const out: { session: string; consumerId: string; key: string; baseUrl: string }[] = [];
+    for (const row of await (await ctx.get(SessionStore, {})).list({}, ctx)) {
+      if (row.baseUrl !== config.baseUrl) continue;
+      out.push({ session: row.session, consumerId: row.consumerId, key: await readSecret(ctx, row.token), baseUrl: row.baseUrl });
+    }
+    return out;
+  }
+  host.serve(EventCenterSettings, (_params, _principal, _admitted, self) => {
+    const store = self.get(Store, {});
+    const update = (ctx: Context, slot: Slot, input?: string) => edit(async () => {
+      const row = await store.read({}, ctx);
+      if (!row) throw invalid("args", "Save the Event Center URL first");
+      const column = slot === "token" ? "admin" : "github";
+      const token = row[column];
+      if (input === undefined) {
+        await store.save({ ...row, [column]: "" }, ctx);
+        if (slot === "token") await resetSessions(ctx);
+        changed();
+        await removeSecret(ctx, token);
+        return view({ ...row, [column]: "" });
+      }
+      if (!/^[!-~]+$/.test(input.trim())) throw invalid("args", "Invalid credential");
+      if (token) await replaceSecret(ctx, token, input.trim());
+      else await store.save({ ...row, [column]: await putSecret(ctx, input.trim()) }, ctx);
+      if (slot === "token") await resetSessions(ctx);
+      changed();
+      return view(await store.read({}, ctx));
+    });
+    return {
+      read: async (_, ctx) => view(await store.read({}, ctx)),
+      save: (args, ctx) => edit(async () => {
+        const before = await store.read({}, ctx);
+        const baseUrl = endpoint(args.baseUrl);
+        if (before && before.baseUrl !== baseUrl && before.admin) throw invalid("args", "Remove the Event Center token before changing servers");
+        const row = { admin: "", consumer: "", github: "", ...before, baseUrl, session: "", consumerId: "" };
+        await store.save(row, ctx);
+        if (before && before.baseUrl !== baseUrl) await resetSessions(ctx);
+        changed();
+        return view(row);
+      }),
+      setSecret: ({ slot, value }, ctx) => update(ctx, slot, value),
+      removeSecret: ({ slot }, ctx) => update(ctx, slot),
+    };
+  }, { admit: admitOwner, untraced: true });
+  return { connection, ensureConsumer, listConsumers };
 }

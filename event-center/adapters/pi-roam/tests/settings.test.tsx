@@ -9,106 +9,62 @@ import { SettingsPanel } from "../settings.tsx";
 import webFacet from "../web.tsx";
 
 async function openSettings(owner = true) {
-  let state = {
-    configured: false,
-    baseUrl: "",
-    consumerId: "",
-    session: "",
-    admin: false,
-    consumer: false,
-    github: false,
-  };
+  let state = { configured: false, baseUrl: "", token: false, github: false };
   const secrets = new Map<string, string>();
-  const page = await pageStandIns(
-    {
-      facets: [{ name: "event.center", facet: webFacet }],
-      builtIns: ["things", "preferences"],
-      serve: [
-        {
-          serve(host) {
-            host.serve(
-              EventCenterSettings,
-              () => ({
-                read: async () => state,
-                save: async (fields) => (state = { ...state, ...fields, configured: true }),
-                setSecret: async ({ slot, value }) => {
-                  secrets.set(slot, value);
-                  return (state = { ...state, [slot]: true });
-                },
-                removeSecret: async ({ slot }) => {
-                  secrets.delete(slot);
-                  return (state = { ...state, [slot]: false });
-                },
-              }),
-              {
-                admit: (_params, _caller, self) =>
-                  self.derive([], () => (owner ? allow({}) : deny("Owner only"))),
-              },
-            );
-          },
-        },
-      ],
-    },
-    context,
-  );
+  const page = await pageStandIns({
+    facets: [{ name: "event.center", facet: webFacet }], builtIns: ["things", "preferences"],
+    serve: [{ serve(host) { host.serve(EventCenterSettings, () => ({
+      read: async () => state,
+      save: async ({ baseUrl }: { baseUrl: string }) => (state = { ...state, baseUrl, configured: true }),
+      setSecret: async ({ slot, value }: { slot: "token" | "github"; value: string }) => { secrets.set(slot, value); return state = { ...state, [slot]: true }; },
+      removeSecret: async ({ slot }: { slot: "token" | "github" }) => { secrets.delete(slot); return state = { ...state, [slot]: false }; },
+    }), { admit: (_p: any, _caller: any, self: any) => self.derive([], () => owner ? allow({}) : deny("Owner only")) }); } }],
+  }, context);
   page.render(createElement(SettingsPanel));
   return { page, secrets, state: () => state };
 }
 
-test("owner saves a base URL without a consumer ID or receiving session before adding credentials", async (t) => {
-  const { page, state } = await openSettings();
-  t.after(() => page.close(context));
-  const url = await page.screen.findByLabelText("Base URL");
+test("owner saves only the URL and sees only token fields", async (t) => {
+  const { page, state } = await openSettings(); t.after(() => page.close(context));
+  const url = await page.screen.findByLabelText("Event Center URL");
   assert.equal(document.querySelector('input[type="password"]'), null);
   fireEvent.change(url, { target: { value: "https://events.example.org" } });
   await page.user.click(page.screen.getByText("Save settings"));
-  await page.screen.findByLabelText("Admin key");
+  await page.screen.findByLabelText("Event Center token");
+  await page.screen.findByLabelText("GitHub token (optional)");
+  assert.equal(document.querySelector('input[placeholder*="Session"]'), null);
+  assert.equal(document.body.textContent?.includes("Owner approvals"), false);
   assert.equal(state().baseUrl, "https://events.example.org");
-  assert.equal(state().consumerId, "");
-  assert.equal(state().session, "");
   assert.deepEqual(page.errors, []);
 });
 
-test("only the owner sees the connection form", async (t) => {
-  const { page } = await openSettings(false);
-  t.after(() => page.close(context));
-  await page.screen.findByText(/Only the owner/);
-  assert.equal(document.querySelector("input"), null);
+test("only the owner sees the form", async (t) => {
+  const { page } = await openSettings(false); t.after(() => page.close(context));
+  await page.screen.findByText(/Only the owner/); assert.equal(document.querySelector("input"), null);
 });
 
-test("owner sets, replaces and removes each masked credential independently without echo", async (t) => {
-  const { page, secrets } = await openSettings();
-  t.after(() => page.close(context));
-  fireEvent.change(await page.screen.findByLabelText("Base URL"), {
-    target: { value: "https://events.example.org" },
-  });
+test("owner sets, replaces and removes the Event Center and GitHub tokens without echo", async (t) => {
+  const { page, secrets } = await openSettings(); t.after(() => page.close(context));
+  fireEvent.change(await page.screen.findByLabelText("Event Center URL"), { target: { value: "https://events.example.org" } });
   await page.user.click(page.screen.getByText("Save settings"));
-  const slots = [
-    ["github", "GitHub token"],
-    ["admin", "Admin key"],
-    ["consumer", "Consumer key"],
-  ] as const;
-  for (const [slot, label] of slots) {
+  for (const [slot, label, actionLabel] of [["token", "Event Center token", "Event Center token"], ["github", "GitHub token (optional)", "GitHub token"]] as const) {
     for (const verb of ["Set", "Replace"]) {
-      const input = (await page.screen.findByLabelText(label)) as HTMLInputElement;
-      assert.equal(input.type, "password");
-      assert.equal(input.value, "");
+      const input = await page.screen.findByLabelText(label) as HTMLInputElement;
+      assert.equal(input.type, "password"); assert.equal(input.value, "");
       const value = `${slot}-${verb}-private`;
       fireEvent.change(input, { target: { value } });
-      await page.user.click(page.screen.getByText(`${verb} ${label}`));
-      await page.screen.findByText(`Remove ${label}`);
+      await page.user.click(page.screen.getByText(`${verb} ${actionLabel}`));
+      await page.screen.findByText(`Remove ${actionLabel}`);
       assert.equal(secrets.get(slot), value);
       assert.equal((page.screen.getByLabelText(label) as HTMLInputElement).value, "");
       assert.ok(!document.body.innerHTML.includes(value));
     }
-    assert.equal(!!page.screen.queryByLabelText("Base URL"), slot === "github");
+    if (slot === "token") assert.equal(!!page.screen.queryByLabelText("Event Center URL"), false);
   }
-  assert.equal(secrets.size, 3);
-  for (const [slot, label] of slots) {
-    await page.user.click(page.screen.getByText(`Remove ${label}`));
-    await page.screen.findByText(`Set ${label}`);
-    assert.equal(secrets.has(slot), false);
-    assert.equal(!!page.screen.queryByLabelText("Base URL"), slot === "consumer");
+  for (const [slot, label, actionLabel] of [["github", "GitHub token (optional)", "GitHub token"], ["token", "Event Center token", "Event Center token"]] as const) {
+    await page.user.click(page.screen.getByText(`Remove ${actionLabel}`));
+    await page.screen.findByText(`Set ${actionLabel}`); assert.equal(secrets.has(slot), false);
   }
+  assert.ok(page.screen.queryByLabelText("Event Center URL"));
   assert.deepEqual(page.errors, []);
 });

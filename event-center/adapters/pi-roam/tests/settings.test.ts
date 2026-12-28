@@ -1,105 +1,50 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { owner, person, testServer, type TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { EventCenterSettings, EventCenterGrants } from "../contract.ts";
+import { EventCenterSettings } from "../contract.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const session = "01a2bbef-b404-7020-a45d-c64352a404ad";
-async function settings(host: TestServer) {
+const baseUrl = "http://127.0.0.1:18085";
+async function ownerSettings(host: TestServer) {
   const client = await host.client(await owner(host, ctx), ctx);
   return client.get(EventCenterSettings, {}, ctx);
 }
+const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+  const file = join(dir, name); return statSync(file).isDirectory() ? files(file) : [file];
+});
 
-test("global Vault credentials survive restart, reconnect on replacement and never fall back after removal", async () => {
-  const seen: string[] = [];
-  const server = createServer((req) => {
-    seen.push(req.headers.authorization ?? "");
-    // Leave the long poll open. Changing settings must cancel it immediately.
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  const baseUrl = `http://127.0.0.1:${address.port}`;
-  const waitFor = async (key: string) => {
-    for (let i = 0; i < 100 && !seen.includes(`Bearer ${key}`); i++)
-      await new Promise((r) => setTimeout(r, 50));
-    assert.ok(seen.includes(`Bearer ${key}`), "expected a claim with the selected key");
-  };
-  process.env.EVENT_CENTER_CONSUMER_KEY = "legacy-env";
-  process.env.EVENT_CENTER_URL = baseUrl;
-  delete process.env.EVENT_CENTER_SESSION;
+test("one connection config stores the Event Center and optional GitHub tokens in Vault and survives restart", async () => {
+  delete process.env.EVENT_CENTER_URL; delete process.env.EVENT_CENTER_ADMIN_KEY; delete process.env.EVENT_CENTER_GITHUB_TOKEN;
   let host: TestServer | undefined;
   try {
     host = await testServer({ plugins: [root], leaveOut: ["ssh"] }, ctx);
-    let api = await settings(host);
-    assert.equal((await api.read({}, ctx)).configured, false);
-    const config = { baseUrl, consumerId: "test-consumer", session };
-    await assert.rejects(api.save({ ...config, baseUrl: "http://example.org" }, ctx));
-    await assert.rejects(api.save({ ...config, baseUrl: "https://example.org/?key=invalid" }, ctx));
-    await api.save(config, ctx);
-    process.env.EVENT_CENTER_SESSION = session;
-    for (const slot of ["admin", "github", "consumer"] as const) {
-      const view = await api.setSecret({ slot, value: `private-${slot}` }, ctx);
-      assert.equal(view[slot], true);
-      assert.ok(!JSON.stringify(view).includes("private-"));
-    }
-    await waitFor("private-consumer");
-    const files = (dir: string): string[] =>
-      readdirSync(dir).flatMap((name) => {
-        const file = join(dir, name);
-        return statSync(file).isDirectory() ? files(file) : [file];
-      });
+    let api = await ownerSettings(host);
+    assert.deepEqual(await api.read({}, ctx), { configured: false, baseUrl: "", token: false, github: false });
+    await assert.rejects(api.save({ baseUrl: "http://example.org" }, ctx));
+    await assert.rejects(api.save({ baseUrl: "ftp://example.org" }, ctx));
+    assert.equal((await api.save({ baseUrl }, ctx)).configured, true);
+    assert.equal((await api.setSecret({ slot: "token", value: "event-secret" }, ctx)).token, true);
+    assert.equal((await api.setSecret({ slot: "github", value: "github-secret" }, ctx)).github, true);
+    assert.equal((await api.setSecret({ slot: "token", value: "event-rotated" }, ctx)).token, true);
+    await assert.rejects(api.save({ baseUrl: "https://other.example" }, ctx), /Remove the Event Center token/);
+    let read = await api.read({}, ctx);
+    assert.equal(read.token && read.github && read.configured, true);
+    assert.ok(!JSON.stringify(read).includes("secret"));
     for (const file of files(host.dataDir)) {
-      const content = readFileSync(file);
-      for (const value of ["private-admin", "private-consumer", "private-github"]) {
-        assert.equal(
-          content.includes(Buffer.from(value)),
-          false,
-          "plaintext credential absent from persisted files",
-        );
-      }
+      const data = readFileSync(file);
+      for (const secret of ["event-secret", "event-rotated", "github-secret"]) assert.equal(data.includes(Buffer.from(secret)), false);
     }
     const guest = await host.client(await person(host, { name: "Guest" }, ctx), ctx);
     await assert.rejects(async () => (await guest.get(EventCenterSettings, {}, ctx)).read({}, ctx));
-    await assert.rejects(api.save({ ...config, baseUrl: "https://example.org" }, ctx));
-    await api.setSecret({ slot: "consumer", value: "replaced" }, ctx);
-    await waitFor("replaced");
+    api.release(); host = await host.restart(ctx); api = await ownerSettings(host);
+    assert.deepEqual(await api.read({}, ctx), { configured: true, baseUrl, token: true, github: true });
+    assert.equal((await api.removeSecret({ slot: "github" }, ctx)).github, false);
+    assert.equal((await api.removeSecret({ slot: "token" }, ctx)).token, false);
+    assert.equal((await api.save({ baseUrl: "https://other.example" }, ctx)).baseUrl, "https://other.example");
     api.release();
-    seen.length = 0;
-    host = await host.restart(ctx);
-    api = await settings(host);
-    assert.deepEqual(
-      { ...(await api.read({}, ctx)) },
-      { ...config, configured: true, admin: true, consumer: true, github: true },
-    );
-
-    await waitFor("replaced");
-    const grants = await (
-      await host.client(await owner(host, ctx), ctx)
-    ).get(EventCenterGrants, {}, ctx);
-    await assert.rejects(
-      grants.approve({ session: session as never, repository: "*", operations: ["history"] }, ctx),
-    );
-    grants.release();
-    assert.equal((await api.removeSecret({ slot: "consumer" }, ctx)).consumer, false);
-    const afterRemove = seen.length;
-    await new Promise((r) => setTimeout(r, 700));
-    assert.equal(seen.length, afterRemove, "no claim starts after removing the consumer key");
-    for (const slot of ["admin", "github"] as const)
-      assert.equal((await api.removeSecret({ slot }, ctx))[slot], false);
-    assert.ok(!seen.includes("Bearer legacy-env"));
-    api.release();
-  } finally {
-    server.closeAllConnections();
-    server.close();
-    await host?.close(ctx);
-    delete process.env.EVENT_CENTER_CONSUMER_KEY;
-    delete process.env.EVENT_CENTER_URL;
-    delete process.env.EVENT_CENTER_SESSION;
-  }
+  } finally { await host?.close(ctx); }
 });

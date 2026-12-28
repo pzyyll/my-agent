@@ -35,6 +35,9 @@ export class EventCenterClient {
   patch<T>(path: string, body?: unknown, init?: RequestInit) { return this.request<T>("PATCH", path, body, init); }
   delete<T>(path: string, init?: RequestInit) { return this.request<T>("DELETE", path, undefined, init); }
 
+  listConsumers(query = "") { return this.get<any>(`/api/v1/consumers${query}`); }
+  createConsumer(input: { name: string }) { return this.post<any>("/api/v1/consumers", input); }
+  createConsumerKey(id: string, input: { name: string }) { return this.post<any>(`/api/v1/consumers/${encodeURIComponent(id)}/keys`, input); }
   listSources(query = "") { return this.get<any>(`/api/v1/sources${query}`); }
   createSource(input: Record<string, unknown>, idempotencyKey?: string) {
     return this.request<any>("POST", "/api/v1/sources", input, idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {});

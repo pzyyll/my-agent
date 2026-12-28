@@ -115,7 +115,7 @@ class ToolStateError extends Error {
   }
 }
 
-const SAFE_REASONS = new Set(["registrar_not_configured", "webhook_url_missing", "hook_id_missing", "hook_list_invalid", "register_events_invalid"]);
+const SAFE_REASONS = new Set(["registrar_not_configured", "webhook_url_missing", "hook_id_missing", "hook_list_invalid", "register_events_invalid", "github_gh_not_found", "github_gh_unavailable", "github_command_timeout", "github_gh_failed"]);
 
 function repairReason(error: unknown): string {
   if (error instanceof ToolStateError) return error.code;

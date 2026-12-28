@@ -20,24 +20,19 @@ Integration tests start a real PostgreSQL 18 container through Testcontainers an
 
 The native plugin in `adapters/pi-roam` installs into a Pi Roam plugins folder. Its server facet long-polls Event Center deliveries: it places each event in the target session's main conversation as an untrusted plugin input (`author.kind = plugin`, `requestId = event.id`) and ACKs only after Pi Roam accepts it.
 
-It also registers callable management tools through Pi Roam's native tool-switch kind (`event__center__tools__*`: sources, GitHub repository/release watches, subscriptions, pause/resume, history). These tools run through a worker-only broker on the server; the management path uses a **separate** admin key and never falls back to the delivery consumer key. Each tool has a native per-session switch, and every call is denied by default until the trusted owner person approves the exact session, repository and operation through the **Owner approvals** panel on the native Event Center Settings page (backed by the owner-only `event-center.grants` remote; `register_hook` and `rotate_secret` are separate operations). The receiving session is isolated from management grants; run tools from a separate control session. The worker never receives either credential. GitHub calls can target a local API via `EVENT_CENTER_GITHUB_API_URL` for tests.
+It registers callable management tools through Pi Roam's native tool-switch kind (`event__center__tools__*`). Each session gets its own Event Center consumer automatically, and notifications return to the session that asked for the monitor. The only global configuration is the Event Center URL and one Event Center token, plus an optional built-in GitHub token, stored in Pi Vault. There are no owner-approval or per-session setup steps. See the [setup guide](adapters/pi-roam/README.md#one-time-connection-setup).
 
-Use **Settings → Things → Event Center** at Global to save the endpoint, consumer ID, receiving session and Vault credentials. See the [setup guide](adapters/pi-roam/README.md#global-connection). The first save disables all legacy environment settings without importing keys.
+GitHub access uses the built-in Vault token first, configured official GitHub MCP tools where they support the operation, and otherwise the signed-in `gh` CLI. The official GitHub MCP server currently has no repository-webhook creation tool, so automatic webhook setup uses the built-in token or `gh`. The server keeps credentials out of model output and sends `gh` secrets over stdin.
 
-Legacy environment variables (before the first save only):
+Legacy environment variables remain only before the first global save (tests and development):
 
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `EVENT_CENTER_URL` | yes | Event Center base URL |
-| `EVENT_CENTER_CONSUMER_KEY` | yes | Consumer API key |
-| `EVENT_CENTER_SESSION` | delivery yes | Target Pi Roam session id |
-| `EVENT_CENTER_ADMIN_KEY` | tools yes | Separate management API key (never the consumer key) |
-| `EVENT_CENTER_GITHUB_TOKEN` | tools optional | GitHub token for local hook registration/verification |
-| `EVENT_CENTER_GITHUB_API_URL` | no | GitHub REST base URL (default `https://api.github.com`; local fake in tests) |
-| `EVENT_CENTER_CONSUMER_ID` | tools optional | Default consumer for ensured subscriptions |
-| `EVENT_CENTER_WAIT_SECONDS` | no | Long-poll wait (default 20) |
-| `EVENT_CENTER_LIMIT` | no | Claim batch size (default 10) |
-| `EVENT_CENTER_POLL_INTERVAL_MS` | no | Idle/reconnect poll interval (default 300) |
+| Variable | Meaning |
+| --- | --- |
+| `EVENT_CENTER_URL`, `EVENT_CENTER_ADMIN_KEY` | Event Center URL and single management token |
+| `EVENT_CENTER_GITHUB_TOKEN` | Optional built-in GitHub token |
+| `EVENT_CENTER_GITHUB_API_URL` | GitHub REST base URL override for tests |
+| `EVENT_CENTER_CONSUMER_KEY`, `EVENT_CENTER_CONSUMER_ID`, `EVENT_CENTER_SESSION` | Legacy pre-provisioned delivery path |
+| `EVENT_CENTER_WAIT_SECONDS`, `EVENT_CENTER_LIMIT`, `EVENT_CENTER_POLL_INTERVAL_MS` | Legacy poll tuning |
 
 ## Deployment check
 
