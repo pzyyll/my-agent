@@ -141,6 +141,7 @@ body {
     color: var(--color-base-content);
     font-size: 0.875rem;
     font-weight: 600;
+    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
     box-shadow: var(--shadow-btn);
@@ -232,14 +233,29 @@ body {
   .ec-badge {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.16rem 0.58rem;
+    justify-content: center;
+    gap: 0.325rem;
+    min-height: 1.5rem;
+    padding: 0 0.625rem;
     border-radius: var(--radius-selector);
     font-size: 0.75rem;
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1;
+    text-align: center;
+    vertical-align: middle;
     white-space: nowrap;
     border: var(--border) solid transparent;
+  }
+  .ec-badge > svg {
+    display: block;
+    flex-shrink: 0;
+  }
+  .ec-badge > span {
+    display: block;
+    line-height: 1;
+    @supports (text-box: trim-both cap alphabetic) {
+      text-box: trim-both cap alphabetic;
+    }
   }
   .ec-badge-primary { background-color: var(--color-primary); color: var(--color-primary-content); }
   .ec-badge-secondary { background-color: var(--color-secondary); color: var(--color-secondary-content); }

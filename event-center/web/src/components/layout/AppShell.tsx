@@ -157,11 +157,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <span className="truncate">{item.label}</span>
                     </span>
                     {item.showDeadCount && deadCount > 0 && (
-                      <span className="ec-badge ec-badge-error !py-0 !px-1.5 tabular-nums">{deadCount}</span>
+                      <span className="ec-badge ec-badge-error !min-h-5 !h-5 !min-w-5 !px-1.5 tabular-nums"><span>{deadCount}</span></span>
                     )}
                     {item.to === "/sources" && overviewQuery.data && (
-                      <span className={`ec-badge ${isActive ? "ec-badge-neutral" : "ec-badge-soft"} !py-0 !px-1.5 tabular-nums`}>
-                        {activeSources}
+                      <span className={`ec-badge ${isActive ? "ec-badge-neutral" : "ec-badge-soft"} !min-h-5 !h-5 !min-w-5 !px-1.5 tabular-nums`}>
+                        <span>{activeSources}</span>
                       </span>
                     )}
                   </Link>
@@ -226,7 +226,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="text-base font-extrabold leading-tight truncate">{meta.title}</h1>
-                  <span className="hidden sm:inline-flex ec-badge ec-badge-soft font-mono-code leading-none">{pathname}</span>
+                  <span className="hidden sm:inline-flex ec-badge ec-badge-soft font-mono-code"><span>{pathname}</span></span>
                 </div>
                 <p className="hidden sm:block text-xs text-[var(--color-muted)] leading-tight mt-0.5 truncate">{meta.subtitle}</p>
               </div>
@@ -236,12 +236,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className={`hidden md:inline-flex ec-badge ${readyQuery.isError ? "ec-badge-outline-error" : "ec-badge-outline-success"}`}
               >
                 <span
-                  className="w-2 h-2 rounded-full"
+                  className="w-2 h-2 rounded-full shrink-0"
                   style={{
                     backgroundColor: readyQuery.isError ? "var(--color-error)" : "var(--color-success)",
                   }}
                 />
-                {readyQuery.isError ? "Degraded" : "Ready"}
+                <span>{readyQuery.isError ? "Degraded" : "Ready"}</span>
               </span>
               <button
                 type="button"

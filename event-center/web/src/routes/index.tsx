@@ -44,7 +44,7 @@ export function DashboardPage() {
         <div className="ec-card p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-xs font-semibold text-[var(--color-muted)]">
             <span>活跃事件源</span>
-            <span className="ec-badge ec-badge-soft !px-2 !py-1"><Webhook className="w-3.5 h-3.5" aria-hidden="true" /></span>
+            <span className="ec-badge ec-badge-soft !min-h-7 !h-7 !w-7 !p-0"><Webhook className="w-3.5 h-3.5" aria-hidden="true" /></span>
           </div>
           <div className="flex items-end justify-between gap-2">
             <div className="text-3xl font-extrabold tabular-nums">
@@ -64,7 +64,7 @@ export function DashboardPage() {
         <div className="ec-card p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-xs font-semibold text-[var(--color-muted)]">
             <span>24h 接收事件</span>
-            <span className="ec-badge ec-badge-soft !px-2 !py-1"><Activity className="w-3.5 h-3.5" aria-hidden="true" /></span>
+            <span className="ec-badge ec-badge-soft !min-h-7 !h-7 !w-7 !p-0"><Activity className="w-3.5 h-3.5" aria-hidden="true" /></span>
           </div>
           <div className="text-3xl font-extrabold tabular-nums">{ov?.events_24h ?? "—"}</div>
           <div className="text-xs text-[var(--color-muted)]">
@@ -75,7 +75,7 @@ export function DashboardPage() {
         <div className="ec-card p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-xs font-semibold text-[var(--color-muted)]">
             <span>投递健康评分</span>
-            <span className="ec-badge ec-badge-soft !px-2 !py-1"><Send className="w-3.5 h-3.5" aria-hidden="true" /></span>
+            <span className="ec-badge ec-badge-soft !min-h-7 !h-7 !w-7 !p-0"><Send className="w-3.5 h-3.5" aria-hidden="true" /></span>
           </div>
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -112,7 +112,7 @@ export function DashboardPage() {
         >
           <div className="flex items-center justify-between text-xs font-semibold text-[var(--color-muted)]">
             <span>死信队列 (Dead Letter)</span>
-            <span className={`ec-badge ${(dl?.dead_letter ?? 0) > 0 ? "ec-badge-error" : "ec-badge-success"} !px-2 !py-1`}>
+            <span className={`ec-badge ${(dl?.dead_letter ?? 0) > 0 ? "ec-badge-error" : "ec-badge-success"} !min-h-7 !h-7 !w-7 !p-0`}>
               <Inbox className="w-3.5 h-3.5" aria-hidden="true" />
             </span>
           </div>

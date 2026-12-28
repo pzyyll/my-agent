@@ -108,17 +108,17 @@ export function ApiKeysPage() {
                     </td>
                     <td data-label="类型">
                       {k.consumer_id ? (
-                        <span className="ec-badge ec-badge-outline-info">Consumer</span>
+                        <span className="ec-badge ec-badge-outline-info"><span>Consumer</span></span>
                       ) : (
-                        <span className="ec-badge ec-badge-neutral">Admin / Agent</span>
+                        <span className="ec-badge ec-badge-neutral"><span>Admin / Agent</span></span>
                       )}
                     </td>
                     <td data-label="Scopes">
                       <div className="flex flex-wrap gap-1 max-w-[280px]">
                         {k.scopes.slice(0, 3).map((sc) => (
-                          <span key={sc} className="ec-badge ec-badge-soft font-mono-code">{sc}</span>
+                          <span key={sc} className="ec-badge ec-badge-soft font-mono-code"><span>{sc}</span></span>
                         ))}
-                        {k.scopes.length > 3 && <span className="ec-badge ec-badge-soft">+{k.scopes.length - 3}</span>}
+                        {k.scopes.length > 3 && <span className="ec-badge ec-badge-soft"><span>+{k.scopes.length - 3}</span></span>}
                       </div>
                     </td>
                     <td data-label="最近使用" className="text-xs font-mono-code text-[var(--color-muted)]">{formatTime(k.last_used_at)}</td>
