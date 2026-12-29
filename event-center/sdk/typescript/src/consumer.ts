@@ -179,14 +179,17 @@ export class EventConsumer {
       try {
         await onEvent(item.event, item, signal ?? new AbortController().signal);
       } catch (error) {
+        if (signal?.aborted) break;
         this.opts.onError?.(error);
         try {
           await client.nack(
             item.delivery_id,
             item.lease_token,
             error instanceof Error ? error.message.slice(0, 1000) : "harness refused input",
+            signal,
           );
         } catch (nackError) {
+          if (signal?.aborted) break;
           this.opts.onError?.(nackError);
         }
         continue;
@@ -202,9 +205,10 @@ export class EventConsumer {
     for (;;) {
       if (signal?.aborted) return;
       try {
-        await this.opts.client.ack(item.delivery_id, item.lease_token);
+        await this.opts.client.ack(item.delivery_id, item.lease_token, signal);
         return;
       } catch (error) {
+        if (signal?.aborted) return;
         if (error instanceof EventCenterError && error.status >= 400 && error.status < 500) {
           this.opts.onError?.(error);
           return;

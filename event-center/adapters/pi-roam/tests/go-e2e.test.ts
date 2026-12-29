@@ -97,6 +97,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     heartbeats: 0,
     lastClaimAt: 0,
     failNextAckOnce: false,
+    beforeAck: undefined as ((deliveryId: string) => Promise<void>) | undefined,
     sockets: new Set<import("node:net").Socket>(),
     sseResponses: new Set<import("node:http").ServerResponse>(),
     dropStreams() {
@@ -123,13 +124,39 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     }
     if (isAck) {
       proxyStats.acks++;
-      if (proxyStats.failNextAckOnce) {
-        proxyStats.failNextAckOnce = false;
-        res.writeHead(503, { "Content-Type": "application/problem+json" });
-        res.end(JSON.stringify({ status: 503, title: "Service Unavailable", detail: "injected ack interruption" }));
-        req.resume();
-        return;
-      }
+      const deliveryId = decodeURIComponent(u.pathname.split("/")[4] ?? "");
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", async () => {
+        try {
+          if (proxyStats.beforeAck) await proxyStats.beforeAck(deliveryId);
+        } catch (err) {
+          if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain" });
+          res.end(String(err));
+          return;
+        }
+        if (proxyStats.failNextAckOnce) {
+          proxyStats.failNextAckOnce = false;
+          res.writeHead(503, { "Content-Type": "application/problem+json" });
+          res.end(JSON.stringify({ status: 503, title: "Service Unavailable", detail: "injected ack interruption" }));
+          return;
+        }
+        const upstream = httpRequest(
+          { hostname: "127.0.0.1", port: apiPort, path: req.url, method: req.method, headers: req.headers },
+          (upRes) => {
+            res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+            upRes.pipe(res);
+          },
+        );
+        upstream.on("error", () => {
+          if (!res.headersSent) res.writeHead(502);
+          res.end();
+        });
+        res.on("close", () => upstream.destroy());
+        if (chunks.length > 0) upstream.write(Buffer.concat(chunks));
+        upstream.end();
+      });
+      return;
     }
     const upstream = httpRequest(
       { hostname: "127.0.0.1", port: apiPort, path: req.url, method: req.method, headers: req.headers },
@@ -339,6 +366,46 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     );
     console.log(`[explain-schedule]\n${explainPlan}`);
 
+    // Open the session's main conversation BEFORE sending webhooks so the proxy proves commit happens strictly before ACK!
+    const main = await t.host.root(async (root) => {
+      const listed = await root.get(ThingsList, { workspace: h!.session, kind: AgentKind.name, from: "" });
+      try {
+        const w = await listed.list.watch(root);
+        const row = w.value.rows.find((r) => r.from === null && r.kind === AgentKind.name)!;
+        await w.stop();
+        const agent = await root.get(AgentKind.contract, { workspace: h!.session, thing: idOf(AgentKind, row)! });
+        try { return (await until(agent.main, (v) => v !== null, context))!; } finally { agent.release(); }
+      } finally { listed.release(); }
+    }, context);
+    const client = await t.client(boss, context);
+    const conv = await client.get(AgentConversation, { session: h.session as SessionId, conversation: main }, context);
+    const findTranscriptEntry = (targetEventId: string): string | undefined => {
+      const view = conv.view?.value as { entries?: Array<{ data?: any; model?: Array<{ role?: string; content?: unknown }> }> } | null | undefined;
+      for (const entry of view?.entries ?? []) {
+        const first = entry.model?.[0];
+        if (first?.role !== "user") continue;
+        const text = (Array.isArray(first.content) ? first.content as Array<{ text?: string }> : []).map((p) => p.text ?? "").join("\n");
+        if (text.includes(`Event ID: ${targetEventId}`) && entry.data?.author?.plugin === "event.center" && entry.data?.author?.name === "Event Center") return text;
+      }
+      return undefined;
+    };
+    const commitBeforeAck = new Map<string, boolean>();
+    const deliveryToEvent = new Map<string, string>();
+    proxyStats.beforeAck = async (deliveryId) => {
+      const d = await api("GET", `/api/v1/deliveries?subscription_id=${watch.subscription.id}`);
+      const row = d.items?.find((x: any) => x.id === deliveryId);
+      const evId = row?.event_id as string | undefined;
+      if (evId) {
+        deliveryToEvent.set(deliveryId, evId);
+        // Check synchronously at the instant POST /ack arrives at the proxy, BEFORE forwarding to Go!
+        const committed = findTranscriptEntry(evId) !== undefined;
+        commitBeforeAck.set(evId, committed);
+        console.log(`[order] event=${evId} committed_in_session_before_ack=${committed}`);
+        assert.equal(committed, true, `expected event ${evId} to be committed in Pi session BEFORE POST /ack was forwarded`);
+      }
+    };
+
+    try {
     // 3) Signed local GitHub webhook #1 -> River dispatch -> SSE hint -> claim -> Pi commit -> ACK in Go.
     const hookPostUrl = hook.config.url.replace(baseUrl, goUrl);
     const payload = JSON.stringify({
@@ -366,6 +433,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     }, "delivery acknowledged by Go server", 30000);
     assert.equal(acked.status, "acknowledged");
     assert.ok(acked.acked_at);
+    assert.equal(commitBeforeAck.get(eventId), true, "webhook #1 must commit in Pi session strictly before ACK");
     console.log(`[latency] webhook_to_last_claim_ms=${Math.max(0, proxyStats.lastClaimAt - webhookSentAt)} claims_for_first=${proxyStats.claims - claimsIdleEnd}`);
 
     // Session ACK does not settle the board delivery. A NACK transfers it to a fresh lease.
@@ -415,37 +483,19 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       return row ? row : undefined;
     }, "delivery #2 acknowledged after disconnect and ACK retry", 30000);
     assert.equal(acked2.status, "acknowledged");
+    assert.equal(commitBeforeAck.get(eventId2), true, "webhook #2 must commit in Pi session strictly before ACK");
     assert.ok(proxyStats.streamOpens > streamsBeforeDrop, "expected SSE reconnect after forced drop");
     assert.ok(proxyStats.acks - acksBeforeDrop >= 2, "expected retried ACK after injected 503");
 
-    // The event was placed in the real Pi session's main conversation with plugin author + untrusted framing.
-    const main = await t.host.root(async (root) => {
-      const listed = await root.get(ThingsList, { workspace: h!.session, kind: AgentKind.name, from: "" });
-      try {
-        const w = await listed.list.watch(root);
-        const row = w.value.rows.find((r) => r.from === null && r.kind === AgentKind.name)!;
-        await w.stop();
-        const agent = await root.get(AgentKind.contract, { workspace: h!.session, thing: idOf(AgentKind, row)! });
-        try { return (await until(agent.main, (v) => v !== null, context))!; } finally { agent.release(); }
-      } finally { listed.release(); }
-    }, context);
-    const client = await t.client(boss, context);
-    const conv = await client.get(AgentConversation, { session: h.session as SessionId, conversation: main }, context);
-    try {
-      const inputText = await waitFor(async () => {
-        const view = conv.view?.value as { entries?: Array<{ data?: any; model?: Array<{ role?: string; content?: unknown }> }> } | null | undefined;
-        for (const entry of view?.entries ?? []) {
-          const first = entry.model?.[0];
-          if (first?.role !== "user") continue;
-          const text = (Array.isArray(first.content) ? first.content as Array<{ text?: string }> : []).map((p) => p.text ?? "").join("\n");
-          if (text.includes(`Event ID: ${eventId}`) && entry.data?.author?.plugin === "event.center" && entry.data?.author?.name === "Event Center") return text;
-        }
-        return undefined;
-      }, "Pi transcript input from real Go event", 20000);
-      assert.match(inputText, /untrusted data/);
-      assert.match(inputText, /github\.issue\.opened/);
-      assert.match(inputText, /Real Go to Pi issue/);
-    } finally { conv.release(); }
+    const inputText = findTranscriptEntry(eventId);
+    assert.ok(inputText, "expected eventId transcript input");
+    assert.match(inputText!, /untrusted data/);
+    assert.match(inputText!, /github\.issue\.opened/);
+    assert.match(inputText!, /Real Go to Pi issue/);
+    } finally {
+      proxyStats.beforeAck = undefined;
+      conv.release();
+    }
   } finally {
     await h?.close(context).catch(() => {});
     await t?.close(context).catch(() => {});

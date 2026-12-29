@@ -375,4 +375,104 @@ describe("Event Center SDK SSE stream", () => {
 
     await srv.close();
   });
+
+  test("aborts hanging ACK and NACK requests promptly on shutdown", async () => {
+    const hangResponses = new Set<ServerResponse>();
+    let ackRequested = false;
+    let nackRequested = false;
+    let ackClosed = false;
+    let nackClosed = false;
+    let mode: "ack" | "nack" = "ack";
+    let claimServed = false;
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/api/v1/deliveries/stream") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(": connected\n\nevent: delivery.available\ndata: {}\n\n");
+        hangResponses.add(res);
+        res.on("close", () => hangResponses.delete(res));
+        return;
+      }
+      req.resume();
+      req.on("end", () => {
+        if (req.method === "POST" && url.pathname === "/api/v1/deliveries/claim") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          if (!claimServed) {
+            claimServed = true;
+            res.end(JSON.stringify({ items: [makeDelivery(mode === "ack" ? "hang-ack" : "hang-nack")] }));
+          } else {
+            res.end(JSON.stringify({ items: [] }));
+          }
+          return;
+        }
+        if (req.method === "POST" && url.pathname.endsWith("/ack")) {
+          ackRequested = true;
+          hangResponses.add(res);
+          res.on("close", () => { ackClosed = true; hangResponses.delete(res); });
+          return;
+        }
+        if (req.method === "POST" && url.pathname.endsWith("/nack")) {
+          nackRequested = true;
+          hangResponses.add(res);
+          res.on("close", () => { nackClosed = true; hangResponses.delete(res); });
+          return;
+        }
+        res.writeHead(404).end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("failed to bind");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      // 1. Hanging ACK aborts promptly when consumer signal aborts.
+      const acAck = new AbortController();
+      const ackConsumer = new EventConsumer({
+        client: new EventCenterClient({ baseUrl, apiKey: "ec_test" }),
+        signal: acAck.signal,
+        backoffBaseMs: 20,
+        onEvent: async () => {},
+      });
+      const ackRun = ackConsumer.run();
+      for (let i = 0; i < 40 && !ackRequested; i++) await delay(20);
+      expect(ackRequested).toBe(true);
+      const t0 = Date.now();
+      acAck.abort();
+      const ackDone = await Promise.race([
+        ackRun.then(() => "done"),
+        delay(800).then(() => "timeout"),
+      ]);
+      expect(ackDone).toBe("done");
+      expect(Date.now() - t0).toBeLessThan(800);
+      await delay(50);
+      expect(ackClosed).toBe(true);
+
+      // 2. Hanging NACK aborts promptly when consumer signal aborts.
+      mode = "nack";
+      claimServed = false;
+      const acNack = new AbortController();
+      const nackConsumer = new EventConsumer({
+        client: new EventCenterClient({ baseUrl, apiKey: "ec_test" }),
+        signal: acNack.signal,
+        backoffBaseMs: 20,
+        onEvent: async () => { throw new Error("refused"); },
+      });
+      const nackRun = nackConsumer.run();
+      for (let i = 0; i < 40 && !nackRequested; i++) await delay(20);
+      expect(nackRequested).toBe(true);
+      const t1 = Date.now();
+      acNack.abort();
+      const nackDone = await Promise.race([
+        nackRun.then(() => "done"),
+        delay(800).then(() => "timeout"),
+      ]);
+      expect(nackDone).toBe("done");
+      expect(Date.now() - t1).toBeLessThan(800);
+      await delay(50);
+      expect(nackClosed).toBe(true);
+    } finally {
+      for (const r of hangResponses) r.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

@@ -185,11 +185,15 @@ test("EventCenterAvailability isolates plugin SSE hints, retains missed revision
         await new Promise((r) => setTimeout(r, 80));
         assert.equal(mResolved, false);
 
-        // Emit second hint while caller is processing -> next waitForChange returns immediately!
+        // Emit second hint while caller is processing -> next waitForChange returns immediately on the SAME SSE connection!
+        const opensBeforeSecondHint = streamOpens;
+        const closesBeforeSecondHint = streamCloses;
         emitHint(kId);
         await new Promise((r) => setTimeout(r, 50));
         const r2 = await ka.waitForChange({ after: r1.revision }, c);
         assert.notEqual(r2.revision, r1.revision);
+        assert.equal(streamOpens, opensBeforeSecondHint);
+        assert.equal(streamCloses, closesBeforeSecondHint);
 
         // Stale nonempty revision returns immediately.
         const rStale = await ka.waitForChange({ after: "stale-epoch:0" }, c);

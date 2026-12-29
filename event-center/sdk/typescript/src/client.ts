@@ -264,21 +264,23 @@ export class EventCenterClient {
       }),
     );
   }
-  ack(deliveryId: string, leaseToken: string): Promise<Delivery> {
+  ack(deliveryId: string, leaseToken: string, signal?: AbortSignal): Promise<Delivery> {
     return this.finish<Delivery>(
       ackDelivery({
         client: this.api,
         path: { id: deliveryId },
         body: { lease_token: leaseToken },
+        ...(signal ? { signal } : {}),
       }),
     );
   }
-  nack(deliveryId: string, leaseToken: string, error?: string): Promise<Delivery> {
+  nack(deliveryId: string, leaseToken: string, error?: string, signal?: AbortSignal): Promise<Delivery> {
     return this.finish<Delivery>(
       nackDelivery({
         client: this.api,
         path: { id: deliveryId },
         body: { lease_token: leaseToken, ...(error ? { error } : {}) },
+        ...(signal ? { signal } : {}),
       }),
     );
   }

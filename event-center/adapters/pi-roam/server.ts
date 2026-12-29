@@ -5,7 +5,7 @@ import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { EventCenterClient, EventConsumer, createAgentTools, type ConsumerTransport } from "@event-center/sdk";
+import { EventCenterClient, EventCenterError, EventConsumer, StreamRetryableError, StreamUnsupportedError, createAgentTools, type ConsumerTransport } from "@event-center/sdk";
 import { serveAvailability } from "./availability.server.ts";
 import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from "./contract.ts";
 import { githubRegistrar } from "./github.server.ts";
@@ -56,6 +56,20 @@ function formatEvent(event: DeliveryEvent): string {
     `Occurred: ${event.occurred_at}`,
     `Payload: ${JSON.stringify(event.payload)}`,
   ].join("\n");
+}
+
+function sanitizeConsumerError(error: unknown): string {
+  if (error instanceof StreamUnsupportedError) {
+    return `event-center: consumer stream unsupported (HTTP ${error.status})`;
+  }
+  if (error instanceof StreamRetryableError) {
+    return `event-center: consumer stream retryable error (HTTP ${error.status})`;
+  }
+  if (error instanceof EventCenterError) {
+    return `event-center: consumer error (HTTP ${error.status})`;
+  }
+  const kind = error instanceof Error ? error.name : "unknown";
+  return `event-center: consumer error (${kind})`;
 }
 
 function waitAbort(signal: AbortSignal): Promise<void> {
@@ -145,6 +159,9 @@ export default defineFacet((host) => {
               waitSeconds: cfg.waitSeconds,
               transport: cfg.transport,
               signal,
+              onError: (error) => {
+                console.warn(sanitizeConsumerError(error));
+              },
               onEvent: async (ev) => {
                 await runtime.value.host.root(async (root) => {
                   const control = await root.get(SessionControl, { session: cfg.session as never });
