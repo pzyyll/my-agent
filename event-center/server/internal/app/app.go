@@ -95,6 +95,13 @@ func (a *App) Pool() *pgxpool.Pool { return a.pool }
 // Handler returns the HTTP handler.
 func (a *App) Handler() http.Handler { return a.router.Handler }
 
+// SetSignalReconnectGate pauses signal listener reconnects while gate is open (for deterministic outage tests).
+func (a *App) SetSignalReconnectGate(gate <-chan struct{}) {
+	if a.listener != nil {
+		a.listener.SetReconnectGate(gate)
+	}
+}
+
 // Run serves until ctx is cancelled or the listener fails, then shuts down gracefully.
 func (a *App) Run(ctx context.Context) error {
 	errCh := make(chan error, 1)

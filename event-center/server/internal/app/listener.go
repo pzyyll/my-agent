@@ -27,7 +27,24 @@ type signalListener struct {
 	hub *httpapi.StreamHub
 	log *zap.Logger
 
+	gateMu        sync.Mutex
+	reconnectGate <-chan struct{}
+
 	wg sync.WaitGroup
+}
+
+// SetReconnectGate blocks reconnect attempts while gate is open (used by integration tests to observe 503 deterministically).
+func (l *signalListener) SetReconnectGate(gate <-chan struct{}) {
+	l.gateMu.Lock()
+	l.reconnectGate = gate
+	l.gateMu.Unlock()
+}
+
+func (l *signalListener) getReconnectGate() <-chan struct{} {
+	l.gateMu.Lock()
+	g := l.reconnectGate
+	l.gateMu.Unlock()
+	return g
 }
 
 func newSignalListener(dsn string, hub *httpapi.StreamHub, log *zap.Logger) *signalListener {
@@ -100,6 +117,13 @@ func (l *signalListener) loop(ctx context.Context, initial *pgx.Conn) {
 			return
 		}
 		if conn == nil {
+			if gate := l.getReconnectGate(); gate != nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-gate:
+				}
+			}
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			c, err := l.connectAndListen(cctx)
 			cancel()

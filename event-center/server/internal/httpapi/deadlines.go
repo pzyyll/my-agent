@@ -91,14 +91,23 @@ func (h *StreamHub) ScheduleContentionRetry(consumerID uuid.UUID) {
 }
 
 // ClearContention resets contention retry tracking after a successful claim or an idle queue check.
+// If a contention timer had replaced a future deadline timer, it triggers one refresh to restore that deadline.
 func (h *StreamHub) ClearContention(consumerID uuid.UUID) {
 	h.mu.Lock()
-	if cs := h.consumers[consumerID]; cs != nil {
-		cs.contentionAttempts = 0
-		if cs.contentionPending {
-			cs.contentionPending = false
-			h.cancelTimerLocked(cs)
-		}
+	cs := h.consumers[consumerID]
+	if cs == nil {
+		h.mu.Unlock()
+		return
+	}
+	cs.contentionAttempts = 0
+	var startRefresh bool
+	if cs.contentionPending {
+		cs.contentionPending = false
+		h.cancelTimerLocked(cs)
+		startRefresh = h.markDirtyLocked(cs)
 	}
 	h.mu.Unlock()
+	if startRefresh {
+		go h.runRefresh(consumerID, cs)
+	}
 }

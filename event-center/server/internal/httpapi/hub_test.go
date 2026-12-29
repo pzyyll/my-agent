@@ -107,6 +107,43 @@ func TestStreamHubCoalescesContentionRetries(t *testing.T) {
 	}
 }
 
+func TestStreamHubClearContentionRestoresFutureDeadline(t *testing.T) {
+	cid := uuid.New()
+	hub := NewStreamHub(nil, zap.NewNop())
+	defer hub.Close()
+	hub.SetAvailable(true)
+
+	var phase atomic.Int32
+	hub.scheduleFn = func(context.Context, uuid.UUID) (store.ConsumerSchedule, error) {
+		now := time.Now().UTC()
+		if phase.Load() == 0 {
+			future := now.Add(220 * time.Millisecond)
+			return store.ConsumerSchedule{HasDue: false, NextWakeAt: &future, DBNow: now}, nil
+		}
+		return store.ConsumerSchedule{HasDue: true, DBNow: now}, nil
+	}
+
+	sub, err := hub.Subscribe(cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	time.Sleep(30 * time.Millisecond)
+
+	// Delayed contention notification overrides the future deadline timer, then ClearContention clears it while idle.
+	hub.ScheduleContentionRetry(cid)
+	hub.ClearContention(cid)
+
+	// Once the future retry becomes due, the restored deadline timer must still fire without any new write.
+	time.Sleep(60 * time.Millisecond)
+	phase.Store(1)
+	select {
+	case <-sub.Hints():
+	case <-time.After(1 * time.Second):
+		t.Fatal("ClearContention lost future retry deadline timer")
+	}
+}
+
 func TestStreamWriteDeadlineClearedAcrossHTTP2Heartbeats(t *testing.T) {
 	cid := uuid.New()
 	hub := NewStreamHub(nil, zap.NewNop())

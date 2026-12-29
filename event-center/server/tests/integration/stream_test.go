@@ -463,16 +463,20 @@ func TestStreamCommit(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Listener disconnect closes affected streams, rejects new streams briefly with 503, then recovers so a new stream sees missed delivery without another write.
+	// Listener disconnect closes affected streams, deterministically returns HTTP 503 while paused,
+	// commits a delivery inside the gap, then recovers so a new stream sees the missed delivery with zero new writes.
+	instRec, srvRec := startSecondAppInstance(t)
+	gate := make(chan struct{})
+	instRec.SetSignalReconnectGate(gate)
 	cRecIDStr, cRecKey := createConsumer(t, "stream-commit-rec-"+suffix)
 	cRecID := uuid.MustParse(cRecIDStr)
-	rRec, brRec, cancelRec := openSSE(t, baseURL+"/api/v1/deliveries/stream", cRecKey)
+	rRec, brRec, cancelRec := openSSE(t, srvRec.URL+"/api/v1/deliveries/stream", cRecKey)
 	defer rRec.Body.Close()
 	defer cancelRec()
 	if rRec.StatusCode != http.StatusOK {
 		t.Fatalf("rec open status = %d", rRec.StatusCode)
 	}
-	// Terminate dedicated LISTEN backend(s) in PostgreSQL.
+	// Terminate dedicated LISTEN backends in PostgreSQL (only one or both; instRec stays blocked at gate).
 	tag, err := testApp.Pool().Exec(t.Context(), `
 		SELECT pg_terminate_backend(pid)
 		FROM pg_stat_activity
@@ -486,36 +490,30 @@ func TestStreamCommit(t *testing.T) {
 	if tag.RowsAffected() < 1 {
 		t.Fatalf("expected to terminate at least 1 listener backend, got %d", tag.RowsAffected())
 	}
-	// Insert a delivery while listener is recovering and verify 503 is observed during outage.
-	saw503 := false
-	seedStreamDelivery(t, cRecID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-rec-"+suffix)
-	for i := 0; i < 6; i++ {
-		pr, _, pc := openSSE(t, baseURL+"/api/v1/deliveries/stream", cRecKey)
-		status := pr.StatusCode
-		pr.Body.Close()
-		pc()
-		if status == http.StatusServiceUnavailable {
-			saw503 = true
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 	// Affected stream must be closed promptly (not hang forever).
 	select {
 	case <-brRec.done:
 	case <-time.After(4 * time.Second):
 		t.Fatal("affected stream did not close after listener disconnect")
 	}
-	if !saw503 {
-		t.Log("listener reconnected faster than probe window; verifying 503 deterministically via outage check next")
+	// Deterministic HTTP 503 while reconnect is held at gate.
+	pr503, _, pc503 := openSSE(t, srvRec.URL+"/api/v1/deliveries/stream", cRecKey)
+	status503 := pr503.StatusCode
+	pr503.Body.Close()
+	pc503()
+	if status503 != http.StatusServiceUnavailable {
+		t.Fatalf("expected deterministic HTTP 503 during listener outage, got %d", status503)
 	}
-	// Once listener recovers, opening a new stream finds the missed delivery without another write.
+	// Commit a delivery strictly inside the outage gap.
+	seedStreamDelivery(t, cRecID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-rec-"+suffix)
+	// Release reconnect barrier and verify a new stream finds the missed delivery with no extra write.
+	close(gate)
 	var rRec2 *http.Response
 	var brRec2 *sseReader
 	var cancelRec2 context.CancelFunc
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		rRec2, brRec2, cancelRec2 = openSSE(t, baseURL+"/api/v1/deliveries/stream", cRecKey)
+		rRec2, brRec2, cancelRec2 = openSSE(t, srvRec.URL+"/api/v1/deliveries/stream", cRecKey)
 		if rRec2.StatusCode == http.StatusOK {
 			break
 		}
