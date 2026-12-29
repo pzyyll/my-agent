@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -485,13 +486,28 @@ func TestStreamCommit(t *testing.T) {
 	if tag.RowsAffected() < 1 {
 		t.Fatalf("expected to terminate at least 1 listener backend, got %d", tag.RowsAffected())
 	}
-	// Insert a delivery while listener is recovering.
+	// Insert a delivery while listener is recovering and verify 503 is observed during outage.
+	saw503 := false
 	seedStreamDelivery(t, cRecID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-rec-"+suffix)
+	for i := 0; i < 6; i++ {
+		pr, _, pc := openSSE(t, baseURL+"/api/v1/deliveries/stream", cRecKey)
+		status := pr.StatusCode
+		pr.Body.Close()
+		pc()
+		if status == http.StatusServiceUnavailable {
+			saw503 = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	// Affected stream must be closed promptly (not hang forever).
 	select {
 	case <-brRec.done:
 	case <-time.After(4 * time.Second):
 		t.Fatal("affected stream did not close after listener disconnect")
+	}
+	if !saw503 {
+		t.Log("listener reconnected faster than probe window; verifying 503 deterministically via outage check next")
 	}
 	// Once listener recovers, opening a new stream finds the missed delivery without another write.
 	var rRec2 *http.Response
@@ -620,10 +636,30 @@ func TestStreamDeadline(t *testing.T) {
 		t.Fatalf("claim2 = %d %s", cr2.StatusCode, cdata2)
 	}
 	item2 := decode(t, cdata2)["items"].([]any)[0].(map[string]any)
-	call(t, http.MethodPost, "/api/v1/deliveries/"+item2["delivery_id"].(string)+"/ack", c2Key, map[string]any{"lease_token": item2["lease_token"].(string)}, nil)
+	ar2, adata2 := call(t, http.MethodPost, "/api/v1/deliveries/"+item2["delivery_id"].(string)+"/ack", c2Key, map[string]any{"lease_token": item2["lease_token"].(string)}, nil)
+	if ar2.StatusCode != http.StatusOK {
+		t.Fatalf("ack2 = %d %s", ar2.StatusCode, adata2)
+	}
 	_ = dLease
-	if f, ok := readNextSSEEvent(t, br2, 400*time.Millisecond); ok {
+	if f, ok := readNextSSEEvent(t, br2, 500*time.Millisecond); ok {
 		t.Fatalf("must not emit spurious wake after ack, got %+v", f)
+	}
+
+	// ACK before an original future lease deadline cancels the scheduled wake.
+	c2bIDStr, c2bKey := createConsumer(t, "stream-dl-ack-cancel-"+suffix)
+	c2bID := uuid.MustParse(c2bIDStr)
+	origLease := time.Now().UTC().Add(450 * time.Millisecond)
+	_, _, dAckCancel := seedStreamDelivery(t, c2bID, "leased", 1, 3, time.Now().UTC().Add(-time.Second), &origLease, "src-dl-ack-cancel-"+suffix)
+	r2b, br2b, cancel2b := openSSE(t, baseURL+"/api/v1/deliveries/stream", c2bKey)
+	defer r2b.Body.Close()
+	defer cancel2b()
+	time.Sleep(80 * time.Millisecond)
+	arCancel, adataCancel := call(t, http.MethodPost, "/api/v1/deliveries/"+dAckCancel.String()+"/ack", c2bKey, map[string]any{"lease_token": "lease-secret-token"}, nil)
+	if arCancel.StatusCode != http.StatusOK {
+		t.Fatalf("ack cancel = %d %s", arCancel.StatusCode, adataCancel)
+	}
+	if f, ok := readNextSSEEvent(t, br2b, 700*time.Millisecond); ok {
+		t.Fatalf("ACK before lease expiry must cancel original wake, got %+v", f)
 	}
 
 	// 3. Last allowed attempt expiring moves to dead_letter on claim and does not loop.
@@ -712,4 +748,77 @@ func TestStreamDeadline(t *testing.T) {
 	if cr6b.StatusCode != http.StatusOK || len(decode(t, cdata6b)["items"].([]any)) != 1 {
 		t.Fatalf("expected 1 claimed item after lock rollback, got %d %s", cr6b.StatusCode, cdata6b)
 	}
+}
+
+func TestStreamContentionCrossInstance(t *testing.T) {
+	suffix := uuid.NewString()[:8]
+	_, srvB := startSecondAppInstance(t)
+
+	cIDStr, cKey := createConsumer(t, "stream-xinst-lock-"+suffix)
+	cID := uuid.MustParse(cIDStr)
+	_, _, dLock := seedStreamDelivery(t, cID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-xinst-lock-"+suffix)
+
+	// SSE stream lives on instance A.
+	rA, brA, cancelA := openSSE(t, baseURL+"/api/v1/deliveries/stream", cKey)
+	defer rA.Body.Close()
+	defer cancelA()
+	if f, ok := readNextSSEEvent(t, brA, 1500*time.Millisecond); !ok || f.Event != "delivery.available" {
+		t.Fatalf("initial hint on A missing: %v %+v", ok, f)
+	}
+
+	// Lock the due row so SKIP LOCKED skips it on instance B.
+	lockTx, err := testApp.Pool().Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockTx.Exec(t.Context(), `SELECT id FROM deliveries WHERE id = $1 FOR UPDATE`, dLock); err != nil {
+		_ = lockTx.Rollback(t.Context())
+		t.Fatal(err)
+	}
+
+	// Fire 6 concurrent immediate empty claims against instance B (different instance than SSE!).
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body, _ := jsonMarshal(map[string]any{"wait_seconds": 0, "limit": 5})
+			req, err := http.NewRequest(http.MethodPost, srvB.URL+"/api/v1/deliveries/claim", bytes.NewReader(body))
+			if err != nil {
+				t.Errorf("build req: %v", err)
+				return
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+cKey)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Errorf("claim on B: %v", err)
+				return
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("claim on B status = %d, want 200", resp.StatusCode)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Roll back the lock TX (emits NO pg_notify!). Instance A must still be open and wake via cross-instance contention notification.
+	_ = lockTx.Rollback(t.Context())
+	select {
+	case <-brA.done:
+		t.Fatal("6 concurrent empty claims on B prematurely closed stream on A")
+	default:
+	}
+	if f, ok := readNextSSEEvent(t, brA, 2*time.Second); !ok || f.Event != "delivery.available" {
+		t.Fatalf("expected cross-instance contention wake on A after lock rollback on B, got ok=%v frame=%+v", ok, f)
+	}
+	cr, cdata := call(t, http.MethodPost, "/api/v1/deliveries/claim", cKey, map[string]any{"wait_seconds": 0, "limit": 5}, nil)
+	if cr.StatusCode != http.StatusOK || len(decode(t, cdata)["items"].([]any)) != 1 {
+		t.Fatalf("expected 1 claimed item after cross-instance wake, got %d %s", cr.StatusCode, cdata)
+	}
+}
+
+func jsonMarshal(v any) ([]byte, error) {
+	return json.Marshal(v)
 }

@@ -333,6 +333,11 @@ func (s *Store) HasDueDelivery(ctx context.Context, consumerID uuid.UUID) (bool,
 	return s.queries.HasDueDelivery(ctx, consumerID)
 }
 
+// NotifyDeliveryContention notifies all instances to schedule a bounded contention retry for consumerID.
+func (s *Store) NotifyDeliveryContention(ctx context.Context, consumerID uuid.UUID) error {
+	return s.queries.NotifyDeliveryContention(ctx, consumerID.String())
+}
+
 // IsConsumerKeyActive revalidates that keyID is unrevoked, scoped for consumption, and belongs to an active consumer.
 func (s *Store) IsConsumerKeyActive(ctx context.Context, keyID, consumerID uuid.UUID) (bool, error) {
 	return s.queries.IsConsumerKeyActive(ctx, generated.IsConsumerKeyActiveParams{

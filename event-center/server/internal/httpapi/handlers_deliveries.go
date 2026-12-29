@@ -127,13 +127,18 @@ func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesReq
 			if s.hub != nil {
 				s.hub.ClearContention(consumerID)
 			}
-		} else if wait == 0 && s.hub != nil {
-			if due, derr := s.store.HasDueDelivery(ctx, consumerID); derr == nil {
-				if due {
-					s.hub.ScheduleContentionRetry(consumerID)
-				} else {
-					s.hub.ClearContention(consumerID)
+		} else if wait == 0 {
+			due, derr := s.store.HasDueDelivery(ctx, consumerID)
+			if derr != nil {
+				return nil, derr
+			}
+			if due {
+				// Broadcast over PostgreSQL so the instance holding the consumer's SSE stream schedules the bounded retry.
+				if nerr := s.store.NotifyDeliveryContention(ctx, consumerID); nerr != nil {
+					return nil, nerr
 				}
+			} else if s.hub != nil {
+				s.hub.ClearContention(consumerID)
 			}
 		}
 		if len(claimed) > 0 || !time.Now().Before(deadline) {

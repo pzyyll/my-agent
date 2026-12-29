@@ -419,6 +419,15 @@ func (q *Queries) LockDelivery(ctx context.Context, id uuid.UUID) (Delivery, err
 	return i, err
 }
 
+const notifyDeliveryContention = `-- name: NotifyDeliveryContention :exec
+SELECT pg_notify('delivery_contention', $1::text)
+`
+
+func (q *Queries) NotifyDeliveryContention(ctx context.Context, consumerID string) error {
+	_, err := q.db.Exec(ctx, notifyDeliveryContention, consumerID)
+	return err
+}
+
 const replayDelivery = `-- name: ReplayDelivery :one
 UPDATE deliveries
 SET status = 'pending', attempt_count = 0, next_attempt_at = now(), lease_token = NULL, lease_expires_at = NULL,

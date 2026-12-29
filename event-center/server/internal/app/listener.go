@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	deliverySignalChannel = "delivery_signals"
-	listenerMinBackoff    = 150 * time.Millisecond
-	listenerMaxBackoff    = 3 * time.Second
-	notifyQueueWarnLevel  = 0.5
+	deliverySignalChannel     = "delivery_signals"
+	deliveryContentionChannel = "delivery_contention"
+	listenerMinBackoff        = 150 * time.Millisecond
+	listenerMaxBackoff        = 3 * time.Second
+	notifyQueueWarnLevel      = 0.5
 )
 
 // signalListener maintains one dedicated PostgreSQL session (outside pgxpool) executing LISTEN delivery_signals.
@@ -63,6 +64,10 @@ func (l *signalListener) connectAndListen(ctx context.Context) (*pgx.Conn, error
 		return nil, err
 	}
 	l.checkQueueUsage(ctx, conn)
+	if _, err := conn.Exec(ctx, "LISTEN "+deliveryContentionChannel); err != nil {
+		_ = conn.Close(context.Background())
+		return nil, err
+	}
 	if _, err := conn.Exec(ctx, "LISTEN "+deliverySignalChannel); err != nil {
 		_ = conn.Close(context.Background())
 		return nil, err
@@ -137,7 +142,10 @@ func (l *signalListener) loop(ctx context.Context, initial *pgx.Conn) {
 			conn = nil
 			continue
 		}
-		if notif == nil || notif.Channel != deliverySignalChannel {
+		if notif == nil {
+			continue
+		}
+		if notif.Channel != deliverySignalChannel && notif.Channel != deliveryContentionChannel {
 			continue
 		}
 		consumerID, parseErr := uuid.Parse(notif.Payload)
@@ -145,6 +153,10 @@ func (l *signalListener) loop(ctx context.Context, initial *pgx.Conn) {
 			l.log.Warn("signal_listener_invalid_payload")
 			continue
 		}
-		l.hub.Notify(consumerID)
+		if notif.Channel == deliveryContentionChannel {
+			l.hub.ScheduleContentionRetry(consumerID)
+		} else {
+			l.hub.Notify(consumerID)
+		}
 	}
 }

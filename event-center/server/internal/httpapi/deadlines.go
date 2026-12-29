@@ -36,28 +36,28 @@ func (h *StreamHub) scheduleDeadlineLocked(consumerID uuid.UUID, cs *consumerStr
 	}
 	seq := cs.timerSeq
 	cs.timer = time.AfterFunc(delay, func() {
-		h.onTimer(consumerID, seq)
+		h.onTimer(consumerID, cs, seq)
 	})
 }
 
-func (h *StreamHub) onTimer(consumerID uuid.UUID, seq uint64) {
+func (h *StreamHub) onTimer(consumerID uuid.UUID, cs *consumerStreamState, seq uint64) {
 	h.mu.Lock()
-	cs := h.consumers[consumerID]
-	if cs == nil || cs.timerSeq != seq || len(cs.subs) == 0 || !h.available.Load() {
+	if h.consumers[consumerID] != cs || cs.timerSeq != seq || len(cs.subs) == 0 || !h.available.Load() {
 		h.mu.Unlock()
 		return
 	}
 	cs.timer = nil
-	startRefresh := h.markDirtyLocked(consumerID, cs)
+	cs.contentionPending = false
+	startRefresh := h.markDirtyLocked(cs)
 	h.mu.Unlock()
 
 	if startRefresh {
-		go h.runRefresh(consumerID)
+		go h.runRefresh(consumerID, cs)
 	}
 }
 
-// ScheduleContentionRetry schedules a bounded one-shot retry when an immediate claim skipped locked due rows.
-// On exhaustion, it closes the affected consumer's streams so clients reconnect cleanly.
+// ScheduleContentionRetry coalesces concurrent empty-claim signals into one bounded retry round per consumer.
+// On exhaustion across separate retry rounds, it closes only the current subscriber generation for recovery.
 func (h *StreamHub) ScheduleContentionRetry(consumerID uuid.UUID) {
 	h.mu.Lock()
 	cs := h.consumers[consumerID]
@@ -65,13 +65,19 @@ func (h *StreamHub) ScheduleContentionRetry(consumerID uuid.UUID) {
 		h.mu.Unlock()
 		return
 	}
+	if cs.contentionPending {
+		// Coalesce concurrent empty claims in the same retry round.
+		h.mu.Unlock()
+		return
+	}
 	cs.contentionAttempts++
 	if cs.contentionAttempts > maxContentionRetries {
 		h.mu.Unlock()
 		h.log.Warn("stream_contention_exhausted")
-		h.closeConsumer(consumerID)
+		h.closeConsumerState(consumerID, cs)
 		return
 	}
+	cs.contentionPending = true
 	delay := baseContentionDelay << (cs.contentionAttempts - 1)
 	if delay > maxContentionDelay {
 		delay = maxContentionDelay
@@ -79,7 +85,7 @@ func (h *StreamHub) ScheduleContentionRetry(consumerID uuid.UUID) {
 	h.cancelTimerLocked(cs)
 	seq := cs.timerSeq
 	cs.timer = time.AfterFunc(delay, func() {
-		h.onTimer(consumerID, seq)
+		h.onTimer(consumerID, cs, seq)
 	})
 	h.mu.Unlock()
 }
@@ -89,6 +95,10 @@ func (h *StreamHub) ClearContention(consumerID uuid.UUID) {
 	h.mu.Lock()
 	if cs := h.consumers[consumerID]; cs != nil {
 		cs.contentionAttempts = 0
+		if cs.contentionPending {
+			cs.contentionPending = false
+			h.cancelTimerLocked(cs)
+		}
 	}
 	h.mu.Unlock()
 }

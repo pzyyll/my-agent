@@ -42,7 +42,6 @@ func (s *Server) StreamDeliveries(ctx context.Context, _ gen.StreamDeliveriesReq
 	}
 	return sseStreamResponse{
 		ctx:        requestContextFrom(ctx),
-		srv:        s,
 		keyID:      principal.KeyID,
 		consumerID: consumerID,
 		sub:        sub,
@@ -58,7 +57,6 @@ func requestContextFrom(ctx context.Context) context.Context {
 
 type sseStreamResponse struct {
 	ctx        context.Context
-	srv        *Server
 	keyID      uuid.UUID
 	consumerID uuid.UUID
 	sub        *StreamSub
@@ -76,7 +74,8 @@ func (r sseStreamResponse) VisitStreamDeliveriesResponse(w http.ResponseWriter) 
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	if err := writeSSEFrame(w, flusher, sseOpeningFrame); err != nil {
+	writeTimeout := r.sub.hub.writeTimeout
+	if err := writeSSEFrame(w, flusher, sseOpeningFrame, writeTimeout); err != nil {
 		return nil
 	}
 	hb := time.NewTicker(r.sub.HeartbeatInterval())
@@ -89,26 +88,29 @@ func (r sseStreamResponse) VisitStreamDeliveriesResponse(w http.ResponseWriter) 
 			return nil
 		case <-r.sub.Hints():
 			vctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
-			allowed, err := r.srv.store.IsConsumerKeyActive(vctx, r.keyID, r.consumerID)
+			allowed, err := r.sub.hub.allowKey(vctx, r.keyID, r.consumerID)
 			cancel()
 			if err != nil || !allowed {
 				return nil
 			}
-			if err := writeSSEFrame(w, flusher, sseHintFrame); err != nil {
+			if err := writeSSEFrame(w, flusher, sseHintFrame, writeTimeout); err != nil {
 				return nil
 			}
 			r.sub.hub.RecordHintSent()
 		case <-hb.C:
-			if err := writeSSEFrame(w, flusher, sseHeartbeatFrame); err != nil {
+			if err := writeSSEFrame(w, flusher, sseHeartbeatFrame, writeTimeout); err != nil {
 				return nil
 			}
 		}
 	}
 }
 
-func writeSSEFrame(w http.ResponseWriter, flusher http.Flusher, frame string) error {
+func writeSSEFrame(w http.ResponseWriter, flusher http.Flusher, frame string, timeout time.Duration) error {
 	rc := http.NewResponseController(w)
-	_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+	if timeout > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+		defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+	}
 	if _, err := io.WriteString(w, frame); err != nil {
 		return err
 	}

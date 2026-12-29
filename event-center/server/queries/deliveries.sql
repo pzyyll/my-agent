@@ -105,6 +105,9 @@ SELECT
        AND d3.lease_expires_at > now()) AS next_lease_at,
     now()::timestamptz AS db_now;
 
+-- name: NotifyDeliveryContention :exec
+SELECT pg_notify('delivery_contention', sqlc.arg('consumer_id')::text);
+
 -- name: IsConsumerKeyActive :one
 SELECT EXISTS (
     SELECT 1

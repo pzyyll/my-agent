@@ -40,6 +40,7 @@ type StreamMetrics struct {
 type StreamSub struct {
 	hub        *StreamHub
 	consumerID uuid.UUID
+	state      *consumerStreamState
 	hintCh     chan struct{}
 	closedCh   chan struct{}
 	closeOnce  sync.Once
@@ -75,6 +76,7 @@ type consumerStreamState struct {
 	timer              *time.Timer
 	timerSeq           uint64
 	contentionAttempts int
+	contentionPending  bool
 }
 
 // StreamHub multiplexes committed PostgreSQL notifications to connected SSE subscribers per consumer.
@@ -84,6 +86,11 @@ type StreamHub struct {
 	maxStreamsPerConsumer int
 	maxStreamsTotal       int
 	heartbeatInterval     time.Duration
+	writeTimeout          time.Duration
+
+	// Test seams; nil defaults to Store methods.
+	scheduleFn func(context.Context, uuid.UUID) (store.ConsumerSchedule, error)
+	allowKeyFn func(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -114,10 +121,25 @@ func NewStreamHub(st *store.Store, log *zap.Logger) *StreamHub {
 		maxStreamsPerConsumer: defaultMaxStreamsPerConsumer,
 		maxStreamsTotal:       defaultMaxStreamsTotal,
 		heartbeatInterval:     defaultHeartbeatInterval,
+		writeTimeout:          sseWriteTimeout,
 		ctx:                   ctx,
 		cancel:                cancel,
 		consumers:             make(map[uuid.UUID]*consumerStreamState),
 	}
+}
+
+func (h *StreamHub) fetchSchedule(ctx context.Context, consumerID uuid.UUID) (store.ConsumerSchedule, error) {
+	if h.scheduleFn != nil {
+		return h.scheduleFn(ctx, consumerID)
+	}
+	return h.store.GetConsumerSchedule(ctx, consumerID)
+}
+
+func (h *StreamHub) allowKey(ctx context.Context, keyID, consumerID uuid.UUID) (bool, error) {
+	if h.allowKeyFn != nil {
+		return h.allowKeyFn(ctx, keyID, consumerID)
+	}
+	return h.store.IsConsumerKeyActive(ctx, keyID, consumerID)
 }
 
 // SetAvailable updates listener readiness. Transitioning to false closes all active streams so clients reconnect.
@@ -207,6 +229,7 @@ func (h *StreamHub) Subscribe(consumerID uuid.UUID) (*StreamSub, error) {
 	sub := &StreamSub{
 		hub:        h,
 		consumerID: consumerID,
+		state:      cs,
 		hintCh:     make(chan struct{}, 1),
 		closedCh:   make(chan struct{}),
 	}
@@ -214,11 +237,11 @@ func (h *StreamHub) Subscribe(consumerID uuid.UUID) (*StreamSub, error) {
 	h.totalSubs++
 	h.activeStreams.Store(int64(h.totalSubs))
 	h.totalStreamsOpened.Add(1)
-	startRefresh := h.markDirtyLocked(consumerID, cs)
+	startRefresh := h.markDirtyLocked(cs)
 	h.mu.Unlock()
 
 	if startRefresh {
-		go h.runRefresh(consumerID)
+		go h.runRefresh(consumerID, cs)
 	}
 	return sub, nil
 }
@@ -227,7 +250,7 @@ func (h *StreamHub) unsubscribe(sub *StreamSub) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	cs := h.consumers[sub.consumerID]
-	if cs == nil {
+	if cs == nil || cs != sub.state {
 		return
 	}
 	if _, ok := cs.subs[sub]; !ok {
@@ -238,9 +261,8 @@ func (h *StreamHub) unsubscribe(sub *StreamSub) {
 	h.activeStreams.Store(int64(h.totalSubs))
 	if len(cs.subs) == 0 {
 		h.cancelTimerLocked(cs)
-		if !cs.refreshing {
-			delete(h.consumers, sub.consumerID)
-		}
+		// Remove state immediately so any subsequent Subscribe creates a fresh generation isolated from in-flight refreshes.
+		delete(h.consumers, sub.consumerID)
 	}
 }
 
@@ -253,15 +275,15 @@ func (h *StreamHub) Notify(consumerID uuid.UUID) {
 		h.mu.Unlock()
 		return
 	}
-	startRefresh := h.markDirtyLocked(consumerID, cs)
+	startRefresh := h.markDirtyLocked(cs)
 	h.mu.Unlock()
 
 	if startRefresh {
-		go h.runRefresh(consumerID)
+		go h.runRefresh(consumerID, cs)
 	}
 }
 
-func (h *StreamHub) markDirtyLocked(_ uuid.UUID, cs *consumerStreamState) bool {
+func (h *StreamHub) markDirtyLocked(cs *consumerStreamState) bool {
 	cs.dirty = true
 	if cs.refreshing {
 		return false
@@ -270,16 +292,13 @@ func (h *StreamHub) markDirtyLocked(_ uuid.UUID, cs *consumerStreamState) bool {
 	return true
 }
 
-func (h *StreamHub) runRefresh(consumerID uuid.UUID) {
+func (h *StreamHub) runRefresh(consumerID uuid.UUID, cs *consumerStreamState) {
 	for {
 		h.mu.Lock()
-		cs := h.consumers[consumerID]
-		if cs == nil || len(cs.subs) == 0 || !h.available.Load() || !cs.dirty {
-			if cs != nil {
-				cs.refreshing = false
-				if len(cs.subs) == 0 {
-					delete(h.consumers, consumerID)
-				}
+		if h.consumers[consumerID] != cs || len(cs.subs) == 0 || !h.available.Load() || !cs.dirty {
+			cs.refreshing = false
+			if h.consumers[consumerID] == cs && len(cs.subs) == 0 {
+				delete(h.consumers, consumerID)
 			}
 			h.mu.Unlock()
 			return
@@ -288,23 +307,33 @@ func (h *StreamHub) runRefresh(consumerID uuid.UUID) {
 		h.mu.Unlock()
 
 		qctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
-		sched, err := h.store.GetConsumerSchedule(qctx, consumerID)
+		sched, err := h.fetchSchedule(qctx, consumerID)
 		cancel()
 		if err != nil {
 			if h.ctx.Err() != nil {
 				return
 			}
-			h.log.Warn("stream_refresh_failed", zap.Error(err))
-			h.closeConsumer(consumerID)
+			h.mu.Lock()
+			stillCurrent := h.consumers[consumerID] == cs
+			if stillCurrent {
+				cs.refreshing = false
+			}
+			h.mu.Unlock()
+			if stillCurrent {
+				h.log.Warn("stream_refresh_failed", zap.Error(err))
+				h.closeConsumerState(consumerID, cs)
+			}
 			return
 		}
 		h.mu.Lock()
-		cs = h.consumers[consumerID]
-		if cs != nil && len(cs.subs) > 0 && h.available.Load() {
+		if h.consumers[consumerID] == cs && len(cs.subs) > 0 && h.available.Load() {
 			if !sched.HasDue {
 				cs.contentionAttempts = 0
+				cs.contentionPending = false
 			}
-			h.scheduleDeadlineLocked(consumerID, cs, sched.NextWakeAt, sched.DBNow)
+			if !cs.contentionPending {
+				h.scheduleDeadlineLocked(consumerID, cs, sched.NextWakeAt, sched.DBNow)
+			}
 			if sched.HasDue {
 				for sub := range cs.subs {
 					select {
@@ -318,10 +347,9 @@ func (h *StreamHub) runRefresh(consumerID uuid.UUID) {
 	}
 }
 
-func (h *StreamHub) closeConsumer(consumerID uuid.UUID) {
+func (h *StreamHub) closeConsumerState(consumerID uuid.UUID, cs *consumerStreamState) {
 	h.mu.Lock()
-	cs := h.consumers[consumerID]
-	if cs == nil {
+	if h.consumers[consumerID] != cs {
 		h.mu.Unlock()
 		return
 	}
