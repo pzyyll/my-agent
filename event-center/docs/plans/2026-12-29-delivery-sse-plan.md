@@ -18,7 +18,14 @@
 
 ## File map
 
-Paths start at `event-center/` unless marked `pi-myagent/` (the sibling repository). Each row defines the files for the matching task.
+`my-agent` and `pi-myagent` are separate Git repositories under `F:/workspace/my/`. Kanban is **not** inside `my-agent`.
+
+| Tasks | Working directory | Path from the `my-agent` repository root |
+| --- | --- | --- |
+| 1–5 and 7 (Event Center) | `F:/workspace/my/my-agent/event-center/` | `event-center/` |
+| 6 (Kanban) | `F:/workspace/my/pi-myagent/` | `../pi-myagent/` |
+
+Resolve each file below from its task's working directory. From `event-center/`, use `../../pi-myagent/` to reach the Kanban repository. Commit changes separately in each repository.
 
 | Task | Create | Modify | Test |
 | --- | --- | --- | --- |
@@ -27,7 +34,7 @@ Paths start at `event-center/` unless marked `pi-myagent/` (the sibling reposito
 | 3 | `server/internal/httpapi/deadlines.go` | `server/internal/httpapi/hub.go`, `server/queries/deliveries.sql`, `server/internal/store/deliveries.go` | Extend `server/tests/integration/stream_test.go` |
 | 4 | `sdk/typescript/src/stream.ts` | `sdk/typescript/src/client.ts`, `sdk/typescript/src/consumer.ts`, `sdk/typescript/src/index.ts` | Create `sdk/typescript/tests/stream.test.ts` |
 | 5 | `adapters/pi-roam/availability.server.ts` | `adapters/pi-roam/server.ts`, `adapters/pi-roam/provider.server.ts`, `adapters/pi-roam/settings.server.ts`, `packages/pi-roam-provider/contract.server.ts` | Extend `adapters/pi-roam/tests/provider.test.ts`, `adapters/pi-roam/tests/go-e2e.test.ts` |
-| 6 | None | `pi-myagent/roam/kanban/integrations/event-center.server.ts`, `pi-myagent/roam/kanban/server.ts`, `pi-myagent/package.json`, `pi-myagent/bun.lock` | Extend `pi-myagent/roam/kanban/test/event-center.test.ts`, `pi-myagent/roam/kanban/test/provider-integration.test.ts` and its provider fixture under `pi-myagent/test/fixtures/event-center-provider/` |
+| 6 | None | `roam/kanban/integrations/event-center.server.ts`, `roam/kanban/server.ts`, `package.json`, `bun.lock` | Extend `roam/kanban/test/event-center.test.ts`, `roam/kanban/test/provider-integration.test.ts` and its provider fixture under `test/fixtures/event-center-provider/` |
 | 7 | None | `docs/operations/deployment.md`, `sdk/typescript/README.md`, `adapters/pi-roam/README.md`, `packages/pi-roam-provider/README.md` | Extend `adapters/pi-roam/tests/go-e2e.test.ts` |
 
 Regenerate outputs with `mise run generate` after contract or query changes. Do not edit generated code by hand.
@@ -100,10 +107,13 @@ Run twice: `mise run test:adapter`. Require the new provider cases and the real 
 - [ ] **Green:** Use the new contract alongside v1. Hold references for the subscription lifetime and pass the Pi call context. After source subscription, wait for a revision, drain with `waitSeconds: 0`, then wait with the last observed revision. On source edits, cancel the wait and refresh subscriptions. If no sources exist, await a board configuration change. If the provider is unavailable, report degraded status and retry discovery with backoff, not claims.
 - [ ] Preserve source rechecks, quarantine, idempotent ingest and durable wake before ACK. Verify redelivery after ACK failure creates no duplicate card. Do not change dispatch authorization or human review. Test with a local contract copy before any package release. Update the dependency and lockfile only after an approved package release.
 
-Run twice from `pi-myagent/`:
+Run twice from `F:/workspace/my/pi-myagent/`. The subshell below starts in `my-agent/event-center/` and restores that directory on exit:
 
 ```sh
+(
+cd ../../pi-myagent || exit 1
 node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit roam/kanban/test/event-center.test.ts roam/kanban/test/provider-integration.test.ts
+)
 ```
 
 ### 7. Prove idle behavior and stage deployment
@@ -115,7 +125,7 @@ node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/t
 
 ## Release and rollback
 
-1. Run `mise run generate`, `mise run test`, `mise run test:race` and the sibling tests. Review generated diffs. Confirm no recurring delivery checks in the new path. Legacy long polling, unrelated watcher schedules and River maintenance are outside this guarantee.
+1. Run `mise run generate`, `mise run test`, `mise run test:race` from `event-center/`, then run the Task 6 test command above. Review generated diffs. Confirm no recurring delivery checks in the new path. Legacy long polling, unrelated watcher schedules and River maintenance are outside this guarantee.
 2. Deploy the additive migration and server first. Verify each replica has a working listener. Test the SDK and adapter in isolation before publishing the contract or enabling Kanban. Obtain approval before publishing, deploying or changing production settings.
 3. Enable one test consumer, then migrate remaining consumers in stages. Stop on missed wakes, unauthorized hints, growing backlog or repeated idle claims. Roll back clients first to the explicitly selected legacy transport or previous version. Keep durable rows, subscriptions and leases intact. Remove the trigger only after all stream clients are off and the previous server is restored.
 4. Do not add WebSocket, mobile push, a new broker or exactly-once guarantees. Do not remove the existing claim endpoint. Track removal of compatibility mode separately.
