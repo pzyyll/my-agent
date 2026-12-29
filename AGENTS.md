@@ -4,7 +4,6 @@
 
 - If available, use `gh api` to read GitHub repository content. See `gh --help`.
 - Name branches `feat/*`, `fix/*`, or `refactor/*`.
-- Automatically submit all relevant changes, do not push.
 
 ## Analysis Output
 
