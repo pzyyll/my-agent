@@ -184,11 +184,12 @@ export class EventCenterClient {
       createConsumerKeyOperation({ client: this.api, path: { id }, body: input }),
     );
   }
-  listSources(query = ""): Promise<SourceList> {
+  listSources(query = "", signal?: AbortSignal): Promise<SourceList> {
     return this.finish<SourceList>(
       listSourcesOperation({
         client: this.api,
         query: parseQuery(query) as ListSourcesData["query"],
+        ...(signal ? { signal } : {}),
       }),
     );
   }

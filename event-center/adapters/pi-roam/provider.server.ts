@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { type Ctx, type FacetHost, type PiRoamPrincipal, invalid } from "@earendil-works/pi-roam/v1";
 import { createAgentTools, EventCenterClient, EventCenterError } from "@event-center/sdk";
-import { EventCenterProvider } from "./contract.server.ts";
+import { EventCenterProvider, EventCenterSourceDirectory } from "./contract.server.ts";
 import type { SettingsService } from "./settings.server.ts";
 
 // Never forward HTTP response bodies, credentials or raw transport errors to a consumer.
@@ -14,6 +14,30 @@ async function request<T>(run: () => Promise<T>): Promise<T> {
 }
 
 export function serveProvider(host: FacetHost<PiRoamPrincipal>, settings: SettingsService) {
+  host.serve(EventCenterSourceDirectory, () => ({
+    list: (_, ctx) => request(async () => {
+      const { configured, baseUrl, admin } = await settings.connection(ctx, ["token"]);
+      if (!configured || !baseUrl || !admin) throw new Error("Event Center is not configured");
+      const client = new EventCenterClient({ baseUrl, apiKey: admin });
+      const sources = [];
+      const seen = new Set<string>();
+      let cursor = "";
+      for (;;) {
+        ctx.abortSignal?.throwIfAborted();
+        const page = await client.listSources(cursor ? new URLSearchParams({ cursor }).toString() : "", ctx.abortSignal);
+        for (const { source } of page.items) {
+          const { id, name, provider, external_id } = source;
+          const repository = provider === "github" && external_id && /^[\w-]+\/[\w.-]+$/.test(external_id) ? external_id : undefined;
+          sources.push({ id, label: name, provider, ...(repository ? { repository } : {}) });
+        }
+        if (!page.next_cursor) return { sources };
+        cursor = page.next_cursor;
+        if (seen.has(cursor)) throw new Error("Repeated source cursor");
+        seen.add(cursor);
+      }
+    }),
+  }), { untraced: true });
+
   host.serve(EventCenterProvider, ({ plugin }) => {
     const identity = (ctx: Ctx<PiRoamPrincipal>) => request(() => settings.pluginConsumer(ctx, plugin));
     const deliveries = async (ctx: Ctx<PiRoamPrincipal>) => {

@@ -1,2 +1,2 @@
 // Canonical contract lives in the publishable package; this export keeps the adapter path stable.
-export { EventCenterAvailability, EventCenterProvider } from "@pzyyll/event-center-pi-roam-provider/contract.server";
+export { EventCenterAvailability, EventCenterProvider, EventCenterSourceDirectory } from "@pzyyll/event-center-pi-roam-provider/contract.server";

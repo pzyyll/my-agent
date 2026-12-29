@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { owner, testServer, type TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { EventCenterAvailability, EventCenterProvider } from "@event-center/pi-roam/contract.server";
+import { EventCenterAvailability, EventCenterProvider, EventCenterSourceDirectory } from "@event-center/pi-roam/contract.server";
 import { EventCenterSettings } from "../contract.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -13,8 +13,10 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
   const consumers: { id: string; name: string; status: string }[] = [];
   const calls: { path: string; auth?: string; body: Record<string, unknown> }[] = [];
   let keys = 0;
+  const sourceCalls: (string | null)[] = [];
   const http = createServer(async (req, res) => {
-    const path = new URL(req.url!, "http://localhost").pathname;
+    const url = new URL(req.url!, "http://localhost");
+    const path = url.pathname;
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
@@ -30,6 +32,17 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
       return send(consumer, 201);
     }
     if (path.endsWith("/keys")) return send({ key: `delivery-secret-${++keys}` }, 201);
+    if (path === "/api/v1/sources") {
+      const cursor = url.searchParams.get("cursor");
+      sourceCalls.push(cursor);
+      if (req.method !== "GET" || req.headers.authorization !== "Bearer management-secret" || sourceCalls.length > 2) {
+        return send({ detail: "management-secret delivery-secret-1" }, 403);
+      }
+      return send(cursor ? { items: [{ source: { id: "s2", name: "Generic", provider: "generic", external_id: "private" } }] } : {
+        items: [{ source: { id: "s1", name: "Issues", provider: "github", external_id: "acme/repo", metadata: { secret: "private" } },
+          webhook: { url: "https://example.test/private" }, webhook_secret: "private" }], next_cursor: "a+b&c",
+      });
+    }
     return send({ detail: "management-secret delivery-secret-1" }, 403);
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -71,6 +84,19 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
         });
         assert.equal(calls.at(-1)?.auth, "Bearer delivery-secret-1");
       } finally { provider.release(); }
+      const directory = await c.get(EventCenterSourceDirectory, {}, c);
+      try {
+        assert.deepEqual(await directory.list({}, c), { sources: [
+          { id: "s1", label: "Issues", provider: "github", repository: "acme/repo" },
+          { id: "s2", label: "Generic", provider: "generic" },
+        ] });
+        assert.deepEqual(sourceCalls, [null, "a+b&c"]);
+        await assert.rejects(directory.list({}, c), (err) => {
+          assert.doesNotMatch(String(err), /secret/);
+          return true;
+        });
+        assert.deepEqual(sourceCalls, [null, "a+b&c", null]);
+      } finally { directory.release(); }
     }, ctx);
   } finally {
     await host?.close(ctx);

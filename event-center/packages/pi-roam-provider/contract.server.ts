@@ -38,3 +38,12 @@ export const EventCenterAvailability = eventCenterPlugin.local("availability", {
     waitForChange: method(obj({ after: str({ max: 200 }) }), obj({ revision: str({ min: 1, max: 200 }) })),
   },
 });
+
+/** Server-only display data. Consumers must authorize administrators before listing sources. */
+export const EventCenterSourceDirectory = eventCenterPlugin.local("source-directory", {
+  version: 1,
+  params: {},
+  members: {
+    list: method(obj({}), obj({ sources: arr(obj({ id: str(), label: str(), repository: opt(str()), provider: opt(str()) })) })),
+  },
+});

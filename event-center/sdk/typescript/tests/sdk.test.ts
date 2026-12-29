@@ -68,3 +68,14 @@ describe("Event Center SDK", () => {
     expect(tools.pendingRepairs()).toHaveLength(1);
   });
 });
+
+test("settings can cancel a source listing while the server is slow", async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch() {
+    await Bun.sleep(500);
+    return Response.json({ items: [] });
+  } });
+  try {
+    const client = new EventCenterClient({ baseUrl: server.url.href });
+    await expect(client.listSources("", AbortSignal.timeout(80))).rejects.toThrow();
+  } finally { await server.stop(true); }
+});
