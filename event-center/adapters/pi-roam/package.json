@@ -19,7 +19,8 @@
     "react": "19.3.0"
   },
   "dependencies": {
-    "@event-center/sdk": "file:../../sdk/typescript"
+    "@event-center/sdk": "file:../../sdk/typescript",
+    "@pzyyll/event-center-pi-roam-provider": "file:../../packages/pi-roam-provider"
   },
   "exports": {
     "./contract": "./contract.ts",

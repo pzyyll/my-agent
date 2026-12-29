@@ -31,12 +31,12 @@ Each delivery is placed in its owning session's main conversation with `author.k
 
 ## Consume events from another server plugin
 
-Import `EventCenterProvider` from `@event-center/pi-roam/contract.server` in the server facet only. The build must resolve this contract package. It is private to this repository, not a published npm package. The running `event.center` plugin is optional. Do not add it to `requires` if the consuming plugin can operate without it.
+External plugins import `EventCenterProvider` from the server-only contract package `@pzyyll/event-center-pi-roam-provider/contract.server`. It is published to GitHub Packages; see the [package README](../../packages/pi-roam-provider/README.md) for registry authentication and installation. The adapter's `@event-center/pi-roam/contract.server` export is a private compatibility re-export for code inside this repository. Run imports on the server facet only. The running `event.center` plugin is optional; do not add it to `requires` if the consuming plugin can operate without it.
 
 Use the server call context `ctx` and your own fixed plugin name. Set a discovery timeout so that a missing provider cannot block startup. Run ingestion separately from interactive requests.
 
 ```ts
-import { EventCenterProvider } from "@event-center/pi-roam/contract.server";
+import { EventCenterProvider } from "@pzyyll/event-center-pi-roam-provider/contract.server";
 
 const provider = await ctx.get(EventCenterProvider, { plugin: myPlugin.name }, { readyTimeout: 500 })
   .catch(() => undefined);

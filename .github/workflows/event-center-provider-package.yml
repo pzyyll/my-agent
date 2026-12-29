@@ -1,0 +1,54 @@
+name: Event Center Pi Roam provider package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - event-center/packages/pi-roam-provider/**
+      - .github/workflows/event-center-provider-package.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: event-center-provider-package
+  cancel-in-progress: false
+
+jobs:
+  publish-provider:
+    name: Publish provider contract to GitHub Packages
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node and GitHub Packages authentication
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: https://npm.pkg.github.com
+          scope: '@pzyyll'
+
+      - name: Verify package version matches Event Center
+        shell: bash
+        run: |
+          version="$(node -p "require('./event-center/packages/pi-roam-provider/package.json').version")"
+          expected="$(tr -d '\r\n' < event-center/version.txt)"
+          test "$version" = "$expected" || { echo "Provider version $version differs from Event Center $expected"; exit 1; }
+
+      - name: Validate package contents
+        working-directory: event-center/packages/pi-roam-provider
+        run: npm pack --dry-run
+
+      - name: Publish package
+        working-directory: event-center/packages/pi-roam-provider
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

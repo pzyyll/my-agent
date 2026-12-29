@@ -7,9 +7,10 @@
     },
     "pi-roam": {
       "name": "@event-center/pi-roam",
-      "version": "0.5.0",
+      "version": "0.6.1",
       "dependencies": {
         "@event-center/sdk": "file:../../sdk/typescript",
+        "@pzyyll/event-center-pi-roam-provider": "file:../../packages/pi-roam-provider",
       },
       "devDependencies": {
         "@earendil-works/pi-roam": "1.11.0",
@@ -644,6 +645,8 @@
     "@aws-sdk/nested-clients/@smithy/node-http-handler": ["@smithy/node-http-handler@4.14.2", "", { "dependencies": { "@smithy/core": "^3.39.0", "@smithy/types": "^4.20.0", "tslib": "^2.6.2" } }, "sha512-i1uORV1v3qBqP43ayRKzIdm1q5x14tf8N4Dd06/QUX1Szm6VxHMrTsu20X5E63UFsaNZCRjI4SXG0jDmqYa+3w=="],
 
     "@event-center/pi-roam/@event-center/sdk": ["@event-center/sdk@file:../sdk/typescript", { "devDependencies": { "@hey-api/openapi-ts": "0.99.0", "typescript": "6.0.3" } }],
+
+    "@event-center/pi-roam/@pzyyll/event-center-pi-roam-provider": ["@pzyyll/event-center-pi-roam-provider@file:../packages/pi-roam-provider", { "peerDependencies": { "@earendil-works/pi-roam": "^1.11.0 || ^1.12.0" } }],
 
     "@hey-api/openapi-ts/commander": ["commander@15.0.0", "", {}, "sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg=="],
 

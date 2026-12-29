@@ -23,6 +23,11 @@
           "type": "json",
           "path": "adapters/pi-roam/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/pi-roam-provider/package.json",
+          "jsonpath": "$.version"
         }
       ]
     }

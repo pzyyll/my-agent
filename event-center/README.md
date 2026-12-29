@@ -18,6 +18,8 @@ Integration tests start a real PostgreSQL 18 container through Testcontainers an
 
 ## Pi Roam adapter
 
+The public server contract for other plugins is the [Pi Roam provider package](packages/pi-roam-provider/README.md), published from this repository to GitHub Packages as `@pzyyll/event-center-pi-roam-provider`.
+
 The native plugin in `adapters/pi-roam` installs into a Pi Roam plugins folder. Its server facet long-polls Event Center deliveries: it places each event in the target session's main conversation as an untrusted plugin input (`author.kind = plugin`, `requestId = event.id`) and ACKs only after Pi Roam accepts it.
 
 It registers callable management tools through Pi Roam's native tool-switch kind (`event__center__tools__*`). Each session gets its own Event Center consumer automatically, and notifications return to the session that asked for the monitor. The only global configuration is the Event Center URL and one Event Center token, plus an optional built-in GitHub token, stored in Pi Vault. There are no owner-approval or per-session setup steps. See the [setup guide](adapters/pi-roam/README.md#one-time-connection-setup).

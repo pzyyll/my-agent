@@ -1,0 +1,26 @@
+{
+  "name": "@pzyyll/event-center-pi-roam-provider",
+  "version": "0.6.1",
+  "description": "Server-only Event Center consumer provider contract for Pi Roam plugins",
+  "type": "module",
+  "license": "UNLICENSED",
+  "files": [
+    "contract.server.ts",
+    "README.md"
+  ],
+  "exports": {
+    "./contract.server": "./contract.server.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.11.0 || ^1.12.0"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pzyyll/my-agent.git",
+    "directory": "event-center/packages/pi-roam-provider"
+  }
+}
