@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.6.1...event-center-v0.7.0) (2026-12-29)
+
+
+### Features
+
+* **event-center:** expose isolated plugin consumers through a Pi Roam server contract ([31f56d8](https://github.com/pzyyll/my-agent/commit/31f56d81856f24afd30b2d050d0f297056ad7fd5))
+* **event-center:** package Pi Roam provider contract for GitHub Packages ([f2291f3](https://github.com/pzyyll/my-agent/commit/f2291f398629584fe80407a51702c342bb6430ea))
+
 ## [0.6.1](https://github.com/pzyyll/my-agent/compare/event-center-v0.6.0...event-center-v0.6.1) (2026-12-28)
 
 
