@@ -289,6 +289,58 @@ func (s *Store) ReplayDelivery(ctx context.Context, id uuid.UUID) (DeliveryRow, 
 	return deliveryFromGenerated(updated), nil
 }
 
+// ConsumerSchedule summarizes due work and the earliest future retry/lease deadline using database time.
+type ConsumerSchedule struct {
+	HasDue     bool
+	NextWakeAt *time.Time
+	DBNow      time.Time
+}
+
+// GetConsumerSchedule computes due work and the earliest future deadline without locking or leasing.
+func (s *Store) GetConsumerSchedule(ctx context.Context, consumerID uuid.UUID) (ConsumerSchedule, error) {
+	row, err := s.queries.GetConsumerSchedule(ctx, consumerID)
+	if err != nil {
+		return ConsumerSchedule{}, err
+	}
+	var next *time.Time
+	for _, cand := range []any{row.NextRetryAt, row.NextLeaseAt} {
+		var t time.Time
+		switch v := cand.(type) {
+		case time.Time:
+			t = v
+		case *time.Time:
+			if v == nil {
+				continue
+			}
+			t = *v
+		default:
+			continue
+		}
+		if next == nil || t.Before(*next) {
+			cp := t
+			next = &cp
+		}
+	}
+	return ConsumerSchedule{
+		HasDue:     row.HasDue,
+		NextWakeAt: next,
+		DBNow:      row.DbNow,
+	}, nil
+}
+
+// HasDueDelivery checks without locking whether consumerID has any due pending/retry delivery or expired lease.
+func (s *Store) HasDueDelivery(ctx context.Context, consumerID uuid.UUID) (bool, error) {
+	return s.queries.HasDueDelivery(ctx, consumerID)
+}
+
+// IsConsumerKeyActive revalidates that keyID is unrevoked, scoped for consumption, and belongs to an active consumer.
+func (s *Store) IsConsumerKeyActive(ctx context.Context, keyID, consumerID uuid.UUID) (bool, error) {
+	return s.queries.IsConsumerKeyActive(ctx, generated.IsConsumerKeyActiveParams{
+		KeyID:      keyID,
+		ConsumerID: &consumerID,
+	})
+}
+
 // DeleteAcknowledgedBefore prunes acknowledged deliveries older than cutoff (retention).
 func (s *Store) DeleteAcknowledgedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	return s.queries.DeleteAcknowledgedBefore(ctx, &cutoff)

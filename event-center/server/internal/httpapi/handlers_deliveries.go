@@ -77,18 +77,26 @@ func (s *Server) ListDeliveries(ctx context.Context, req gen.ListDeliveriesReque
 	return gen.ListDeliveries200JSONResponse(out), nil
 }
 
-// ClaimDeliveries implements POST /api/v1/deliveries/claim with HTTPS long polling.
-func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesRequestObject) (gen.ClaimDeliveriesResponseObject, error) {
+func (s *Server) authorizeConsumer(ctx context.Context) (uuid.UUID, *gen.Problem) {
 	principal, ok := principalFromCtx(ctx)
 	if !ok || principal.ConsumerID == nil {
 		p := newProblem(403, "forbidden", "Forbidden", "a consumer API key is required to claim deliveries")
-		return gen.ClaimDeliveries403ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+		return uuid.Nil, &p
 	}
 	consumerID := *principal.ConsumerID
 	consumer, err := s.store.GetConsumer(ctx, consumerID)
 	if err != nil || consumer.Status != "active" {
 		p := newProblem(403, "forbidden", "Forbidden", "consumer is disabled or missing")
-		return gen.ClaimDeliveries403ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+		return uuid.Nil, &p
+	}
+	return consumerID, nil
+}
+
+// ClaimDeliveries implements POST /api/v1/deliveries/claim with HTTPS long polling.
+func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesRequestObject) (gen.ClaimDeliveriesResponseObject, error) {
+	consumerID, errProb := s.authorizeConsumer(ctx)
+	if errProb != nil {
+		return gen.ClaimDeliveries403ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(*errProb)}, nil
 	}
 	limit := s.cfg.ClaimDefaultLimit
 	wait := s.cfg.ClaimDefaultWait
@@ -114,6 +122,19 @@ func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesReq
 		claimed, err := s.store.ClaimDeliveries(ctx, consumerID, limit, s.cfg.LeaseTTL)
 		if err != nil {
 			return nil, err
+		}
+		if len(claimed) > 0 {
+			if s.hub != nil {
+				s.hub.ClearContention(consumerID)
+			}
+		} else if wait == 0 && s.hub != nil {
+			if due, derr := s.store.HasDueDelivery(ctx, consumerID); derr == nil {
+				if due {
+					s.hub.ScheduleContentionRetry(consumerID)
+				} else {
+					s.hub.ClearContention(consumerID)
+				}
+			}
 		}
 		if len(claimed) > 0 || !time.Now().Before(deadline) {
 			items := make([]gen.ClaimedDelivery, 0, len(claimed))

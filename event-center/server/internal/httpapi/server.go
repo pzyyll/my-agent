@@ -28,6 +28,7 @@ type Server struct {
 	worker  *worker.Manager
 	watcher *watcher.Service
 	pool    *pgxpool.Pool
+	hub     *StreamHub
 	ready   func(context.Context) error
 }
 
@@ -36,6 +37,11 @@ var _ gen.StrictServerInterface = (*Server)(nil)
 // NewServer builds the strict API implementation from the application services.
 func NewServer(cfg config.Config, lg *zap.Logger, st *store.Store, wk *worker.Manager, ws *watcher.Service, pool *pgxpool.Pool) *Server {
 	return &Server{cfg: cfg, log: lg, store: st, worker: wk, watcher: ws, pool: pool, ready: pool.Ping}
+}
+
+// SetStreamHub attaches the PostgreSQL-notification SSE hub for GET /api/v1/deliveries/stream.
+func (s *Server) SetStreamHub(hub *StreamHub) {
+	s.hub = hub
 }
 
 func (s *Server) logger() *zap.Logger {

@@ -1875,6 +1875,43 @@ export type ClaimDeliveriesResponses = {
 
 export type ClaimDeliveriesResponse = ClaimDeliveriesResponses[keyof ClaimDeliveriesResponses];
 
+export type StreamDeliveriesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/deliveries/stream';
+};
+
+export type StreamDeliveriesErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type StreamDeliveriesError = StreamDeliveriesErrors[keyof StreamDeliveriesErrors];
+
+export type StreamDeliveriesResponses = {
+    /**
+     * SSE availability stream
+     */
+    200: string;
+};
+
+export type StreamDeliveriesResponse = StreamDeliveriesResponses[keyof StreamDeliveriesResponses];
+
 export type AckDeliveryData = {
     body: LeaseRequest;
     path: {

@@ -100,6 +100,49 @@ func (q *Queries) ExpireLeases(ctx context.Context, consumerID uuid.UUID) error 
 	return err
 }
 
+const getConsumerSchedule = `-- name: GetConsumerSchedule :one
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM deliveries d1
+        WHERE d1.consumer_id = $1
+          AND (
+              (d1.status IN ('pending', 'retry') AND d1.next_attempt_at <= now())
+              OR (d1.status = 'leased' AND d1.lease_expires_at <= now())
+          )
+    ) AS has_due,
+    (SELECT min(d2.next_attempt_at)
+     FROM deliveries d2
+     WHERE d2.consumer_id = $1
+       AND d2.status IN ('pending', 'retry')
+       AND d2.next_attempt_at > now()) AS next_retry_at,
+    (SELECT min(d3.lease_expires_at)
+     FROM deliveries d3
+     WHERE d3.consumer_id = $1
+       AND d3.status = 'leased'
+       AND d3.lease_expires_at > now()) AS next_lease_at,
+    now()::timestamptz AS db_now
+`
+
+type GetConsumerScheduleRow struct {
+	HasDue      bool
+	NextRetryAt interface{}
+	NextLeaseAt interface{}
+	DbNow       time.Time
+}
+
+func (q *Queries) GetConsumerSchedule(ctx context.Context, consumerID uuid.UUID) (GetConsumerScheduleRow, error) {
+	row := q.db.QueryRow(ctx, getConsumerSchedule, consumerID)
+	var i GetConsumerScheduleRow
+	err := row.Scan(
+		&i.HasDue,
+		&i.NextRetryAt,
+		&i.NextLeaseAt,
+		&i.DbNow,
+	)
+	return i, err
+}
+
 const getDelivery = `-- name: GetDelivery :one
 SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
 FROM deliveries
@@ -128,6 +171,25 @@ func (q *Queries) GetDelivery(ctx context.Context, id uuid.UUID) (Delivery, erro
 	return i, err
 }
 
+const hasDueDelivery = `-- name: HasDueDelivery :one
+SELECT EXISTS (
+    SELECT 1
+    FROM deliveries
+    WHERE consumer_id = $1
+      AND (
+          (status IN ('pending', 'retry') AND next_attempt_at <= now())
+          OR (status = 'leased' AND lease_expires_at <= now())
+      )
+)
+`
+
+func (q *Queries) HasDueDelivery(ctx context.Context, consumerID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasDueDelivery, consumerID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertDeliveryIfAbsent = `-- name: InsertDeliveryIfAbsent :one
 INSERT INTO deliveries(id, subscription_id, consumer_id, event_id, status, max_attempts)
 VALUES($1, $2, $3, $4, 'pending', $5)
@@ -154,6 +216,31 @@ func (q *Queries) InsertDeliveryIfAbsent(ctx context.Context, arg InsertDelivery
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const isConsumerKeyActive = `-- name: IsConsumerKeyActive :one
+SELECT EXISTS (
+    SELECT 1
+    FROM api_keys k
+    JOIN consumers c ON c.id = k.consumer_id
+    WHERE k.id = $1
+      AND k.consumer_id = $2
+      AND k.revoked_at IS NULL
+      AND 'deliveries:consume' = ANY(k.scopes)
+      AND c.status = 'active'
+)
+`
+
+type IsConsumerKeyActiveParams struct {
+	KeyID      uuid.UUID
+	ConsumerID *uuid.UUID
+}
+
+func (q *Queries) IsConsumerKeyActive(ctx context.Context, arg IsConsumerKeyActiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isConsumerKeyActive, arg.KeyID, arg.ConsumerID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const leaseDelivery = `-- name: LeaseDelivery :one

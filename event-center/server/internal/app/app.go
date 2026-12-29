@@ -23,11 +23,14 @@ import (
 
 // App is one running Event Center instance.
 type App struct {
-	cfg    config.Config
-	log    *zap.Logger
-	pool   *pgxpool.Pool
-	worker *worker.Manager
-	router *http.Server
+	cfg          config.Config
+	log          *zap.Logger
+	pool         *pgxpool.Pool
+	worker       *worker.Manager
+	hub          *httpapi.StreamHub
+	listener     *signalListener
+	listenCancel context.CancelFunc
+	router       *http.Server
 }
 
 // New opens PostgreSQL, applies migrations, starts River workers and builds the HTTP surface.
@@ -73,9 +76,14 @@ func New(ctx context.Context, cfg config.Config, log *zap.Logger) (*App, error) 
 		return nil, err
 	}
 	srv := httpapi.NewServer(cfg, log, st, wm, ws, pool)
+	hub := httpapi.NewStreamHub(st, log)
+	srv.SetStreamHub(hub)
+	listenCtx, listenCancel := context.WithCancel(context.Background())
+	listener := newSignalListener(cfg.DatabaseURL, hub, log)
+	listener.Start(listenCtx)
 	router := httpapi.NewRouter(httpapi.Dependencies{Logger: log, Server: srv})
 	a := &App{
-		cfg: cfg, log: log, pool: pool, worker: wm,
+		cfg: cfg, log: log, pool: pool, worker: wm, hub: hub, listener: listener, listenCancel: listenCancel,
 		router: &http.Server{Addr: cfg.HTTPAddr, Handler: router, ReadHeaderTimeout: 10 * time.Second},
 	}
 	return a, nil
@@ -94,6 +102,7 @@ func (a *App) Run(ctx context.Context) error {
 	a.log.Info("server_started", zap.String("addr", a.cfg.HTTPAddr), zap.String("env", a.cfg.Env))
 	select {
 	case <-ctx.Done():
+		a.stopStreams()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), a.cfg.ShutdownTimeout)
 		defer cancel()
 		err := a.router.Shutdown(shutdownCtx)
@@ -108,8 +117,23 @@ func (a *App) Run(ctx context.Context) error {
 	}
 }
 
-// Close stops River and releases the database pool.
+func (a *App) stopStreams() {
+	if a.listenCancel != nil {
+		a.listenCancel()
+		a.listenCancel = nil
+	}
+	if a.hub != nil {
+		a.hub.Close()
+	}
+	if a.listener != nil {
+		a.listener.Wait()
+		a.listener = nil
+	}
+}
+
+// Close stops SSE streams, River and releases the database pool.
 func (a *App) Close() {
+	a.stopStreams()
 	if a.worker != nil {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		a.worker.Stop(stopCtx)

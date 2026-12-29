@@ -71,6 +71,52 @@ SET status = 'pending', attempt_count = 0, next_attempt_at = now(), lease_token 
 WHERE id = sqlc.arg('id')
 RETURNING id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at;
 
+-- name: HasDueDelivery :one
+SELECT EXISTS (
+    SELECT 1
+    FROM deliveries
+    WHERE consumer_id = sqlc.arg('consumer_id')
+      AND (
+          (status IN ('pending', 'retry') AND next_attempt_at <= now())
+          OR (status = 'leased' AND lease_expires_at <= now())
+      )
+);
+
+-- name: GetConsumerSchedule :one
+SELECT
+    EXISTS (
+        SELECT 1
+        FROM deliveries d1
+        WHERE d1.consumer_id = sqlc.arg('consumer_id')
+          AND (
+              (d1.status IN ('pending', 'retry') AND d1.next_attempt_at <= now())
+              OR (d1.status = 'leased' AND d1.lease_expires_at <= now())
+          )
+    ) AS has_due,
+    (SELECT min(d2.next_attempt_at)
+     FROM deliveries d2
+     WHERE d2.consumer_id = sqlc.arg('consumer_id')
+       AND d2.status IN ('pending', 'retry')
+       AND d2.next_attempt_at > now()) AS next_retry_at,
+    (SELECT min(d3.lease_expires_at)
+     FROM deliveries d3
+     WHERE d3.consumer_id = sqlc.arg('consumer_id')
+       AND d3.status = 'leased'
+       AND d3.lease_expires_at > now()) AS next_lease_at,
+    now()::timestamptz AS db_now;
+
+-- name: IsConsumerKeyActive :one
+SELECT EXISTS (
+    SELECT 1
+    FROM api_keys k
+    JOIN consumers c ON c.id = k.consumer_id
+    WHERE k.id = sqlc.arg('key_id')
+      AND k.consumer_id = sqlc.arg('consumer_id')
+      AND k.revoked_at IS NULL
+      AND 'deliveries:consume' = ANY(k.scopes)
+      AND c.status = 'active'
+);
+
 -- name: DeleteAcknowledgedBefore :execrows
 DELETE FROM deliveries
 WHERE status = 'acknowledged' AND acked_at < sqlc.arg('cutoff');

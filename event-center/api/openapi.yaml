@@ -994,6 +994,33 @@ paths:
                 $ref: "#/components/schemas/ClaimResponse"
         "403":
           $ref: "#/components/responses/Problem"
+  /api/v1/deliveries/stream:
+    get:
+      operationId: streamDeliveries
+      tags: [deliveries]
+      description: Server-sent events stream emitting delivery.available hints for the authenticated consumer.
+      responses:
+        "200":
+          description: SSE availability stream
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            X-Accel-Buffering:
+              schema:
+                type: string
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
   /api/v1/deliveries/{id}/ack:
     parameters:
       - $ref: "#/components/parameters/PathId"
