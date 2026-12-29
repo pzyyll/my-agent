@@ -18,6 +18,8 @@ const Store = eventCenterPlugin.local("connection-store", {
   version: 1, params: {}, members: { read: method(obj({}), union([Row, nul()])), save: method(Row, nul()) },
 });
 
+// Session IDs are UUIDs. Provider queues share Vault rotation but never feed SessionControl.
+const PROVIDER_PREFIX = "plugin:";
 const ConsumerRow = obj({ session: str(), baseUrl: str(), consumerId: str(), token: str() });
 type SessionConsumer = Static<typeof ConsumerRow>;
 const SessionsTable = eventCenterPlugin.table("session-consumers", {
@@ -116,8 +118,10 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
     return config;
   }
   const provisioning = new Map<string, Promise<{ consumerId: string; key: string }>>();
-  async function ensureConsumer(ctx: Context, session: string): Promise<{ consumerId: string; key: string }> {
-    const config = await connection(ctx, ["token"]);
+  async function ensureConsumer(ctx: Context, session: string) {
+    return provision(ctx, session, await connection(ctx, ["token"]));
+  }
+  async function provision(ctx: Context, session: string, config: { baseUrl: string; admin: string }) {
     if (!config.baseUrl || !config.admin) throw new Error("event-center: configure the Event Center URL and token in global settings first");
     const cacheKey = `${config.baseUrl}|${session}`;
     const old = provisioning.get(cacheKey); if (old) return old;
@@ -143,12 +147,12 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
         }
       }
       if (!consumer?.id || consumer.status === "disabled") throw new Error("event-center: this session's consumer is unavailable");
-      const created = await client.createConsumerKey(consumer.id, { name: "Pi Roam session" });
+      const created = await client.createConsumerKey(consumer.id, { name: session.startsWith(PROVIDER_PREFIX) ? "Pi Roam plugin" : "Pi Roam session" });
       const key = created?.key;
       if (typeof key !== "string" || !key) throw new Error("event-center: no consumer key returned");
       const vaultToken = await putSecret(ctx, key);
       await store.put({ session, baseUrl: config.baseUrl, consumerId: consumer.id, token: vaultToken }, ctx);
-      changed();
+      if (!session.startsWith(PROVIDER_PREFIX)) changed();
       return { consumerId: consumer.id, key };
     })();
     provisioning.set(cacheKey, work);
@@ -159,7 +163,7 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
     if (!config.baseUrl || !(config.admin || (config as any).consumer)) return [];
     const out: { session: string; consumerId: string; key: string; baseUrl: string }[] = [];
     for (const row of await (await ctx.get(SessionStore, {})).list({}, ctx)) {
-      if (row.baseUrl !== config.baseUrl) continue;
+      if (row.session.startsWith(PROVIDER_PREFIX) || row.baseUrl !== config.baseUrl) continue;
       out.push({ session: row.session, consumerId: row.consumerId, key: await readSecret(ctx, row.token), baseUrl: row.baseUrl });
     }
     return out;
@@ -201,5 +205,14 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       removeSecret: ({ slot }, ctx) => update(ctx, slot),
     };
   }, { admit: admitOwner, untraced: true });
-  return { connection, ensureConsumer, listConsumers };
+  // Pin the origin and credentials to one settings snapshot. Never hold the edit lock during a long poll.
+  function pluginConsumer(ctx: Context, plugin: string) {
+    return edit(async () => {
+      const { thing } = await binding(ctx);
+      const config = await connection(ctx, ["token"]);
+      const identity = await provision(ctx, `${PROVIDER_PREFIX}${thing}:${plugin}`, config);
+      return { ...identity, baseUrl: config.baseUrl, admin: config.admin };
+    });
+  }
+  return { connection, ensureConsumer, pluginConsumer, listConsumers };
 }

@@ -28,3 +28,42 @@ The plugin registers ten `event__center__tools__*` management tools through Pi R
 `watch_github_repository` defaults to registering the GitHub webhook and subscribes the calling session to Issue and PR events. `watch_github_releases` creates or reuses a release watcher and subscribes the same session. Multiple sessions can monitor different repositories, or the same repository with separate subscriptions and delivery state.
 
 Each delivery is placed in its owning session's main conversation with `author.kind = plugin`, `requestId = event.id`, and an untrusted-data notice. ACK happens only after Pi Roam accepts the input; transport failures retry ACK, and refusal uses NACK. `EVENT_CENTER_SESSION` and the old Owner approvals flow are no longer used with global settings.
+
+## Consume events from another server plugin
+
+Import `EventCenterProvider` from `@event-center/pi-roam/contract.server` in the server facet only. The build must resolve this contract package. It is private to this repository, not a published npm package. The running `event.center` plugin is optional. Do not add it to `requires` if the consuming plugin can operate without it.
+
+Use the server call context `ctx` and your own fixed plugin name. Set a discovery timeout so that a missing provider cannot block startup. Run ingestion separately from interactive requests.
+
+```ts
+import { EventCenterProvider } from "@event-center/pi-roam/contract.server";
+
+const provider = await ctx.get(EventCenterProvider, { plugin: myPlugin.name }, { readyTimeout: 500 })
+  .catch(() => undefined);
+if (!provider) return; // Keep other inputs available. Retry discovery later.
+try {
+  // Run this on setup or recovery for each existing source, not on every poll.
+  await provider.subscribe({ sourceId, filter: { types: ["github.issue.opened"] } }, ctx);
+  const { items } = await provider.claim({ limit: 1, waitSeconds: 20 }, ctx);
+  for (const { deliveryId, leaseToken, event } of items) {
+    const lease = { deliveryId, leaseToken };
+    try {
+      await inbox.commitOnce(event.id, event); // Persist the event and deduplication key atomically.
+    } catch {
+      await provider.nack({ ...lease, error: "inbox_write_failed" }, ctx);
+      continue;
+    }
+    await provider.ack(lease, ctx);
+  }
+} finally {
+  provider.release();
+}
+```
+
+- `ensureConsumer({})` returns the consumer ID. Other methods provision it automatically. The queue belongs to one Pi settings instance and one plugin name. It does not feed a session. Use one poller per queue and route by `event.source_id`.
+- `subscribe` returns `subscriptionId`. Repeating the same filter reuses the subscription. A disabled subscription or a different set of `types` or `exclude_actors` causes an error. This API does not change sources or existing filters.
+- `claim` accepts `limit` (1–100, default 10) and `waitSeconds` (0–60, default 20). Cancel the call context on shutdown. Each item includes `leaseExpiresAt`. Treat the payload as untrusted data.
+- Delivery is at least once. ACK only after durable storage, including for duplicates. If ACK fails, retry within the lease or let the event return. Never NACK a committed write. NACK returns `retry` or `dead_letter`. Use a short non-sensitive error code.
+- On missing settings or transport errors, keep other inputs working and retry with backoff. The provider uses the global token and Vault. It does not return API keys.
+
+**Trust boundary:** Pi local objects run as the host. The plugin name selects a queue; it does not authenticate a server plugin. Only trusted server code may use this contract. Do not forward arbitrary plugin names, source IDs, or lease tokens from pages, workers, or agents. Enforce access to sources in the consuming plugin. Keep lease tokens out of logs and UI state.

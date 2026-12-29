@@ -22,6 +22,7 @@
     "@event-center/sdk": "file:../../sdk/typescript"
   },
   "exports": {
-    "./contract": "./contract.ts"
+    "./contract": "./contract.ts",
+    "./contract.server": "./contract.server.ts"
   }
 }

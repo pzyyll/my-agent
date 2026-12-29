@@ -1,0 +1,62 @@
+import { isDeepStrictEqual } from "node:util";
+import { type Ctx, type FacetHost, type PiRoamPrincipal, invalid } from "@earendil-works/pi-roam/v1";
+import { createAgentTools, EventCenterClient, EventCenterError } from "@event-center/sdk";
+import { EventCenterProvider } from "./contract.server.ts";
+import type { SettingsService } from "./settings.server.ts";
+
+// Never forward HTTP response bodies, credentials or raw transport errors to a consumer.
+async function request<T>(run: () => Promise<T>): Promise<T> {
+  try { return await run(); }
+  catch (error) {
+    const status = error instanceof EventCenterError ? ` (HTTP ${error.status})` : "";
+    throw new Error(`Event Center request failed${status}`);
+  }
+}
+
+export function serveProvider(host: FacetHost<PiRoamPrincipal>, settings: SettingsService) {
+  host.serve(EventCenterProvider, ({ plugin }) => {
+    const identity = (ctx: Ctx<PiRoamPrincipal>) => request(() => settings.pluginConsumer(ctx, plugin));
+    const deliveries = async (ctx: Ctx<PiRoamPrincipal>) => {
+      const { baseUrl, key } = await identity(ctx);
+      return new EventCenterClient({ baseUrl, apiKey: key });
+    };
+    return {
+      ensureConsumer: async (_, ctx) => ({ consumerId: (await identity(ctx)).consumerId }),
+      subscribe: async ({ sourceId, filter }, ctx) => {
+        const { baseUrl, admin, consumerId } = await identity(ctx);
+        const client = new EventCenterClient({ baseUrl, apiKey: admin });
+        const tools = createAgentTools({ client, consumerId });
+        const sub = await request(() => tools.events_subscribe({ consumer_id: consumerId, source_id: sourceId, filter }));
+        if (sub.pending_repair) throw invalid("args", sub.pending_repair.reason);
+        // Unlike a session watch, a plugin queue must not silently reuse a broader or narrower filter.
+        for (const field of ["types", "exclude_actors"] as const) {
+          if (!isDeepStrictEqual(new Set(sub.filter?.[field]), new Set(filter?.[field]))) {
+            throw invalid("args", "subscription_filter_mismatch");
+          }
+        }
+        return { subscriptionId: sub.id };
+      },
+      claim: async ({ limit = 10, waitSeconds = 20 }, ctx) => {
+        const client = await deliveries(ctx);
+        const batch = await request(() => client.claim({ limit, wait_seconds: waitSeconds }, ctx.abortSignal));
+        return { items: batch.items.map(({ delivery_id, lease_token, lease_expires_at, event }) => {
+          const { id, source_id, external_id, type, subject, payload, occurred_at, received_at } = event;
+          return { deliveryId: delivery_id, leaseToken: lease_token, leaseExpiresAt: lease_expires_at,
+            event: { id, source_id, external_id, type, ...(subject === undefined ? {} : { subject }), payload, occurred_at, received_at } };
+        }) };
+      },
+      ack: async ({ deliveryId, leaseToken }, ctx) => {
+        const client = await deliveries(ctx);
+        const { status } = await request(() => client.ack(deliveryId, leaseToken));
+        if (status !== "acknowledged") throw new Error("Unexpected Event Center ACK status");
+        return { status } as const;
+      },
+      nack: async ({ deliveryId, leaseToken, error }, ctx) => {
+        const client = await deliveries(ctx);
+        const { status } = await request(() => client.nack(deliveryId, leaseToken, error));
+        if (status !== "retry" && status !== "dead_letter") throw new Error("Unexpected Event Center NACK status");
+        return { status };
+      },
+    };
+  }, { untraced: true });
+}

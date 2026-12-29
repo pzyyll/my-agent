@@ -20,6 +20,7 @@ import { AgentConversation, AgentKind } from "@earendil-works/pi-roam/v1/session
 import { builtInPlugin, ids, owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore, type PagePerson, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { EventCenterToolsKind } from "../contract.ts";
+import { EventCenterProvider } from "@event-center/pi-roam/contract.server";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SERVER_DIR = fileURLToPath(new URL("../../../server/", import.meta.url));
@@ -209,6 +210,20 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal(persistedSubs.items.length, 1);
     assert.ok(persistedSubs.items[0].filter.types.includes("github.pull_request.opened"));
 
+    const boardSubscription = await t.host.root(async (root) => {
+      const board = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try {
+        const { consumerId } = await board.ensureConsumer({}, root);
+        assert.notEqual(consumerId, consumer.id);
+        const input = { sourceId: watch.source.id, filter: { types: ["github.issue.opened"] } };
+        const sub = await board.subscribe(input, root);
+        assert.deepEqual(await board.subscribe(input, root), sub);
+        await assert.rejects(board.subscribe({ ...input, filter: { ...input.filter, exclude_actors: ["alice"] } }, root));
+        assert.notEqual(sub.subscriptionId, watch.subscription.id);
+        return sub.subscriptionId;
+      } finally { board.release(); }
+    }, context);
+
     // 2) Signed GitHub webhook into the real Go server -> River dispatch -> delivery -> Pi plugin -> ACK in Go.
     const payload = JSON.stringify({
       action: "opened",
@@ -234,6 +249,28 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     }, "delivery acknowledged by Go server", 30000);
     assert.equal(acked.status, "acknowledged");
     assert.ok(acked.acked_at);
+
+    // Session ACK does not settle the board delivery. A NACK transfers it to a fresh lease.
+    await t.host.root(async (root) => {
+      const board = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      const other = await root.get(EventCenterProvider, { plugin: "example.mail" });
+      try {
+        const claim = () => waitFor(async () => (await board.claim({ limit: 1, waitSeconds: 1 }, root)).items[0], "provider claim");
+        const first = await claim();
+        assert.equal(first.event.id, eventId);
+        assert.equal(first.event.type, "github.issue.opened");
+        const lease = { deliveryId: first.deliveryId, leaseToken: first.leaseToken };
+        await assert.rejects(other.ack(lease, root));
+        assert.equal((await board.nack({ ...lease, error: "retry" }, root)).status, "retry");
+        const retry = await claim();
+        assert.equal(retry.deliveryId, first.deliveryId);
+        assert.notEqual(retry.leaseToken, first.leaseToken);
+        await assert.rejects(board.ack(lease, root));
+        assert.equal((await board.ack({ deliveryId: retry.deliveryId, leaseToken: retry.leaseToken }, root)).status, "acknowledged");
+      } finally { board.release(); other.release(); }
+    }, context);
+    const confirmed = await api("GET", `/api/v1/deliveries?subscription_id=${boardSubscription}&status=acknowledged`);
+    assert.equal(confirmed.items[0]?.event_id, eventId);
 
     // The event was placed in the real Pi session's main conversation with plugin author + untrusted framing.
     const main = await t.host.root(async (root) => {

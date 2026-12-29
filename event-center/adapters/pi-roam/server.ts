@@ -7,6 +7,7 @@ import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from "./contract.ts";
+import { serveProvider } from "./provider.server.ts";
 import { serveSettings } from "./settings.server.ts";
 import { githubRegistrar } from "./github.server.ts";
 import { eventCenterPlugin } from "./plugin.ts";
@@ -59,6 +60,7 @@ export default defineFacet((host) => {
   let revision = new AbortController();
   const wake = () => { revision.abort(); revision = new AbortController(); };
   const settings = serveSettings(host, wake);
+  serveProvider(host, settings);
   serveToolSwitches(host, EventCenterToolsKind, EVENT_CENTER_SWITCHES, EventCenterSwitches);
 
   host.serve(EventCenterAdmin, (_params, principal, _admitted) => {
