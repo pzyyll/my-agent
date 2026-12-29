@@ -42,28 +42,13 @@ import {
   type Client,
 } from "./generated/client/index.ts";
 
+import { EventCenterError, type EventCenterProblem } from "./errors.ts";
+import { openAvailabilityStream, type AvailabilityEvent, type StreamOptions } from "./stream.ts";
+
 export type * from "./generated/index.ts";
+export { EventCenterError, type EventCenterProblem };
 
 export type EventCenterOptions = { baseUrl: string; apiKey?: string; fetch?: typeof fetch };
-export type EventCenterProblem = {
-  title?: string;
-  detail?: string;
-  type?: string;
-  status?: number;
-  instance?: string;
-  request_id?: string;
-  [key: string]: unknown;
-};
-
-export class EventCenterError extends Error {
-  readonly status: number;
-  readonly problem: EventCenterProblem;
-  constructor(status: number, problem: EventCenterProblem, message?: string) {
-    super(message ?? problem.detail ?? problem.title ?? `HTTP ${status}`);
-    this.status = status;
-    this.problem = problem;
-  }
-}
 
 type GeneratedResult = { data?: unknown; error?: unknown; response?: Response };
 
@@ -121,10 +106,16 @@ function parseQuery(query: string): Record<string, string> | undefined {
 
 export class EventCenterClient {
   private readonly api: Client;
+  private readonly baseUrl: string;
+  private readonly apiKey?: string;
+  private readonly fetchImpl: typeof fetch;
 
   constructor(options: EventCenterOptions) {
     const baseUrl = options.baseUrl.replace(/\/+$/, "");
     const fetchImpl = options.fetch ?? fetch;
+    this.baseUrl = baseUrl;
+    this.apiKey = options.apiKey;
+    this.fetchImpl = fetchImpl;
     this.api = createClient(
       createConfig({
         baseUrl,
@@ -254,6 +245,16 @@ export class EventCenterClient {
       }),
     );
   }
+  watchAvailability(signal: AbortSignal, options?: StreamOptions): AsyncIterable<AvailabilityEvent> {
+    return openAvailabilityStream({
+      baseUrl: this.baseUrl,
+      ...(this.apiKey ? { apiKey: this.apiKey } : {}),
+      fetchImpl: this.fetchImpl,
+      signal,
+      options,
+    });
+  }
+
   claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal): Promise<ClaimResponse> {
     return this.finish<ClaimResponse>(
       claimDeliveries({

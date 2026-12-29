@@ -35,7 +35,7 @@ describe("Event Center SDK", () => {
       async ack(id: string) { acks.push(id); },
       async nack(id: string) { nacks.push(id); },
     };
-    const consumer = new EventConsumer({ client: fakeClient, signal: controller.signal, waitSeconds: 0, onEvent: async (event) => {
+    const consumer = new EventConsumer({ client: fakeClient, transport: "long-poll", signal: controller.signal, waitSeconds: 0, onEvent: async (event) => {
       if (event.id === "evt-bad") throw new Error("harness refused");
     } });
     await consumer.run();

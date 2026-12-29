@@ -22,7 +22,7 @@ describe("Event Center rework", () => {
       async ack() { ackCalls++; if (ackCalls === 1) throw new TypeError("fetch failed: network"); return {}; },
       async nack() { nackCalls++; },
     };
-    const consumer = new EventConsumer({ client: fakeClient, signal: controller.signal, waitSeconds: 0, sleep: async () => {}, onEvent: async () => {} });
+    const consumer = new EventConsumer({ client: fakeClient, transport: "long-poll", signal: controller.signal, waitSeconds: 0, sleep: async () => {}, onEvent: async () => {} });
     await consumer.run();
     expect(nackCalls).toBe(0);
     expect(ackCalls).toBe(2);

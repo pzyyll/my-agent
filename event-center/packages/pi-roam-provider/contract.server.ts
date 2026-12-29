@@ -29,3 +29,12 @@ export const EventCenterProvider = eventCenterPlugin.local("provider", {
     nack: method(obj({ ...lease, error: opt(str({ max: 1000 })) }), obj({ status: oneOf("retry", "dead_letter") })),
   },
 });
+
+/** Local availability wake signal keyed by consuming plugin. Shares the plugin consumer without changing v1. */
+export const EventCenterAvailability = eventCenterPlugin.local("availability", {
+  version: 1,
+  params: { plugin: str({ min: 1, max: 100 }) },
+  members: {
+    waitForChange: method(obj({ after: str({ max: 200 }) }), obj({ revision: str({ min: 1, max: 200 }) })),
+  },
+});

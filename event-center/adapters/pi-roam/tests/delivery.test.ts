@@ -71,6 +71,7 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
   let t: TestServer | undefined;
   process.env.EVENT_CENTER_URL = fakeUrl;
   process.env.EVENT_CENTER_CONSUMER_KEY = "ec_consumer_test_key";
+  process.env.EVENT_CENTER_TRANSPORT = "long-poll";
   process.env.EVENT_CENTER_LIMIT = "10";
   process.env.EVENT_CENTER_WAIT_SECONDS = "0";
   process.env.EVENT_CENTER_POLL_INTERVAL_MS = "30";
@@ -97,7 +98,7 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
         finally { agent.release(); }
       } finally { listed.release(); }
     }, context);
-    const client = await t.client(boss, context);
+    let client = await t.client(boss, context);
     const main = await t.host.root(async (root) => {
       const listed = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
       try {
@@ -108,7 +109,7 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
         try { return (await until(agent.main, (v) => v !== null, context))!; } finally { agent.release(); }
       } finally { listed.release(); }
     }, context);
-    const conv = await client.get(AgentConversation, { session, conversation: main }, context);
+    let conv = await client.get(AgentConversation, { session, conversation: main }, context);
     const countEntries = async (eventId: string): Promise<number> => {
       const v = conv.view?.value as { entries?: Array<{ data?: any; model?: Array<{ role?: string; content?: unknown }> }> } | null | undefined;
       if (!v?.entries) return 0;
@@ -123,8 +124,12 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
       }
       return n;
     };
-    // Enable the adapter by giving it the target session; it reads env on each poll.
+    // Enable the legacy long-poll adapter with the target session and restart so onLive reads the updated env.
+    conv.release();
     process.env.EVENT_CENTER_SESSION = session;
+    t = await t.restart(context);
+    client = await t.client(boss, context);
+    conv = await client.get(AgentConversation, { session, conversation: main }, context);
 
     // 1) One event: claimed, placed via real SessionControl into the main conversation, ACKed after placement.
     const d1 = addDelivery("evt-pi-1", "github.issue.opened", { repository: "acme/repo", number: 7 });
@@ -158,6 +163,7 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
     delete process.env.EVENT_CENTER_URL;
     delete process.env.EVENT_CENTER_CONSUMER_KEY;
     delete process.env.EVENT_CENTER_SESSION;
+    delete process.env.EVENT_CENTER_TRANSPORT;
     await t?.close(context);
     await new Promise<void>((resolve) => fake.close(() => resolve()));
     try { rmSync(dir, { recursive: true, force: true }); } catch {}

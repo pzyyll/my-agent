@@ -1,14 +1,18 @@
-// At-least-once consumer loop: claim over HTTPS long polling, hand each event to a Harness adapter, ACK only when the
-// adapter accepted the input, NACK on refusal, retry ACK on transport errors (never NACK an accepted event), reconnect
-// with exponential backoff on claim transport errors.
+// At-least-once consumer loop. Defaults to HTTPS SSE availability hints triggering immediate wait_seconds=0 drains.
+// Explicit transport: "long-poll" remains available for compatibility with legacy installations.
 import { EventCenterError, type ClaimedDelivery, type EventCenterClient } from "./client.ts";
+import { StreamRetryableError, StreamUnsupportedError } from "./stream.ts";
 
 export type EventHandler = (event: ClaimedDelivery["event"], delivery: ClaimedDelivery, signal: AbortSignal) => Promise<void>;
+export type ConsumerTransport = "sse" | "long-poll";
 export type ConsumerOptions = {
   client: EventCenterClient;
   onEvent: EventHandler;
   limit?: number;
   waitSeconds?: number;
+  transport?: ConsumerTransport;
+  heartbeatTimeoutMs?: number;
+  maxFrameBytes?: number;
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
   backoffBaseMs?: number;
@@ -16,20 +20,140 @@ export type ConsumerOptions = {
   /** test hook: sleep implementation */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
+
 export const defaultSleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
   if (signal?.aborted) return resolve();
   const t = setTimeout(resolve, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
 });
 
+function jitterDelay(ms: number, cap: number): number {
+  const bounded = Math.min(Math.max(0, ms), cap);
+  return Math.round(bounded * (0.8 + Math.random() * 0.4));
+}
+
 export class EventConsumer {
   private readonly opts: ConsumerOptions;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
-  constructor(opts: ConsumerOptions) { this.opts = opts; this.sleep = opts.sleep ?? defaultSleep; }
+  constructor(opts: ConsumerOptions) {
+    this.opts = opts;
+    this.sleep = opts.sleep ?? defaultSleep;
+  }
 
-  /** Runs until signal aborts. Returns when stopped. */
+  /** Runs until signal aborts (or a fatal auth/unsupported-stream error occurs). Returns when stopped. */
   async run(): Promise<void> {
-    const { client, onEvent, signal } = this.opts;
+    if (this.opts.transport === "long-poll") {
+      return this.runLongPoll();
+    }
+    return this.runSSE();
+  }
+
+  private async runSSE(): Promise<void> {
+    const { client, signal } = this.opts;
+    const baseBackoff = this.opts.backoffBaseMs ?? 250;
+    const maxBackoff = this.opts.backoffMaxMs ?? 30_000;
+    const limit = this.opts.limit ?? 10;
+
+    let streamBackoff = baseBackoff;
+    let dirty = false;
+    let stopFatal = false;
+    let drainPromise: Promise<void> | null = null;
+    const loopAc = new AbortController();
+    const onParentAbort = () => loopAc.abort(signal?.reason);
+    if (signal?.aborted) loopAc.abort(signal.reason);
+    else signal?.addEventListener("abort", onParentAbort, { once: true });
+
+    const scheduleDrain = () => {
+      if (loopAc.signal.aborted || stopFatal) return;
+      dirty = true;
+      if (drainPromise) return;
+      drainPromise = (async () => {
+        let claimBackoff = baseBackoff;
+        try {
+          while (!loopAc.signal.aborted && !stopFatal && dirty) {
+            dirty = false;
+            let items: ClaimedDelivery[];
+            try {
+              const response = await client.claim({ limit, wait_seconds: 0 }, loopAc.signal);
+              items = response.items ?? [];
+              claimBackoff = baseBackoff;
+            } catch (error) {
+              if (loopAc.signal.aborted) return;
+              this.opts.onError?.(error);
+              if (error instanceof EventCenterError && (error.status === 401 || error.status === 403)) {
+                stopFatal = true;
+                loopAc.abort(error);
+                return;
+              }
+              dirty = true;
+              await this.sleep(jitterDelay(claimBackoff, maxBackoff), loopAc.signal);
+              claimBackoff = Math.min(claimBackoff * 2, maxBackoff);
+              continue;
+            }
+            await this.processBatch(items, loopAc.signal);
+            if (items.length >= limit) {
+              dirty = true;
+            }
+          }
+        } finally {
+          drainPromise = null;
+        }
+        if (dirty && !loopAc.signal.aborted && !stopFatal) {
+          scheduleDrain();
+        }
+      })();
+    };
+
+    try {
+      if (typeof client.watchAvailability !== "function") {
+        const err = new StreamUnsupportedError(0, "client does not implement watchAvailability");
+        this.opts.onError?.(err);
+        return;
+      }
+      while (!loopAc.signal.aborted && !stopFatal) {
+        let sawEvent = false;
+        try {
+          for await (const ev of client.watchAvailability(loopAc.signal, {
+            ...(this.opts.heartbeatTimeoutMs !== undefined ? { heartbeatTimeoutMs: this.opts.heartbeatTimeoutMs } : {}),
+            ...(this.opts.maxFrameBytes !== undefined ? { maxFrameBytes: this.opts.maxFrameBytes } : {}),
+          })) {
+            sawEvent = true;
+            streamBackoff = baseBackoff;
+            if (ev.event === "delivery.available") {
+              scheduleDrain();
+            }
+          }
+          if (loopAc.signal.aborted || stopFatal) break;
+          await this.sleep(jitterDelay(streamBackoff, maxBackoff), loopAc.signal);
+          streamBackoff = sawEvent ? baseBackoff : Math.min(streamBackoff * 2, maxBackoff);
+        } catch (error) {
+          if (loopAc.signal.aborted || stopFatal) break;
+          this.opts.onError?.(error);
+          if (
+            error instanceof StreamUnsupportedError ||
+            (error instanceof EventCenterError && (error.status === 401 || error.status === 403))
+          ) {
+            stopFatal = true;
+            loopAc.abort(error);
+            break;
+          }
+          const retryAfter = error instanceof StreamRetryableError ? (error.retryAfterMs ?? 0) : 0;
+          const waitMs = Math.max(retryAfter, jitterDelay(streamBackoff, maxBackoff));
+          await this.sleep(waitMs, loopAc.signal);
+          streamBackoff = Math.min(streamBackoff * 2, maxBackoff);
+        }
+      }
+    } finally {
+      loopAc.abort();
+      signal?.removeEventListener("abort", onParentAbort);
+      if (drainPromise) {
+        try { await drainPromise; } catch { /* errors already reported via onError */ }
+      }
+    }
+  }
+
+  private async runLongPoll(): Promise<void> {
+    const { client, signal } = this.opts;
     let backoff = this.opts.backoffBaseMs ?? 250;
     const maxBackoff = this.opts.backoffMaxMs ?? 30_000;
     while (!signal?.aborted) {
@@ -37,18 +161,7 @@ export class EventConsumer {
         const response = await client.claim({ limit: this.opts.limit ?? 10, wait_seconds: this.opts.waitSeconds ?? 30 }, signal);
         backoff = this.opts.backoffBaseMs ?? 250;
         const items: ClaimedDelivery[] = response.items ?? [];
-        for (const item of items) {
-          if (signal?.aborted) break;
-          // The harness either accepted the input or refused it. A refusal NACKs; once accepted, only ACK retries remain.
-          try {
-            await onEvent(item.event, item, signal ?? new AbortController().signal);
-          } catch (error) {
-            this.opts.onError?.(error);
-            try { await client.nack(item.delivery_id, item.lease_token, error instanceof Error ? error.message.slice(0, 1000) : "harness refused input"); } catch (nackError) { this.opts.onError?.(nackError); }
-            continue;
-          }
-          await this.ackWithRetry(item, signal);
-        }
+        await this.processBatch(items, signal);
         if (items.length === 0 && !(this.opts.waitSeconds ?? 30)) await this.sleep(backoff, signal);
       } catch (error) {
         if (signal?.aborted) return;
@@ -56,6 +169,29 @@ export class EventConsumer {
         await this.sleep(backoff, signal);
         backoff = Math.min(backoff * 2, maxBackoff);
       }
+    }
+  }
+
+  private async processBatch(items: ClaimedDelivery[], signal?: AbortSignal): Promise<void> {
+    const { client, onEvent } = this.opts;
+    for (const item of items) {
+      if (signal?.aborted) break;
+      try {
+        await onEvent(item.event, item, signal ?? new AbortController().signal);
+      } catch (error) {
+        this.opts.onError?.(error);
+        try {
+          await client.nack(
+            item.delivery_id,
+            item.lease_token,
+            error instanceof Error ? error.message.slice(0, 1000) : "harness refused input",
+          );
+        } catch (nackError) {
+          this.opts.onError?.(nackError);
+        }
+        continue;
+      }
+      await this.ackWithRetry(item, signal);
     }
   }
 
@@ -70,7 +206,6 @@ export class EventConsumer {
         return;
       } catch (error) {
         if (error instanceof EventCenterError && error.status >= 400 && error.status < 500) {
-          // Lease expired or already acknowledged elsewhere: retrying cannot help; the event may be redelivered.
           this.opts.onError?.(error);
           return;
         }

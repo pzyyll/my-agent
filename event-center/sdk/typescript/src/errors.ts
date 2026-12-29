@@ -1,0 +1,19 @@
+export type EventCenterProblem = {
+  title?: string;
+  detail?: string;
+  type?: string;
+  status?: number;
+  instance?: string;
+  request_id?: string;
+  [key: string]: unknown;
+};
+
+export class EventCenterError extends Error {
+  readonly status: number;
+  readonly problem: EventCenterProblem;
+  constructor(status: number, problem: EventCenterProblem, message?: string) {
+    super(message ?? problem.detail ?? problem.title ?? `HTTP ${status}`);
+    this.status = status;
+    this.problem = problem;
+  }
+}

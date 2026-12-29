@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { owner, testServer, type TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { EventCenterProvider } from "@event-center/pi-roam/contract.server";
+import { EventCenterAvailability, EventCenterProvider } from "@event-center/pi-roam/contract.server";
 import { EventCenterSettings } from "../contract.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -87,4 +87,150 @@ test("a consuming server can bound discovery when Event Center is absent", async
     }, ctx);
     assert.equal((await owner(server, ctx)).kind, "person");
   } finally { await server.close(ctx); }
+});
+
+test("EventCenterAvailability isolates plugin SSE hints, retains missed revisions, supports cancellation and disposes unused readers", async () => {
+  const consumers: { id: string; name: string; status: string }[] = [];
+  const streams = new Map<string, Set<import("node:http").ServerResponse>>();
+  const keyToConsumer = new Map<string, string>();
+  let keys = 0;
+  let streamOpens = 0;
+  let streamCloses = 0;
+  let revokedConsumer: string | undefined;
+
+  const http = createServer(async (req, res) => {
+    const u = new URL(req.url!, "http://localhost");
+    const auth = req.headers.authorization ?? "";
+    if (req.method === "GET" && u.pathname === "/api/v1/deliveries/stream") {
+      const cid = keyToConsumer.get(auth);
+      if (!cid || cid === revokedConsumer) {
+        res.writeHead(401, { "Content-Type": "application/problem+json" });
+        return res.end(JSON.stringify({ status: 401, detail: "revoked " + auth }));
+      }
+      streamOpens++;
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform" });
+      res.write(": connected\n\n");
+      let set = streams.get(cid);
+      if (!set) { set = new Set(); streams.set(cid, set); }
+      set.add(res);
+      req.on("close", () => {
+        streamCloses++;
+        set!.delete(res);
+      });
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+    const send = (value: unknown, status = 200) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(value));
+    };
+    if (u.pathname === "/api/v1/consumers") {
+      if (req.method === "GET") return send({ items: consumers });
+      const consumer = { name: body.name, id: `c${consumers.length}`, status: "active" };
+      consumers.push(consumer);
+      return send(consumer, 201);
+    }
+    const keyMatch = u.pathname.match(/^\/api\/v1\/consumers\/([^/]+)\/keys$/);
+    if (keyMatch) {
+      const k = `delivery-secret-${++keys}`;
+      keyToConsumer.set(`Bearer ${k}`, keyMatch[1]!);
+      return send({ key: k }, 201);
+    }
+    return send({ detail: "unexpected " + u.pathname }, 404);
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  const addr = http.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const emitHint = (consumerId: string) => {
+    for (const r of streams.get(consumerId) ?? []) {
+      r.write("event: delivery.available\ndata: {}\n\n");
+    }
+  };
+
+  let host: TestServer | undefined;
+  try {
+    host = await testServer({ plugins: [root], leaveOut: ["ssh"] }, ctx);
+    const page = await host.client(await owner(host, ctx), ctx);
+    const settings = await page.get(EventCenterSettings, {}, ctx);
+    await settings.save({ baseUrl: `http://127.0.0.1:${addr.port}` }, ctx);
+    await settings.setSecret({ slot: "token", value: "management-secret" }, ctx);
+    settings.release();
+
+    // Verify independent consumers for kanban vs mail.
+    await host.host.root(async (c) => {
+      const kp = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      const mp = await c.get(EventCenterProvider, { plugin: "example.mail" });
+      const ka = await c.get(EventCenterAvailability, { plugin: "myroam.kanban" });
+      const ma = await c.get(EventCenterAvailability, { plugin: "example.mail" });
+      try {
+        const kId = (await kp.ensureConsumer({}, c)).consumerId;
+        const mId = (await mp.ensureConsumer({}, c)).consumerId;
+        assert.notEqual(kId, mId);
+
+        let kResolved = false;
+        let mResolved = false;
+        const wk = ka.waitForChange({ after: "" }, c).then((r) => { kResolved = true; return r; });
+        const wm = ma.waitForChange({ after: "" }, c).then((r) => { mResolved = true; return r; });
+        await new Promise((r) => setTimeout(r, 120));
+        assert.equal(kResolved, false);
+        assert.equal(mResolved, false);
+
+        // Emit only for kanban -> mail stays waiting.
+        emitHint(kId);
+        const r1 = await wk;
+        assert.ok(r1.revision.length > 0);
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(mResolved, false);
+
+        // Emit second hint while caller is processing -> next waitForChange returns immediately!
+        emitHint(kId);
+        await new Promise((r) => setTimeout(r, 50));
+        const r2 = await ka.waitForChange({ after: r1.revision }, c);
+        assert.notEqual(r2.revision, r1.revision);
+
+        // Stale nonempty revision returns immediately.
+        const rStale = await ka.waitForChange({ after: "stale-epoch:0" }, c);
+        assert.equal(rStale.revision, r2.revision);
+
+        // Cancellation ends wait promptly without throwing secret leakage.
+        const cancelAc = new AbortController();
+        const wCancel = ma.waitForChange({ after: "" }, withAbortSignal(cancelAc.signal, c));
+        setTimeout(() => cancelAc.abort(), 60);
+        await assert.rejects(wCancel);
+
+        // Emit for mail resolves normally.
+        const wm2 = ma.waitForChange({ after: "" }, c);
+        await new Promise((r) => setTimeout(r, 60));
+        emitHint(mId);
+        assert.ok((await wm2).revision.length > 0);
+
+        // Revocation rejects without leaking credentials.
+        revokedConsumer = kId;
+        for (const r of streams.get(kId) ?? []) r.end();
+        const wRev = ka.waitForChange({ after: r2.revision }, c);
+        await assert.rejects(wRev, (err) => {
+          assert.doesNotMatch(String(err), /secret/);
+          return true;
+        });
+        void wm.catch(() => {});
+      } finally {
+        ka.release();
+        ma.release();
+        kp.release();
+        mp.release();
+      }
+    }, ctx);
+
+    // Wait briefly for reference disposal to close SSE connections.
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(streamOpens >= 2);
+    assert.equal(streamCloses, streamOpens);
+  } finally {
+    await host?.close(ctx);
+    http.closeAllConnections();
+    http.close();
+  }
 });

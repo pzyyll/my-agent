@@ -1,0 +1,378 @@
+import { describe, expect, test } from "bun:test";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { EventCenterClient, EventConsumer } from "../src/index.ts";
+
+type MockSSEHandler = {
+  url: string;
+  claims: Array<{ limit?: number; wait_seconds?: number }>;
+  streamRequests: number;
+  acks: string[];
+  nacks: string[];
+  send: (chunk: string | Uint8Array) => void;
+  closeStream: () => void;
+  close: () => Promise<void>;
+  setOnStream: (fn: (req: IncomingMessage, res: ServerResponse) => void) => void;
+  setOnClaim: (fn: (body: { limit?: number; wait_seconds?: number }, req: IncomingMessage, res: ServerResponse) => void) => void;
+};
+
+async function startMockServer(): Promise<MockSSEHandler> {
+  const claims: Array<{ limit?: number; wait_seconds?: number }> = [];
+  const acks: string[] = [];
+  const nacks: string[] = [];
+  const activeRes = new Set<ServerResponse>();
+  let streamRequests = 0;
+
+  let onStream: (req: IncomingMessage, res: ServerResponse) => void = (_req, res) => {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store, no-transform",
+    });
+    res.write(": connected\n\n");
+  };
+
+  let onClaim: (body: { limit?: number; wait_seconds?: number }, req: IncomingMessage, res: ServerResponse) => void = (_body, _req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ items: [] }));
+  };
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/api/v1/deliveries/stream") {
+      streamRequests++;
+      activeRes.add(res);
+      res.on("close", () => activeRes.delete(res));
+      onStream(req, res);
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(Buffer.from(c)));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? JSON.parse(raw) : {};
+      if (req.method === "POST" && url.pathname === "/api/v1/deliveries/claim") {
+        claims.push(body);
+        onClaim(body, req, res);
+        return;
+      }
+      if (req.method === "POST" && url.pathname.endsWith("/ack")) {
+        acks.push(url.pathname.split("/")[4]!);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: acks.at(-1), status: "acknowledged" }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname.endsWith("/nack")) {
+        nacks.push(url.pathname.split("/")[4]!);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: nacks.at(-1), status: "retry" }));
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/problem+json" });
+      res.end(JSON.stringify({ status: 404, detail: "not found" }));
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("failed to bind mock server");
+
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    claims,
+    get streamRequests() {
+      return streamRequests;
+    },
+    acks,
+    nacks,
+    send(chunk) {
+      for (const r of activeRes) r.write(chunk);
+    },
+    closeStream() {
+      for (const r of activeRes) {
+        r.end();
+        activeRes.delete(r);
+      }
+    },
+    async close() {
+      for (const r of activeRes) r.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+    setOnStream(fn) {
+      onStream = fn;
+    },
+    setOnClaim(fn) {
+      onClaim = fn;
+    },
+  };
+}
+
+function makeDelivery(id: string) {
+  return {
+    delivery_id: id,
+    lease_token: `tok-${id}`,
+    lease_expires_at: new Date(Date.now() + 30_000).toISOString(),
+    event: {
+      id: `evt-${id}`,
+      source_id: "src-1",
+      external_id: `ext-${id}`,
+      type: "custom.ping",
+      payload: { ok: true },
+      occurred_at: new Date().toISOString(),
+      received_at: new Date().toISOString(),
+      cloudevent: {
+        specversion: "1.0" as const,
+        id: `evt-${id}`,
+        source: "urn:test",
+        type: "custom.ping",
+        time: new Date().toISOString(),
+        datacontenttype: "application/json" as const,
+        data: { ok: true },
+      },
+    },
+  };
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("Event Center SDK SSE stream", () => {
+  test("makes zero idle claims across heartbeats before first hint", async () => {
+    const srv = await startMockServer();
+    const ac = new AbortController();
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const consumer = new EventConsumer({
+        client,
+        onEvent: async () => {},
+        signal: ac.signal,
+        backoffBaseMs: 20,
+      });
+      const runP = consumer.run();
+      await delay(120);
+      srv.send(": ping\n\n");
+      await delay(120);
+      expect(srv.streamRequests).toBeGreaterThanOrEqual(1);
+      expect(srv.claims.length).toBe(0);
+      ac.abort();
+      await runP;
+    } finally {
+      ac.abort();
+      await srv.close();
+    }
+  });
+
+  test("parses split UTF-8, CRLF, comments, multiline data and rejects oversized frames", async () => {
+    const srv = await startMockServer();
+    const ac = new AbortController();
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const received: Array<{ event: string; data: string }> = [];
+      const watch = (client as unknown as {
+        watchAvailability: (signal: AbortSignal, opts?: { maxFrameBytes?: number }) => AsyncIterable<{ event: string; data: string }>;
+      }).watchAvailability(ac.signal, { maxFrameBytes: 128 });
+      const readP = (async () => {
+        for await (const frame of watch) {
+          received.push(frame);
+        }
+      })();
+      await delay(80);
+      const utf8 = new TextEncoder().encode(": 中文注释\r\nevent: delivery.available\r\ndata: {\r\ndata: }\r\n\r\n");
+      srv.send(utf8.subarray(0, 6));
+      await delay(15);
+      srv.send(utf8.subarray(6, 20));
+      await delay(15);
+      srv.send(utf8.subarray(20));
+      await delay(80);
+      expect(received).toEqual([{ event: "delivery.available", data: "{\n}" }]);
+      ac.abort();
+      await readP;
+
+      // Oversized frame should terminate the iterator with an error.
+      let oversizedErr: unknown = null;
+      const ac2 = new AbortController();
+      const watch2 = (client as unknown as {
+        watchAvailability: (signal: AbortSignal, opts?: { maxFrameBytes?: number }) => AsyncIterable<{ event: string; data: string }>;
+      }).watchAvailability(ac2.signal, { maxFrameBytes: 32 });
+      const p2 = (async () => {
+        try {
+          for await (const _ of watch2) {
+            // noop
+          }
+        } catch (err) {
+          oversizedErr = err;
+        }
+      })();
+      await delay(60);
+      srv.send("event: delivery.available\ndata: " + "x".repeat(80) + "\n\n");
+      await p2;
+      ac2.abort();
+      expect(oversizedErr).toBeTruthy();
+    } finally {
+      ac.abort();
+      await srv.close();
+    }
+  });
+
+  test("drains multiple batches with wait_seconds=0 and honors hint during final claim", async () => {
+    const srv = await startMockServer();
+    const ac = new AbortController();
+    let callIdx = 0;
+    const seen: string[] = [];
+    srv.setOnClaim((body, _req, res) => {
+      expect(body.wait_seconds).toBe(0);
+      callIdx++;
+      let items: ReturnType<typeof makeDelivery>[] = [];
+      if (callIdx === 1) items = [makeDelivery("d1"), makeDelivery("d2")];
+      else if (callIdx === 2) items = [makeDelivery("d3"), makeDelivery("d4")];
+      else if (callIdx === 3) {
+        // Hint arrives during the final short claim -> must trigger one more drain.
+        srv.send("event: delivery.available\ndata: {}\n\n");
+        items = [makeDelivery("d5")];
+      } else if (callIdx === 4) {
+        items = [makeDelivery("d6")];
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ items }));
+    });
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const consumer = new EventConsumer({
+        client,
+        limit: 2,
+        signal: ac.signal,
+        backoffBaseMs: 20,
+        onEvent: async (_ev, d) => {
+          seen.push(d.delivery_id);
+        },
+      });
+      const runP = consumer.run();
+      await delay(60);
+      // Duplicate hints coalesce into a single drain loop.
+      srv.send("event: delivery.available\ndata: {}\n\nevent: delivery.available\ndata: {}\n\n");
+      await delay(250);
+      expect(seen).toEqual(["d1", "d2", "d3", "d4", "d5", "d6"]);
+      expect(srv.acks).toEqual(["d1", "d2", "d3", "d4", "d5", "d6"]);
+      expect(srv.claims.length).toBe(4);
+      ac.abort();
+      await runP;
+    } finally {
+      ac.abort();
+      await srv.close();
+    }
+  });
+
+  test("retries retained wake on transient claim failure, reconnects on 5xx/Retry-After, stops on 401/403 and 404", async () => {
+    const srv = await startMockServer();
+    let failClaimOnce = true;
+    const seen: string[] = [];
+    srv.setOnClaim((_body, _req, res) => {
+      if (failClaimOnce) {
+        failClaimOnce = false;
+        res.writeHead(500, { "Content-Type": "application/problem+json" });
+        res.end(JSON.stringify({ status: 500, detail: "boom" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ items: seen.length === 0 ? [makeDelivery("rec-1")] : [] }));
+    });
+
+    // 1. Transient claim failure retains wake and retries.
+    const ac1 = new AbortController();
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const consumer = new EventConsumer({
+        client,
+        signal: ac1.signal,
+        backoffBaseMs: 25,
+        onEvent: async (_ev, d) => { seen.push(d.delivery_id); },
+      });
+      const p1 = consumer.run();
+      await delay(50);
+      srv.send("event: delivery.available\ndata: {}\n\n");
+      await delay(220);
+      expect(seen).toEqual(["rec-1"]);
+      expect(srv.claims.length).toBe(2);
+      ac1.abort();
+      await p1;
+    } finally {
+      ac1.abort();
+    }
+
+    // 2. 429 with Retry-After reconnects after delay.
+    let sCount = 0;
+    const timestamps: number[] = [];
+    srv.setOnStream((_req, res) => {
+      sCount++;
+      timestamps.push(Date.now());
+      if (sCount === 1) {
+        res.writeHead(429, { "Content-Type": "application/problem+json", "Retry-After": "1" });
+        res.end(JSON.stringify({ status: 429, detail: "slow down" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(": connected\n\n");
+    });
+    const ac2 = new AbortController();
+    const c2 = new EventConsumer({
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" }),
+      signal: ac2.signal,
+      backoffBaseMs: 20,
+      onEvent: async () => {},
+    });
+    const p2 = c2.run();
+    await delay(1150);
+    ac2.abort();
+    await p2;
+    expect(sCount).toBeGreaterThanOrEqual(2);
+    expect(timestamps[1]! - timestamps[0]!).toBeGreaterThanOrEqual(850);
+
+    // 3. 401 stops without falling back to long polling.
+    const claimsBefore401 = srv.claims.length;
+    srv.setOnStream((_req, res) => {
+      res.writeHead(401, { "Content-Type": "application/problem+json" });
+      res.end(JSON.stringify({ status: 401, detail: "revoked" }));
+    });
+    const errs401: unknown[] = [];
+    const c3 = new EventConsumer({
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_bad" }),
+      onError: (e) => errs401.push(e),
+      onEvent: async () => {},
+    });
+    await c3.run();
+    expect(errs401.length).toBeGreaterThanOrEqual(1);
+    expect(srv.claims.length).toBe(claimsBefore401);
+
+    // 4. Unsupported 404 reports error without silently falling back to long polling.
+    const claimsBefore404 = srv.claims.length;
+    srv.setOnStream((_req, res) => {
+      res.writeHead(404, { "Content-Type": "application/problem+json" });
+      res.end(JSON.stringify({ status: 404, detail: "unsupported" }));
+    });
+    const errs404: unknown[] = [];
+    const c4 = new EventConsumer({
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" }),
+      onError: (e) => errs404.push(e),
+      onEvent: async () => {},
+    });
+    await c4.run();
+    expect(errs404.length).toBeGreaterThanOrEqual(1);
+    expect(srv.claims.length).toBe(claimsBefore404);
+
+    // 5. Explicit long-poll compatibility mode still claims immediately.
+    const ac5 = new AbortController();
+    const claimsBeforeLP = srv.claims.length;
+    const c5 = new EventConsumer({
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" }),
+      transport: "long-poll",
+      waitSeconds: 0,
+      backoffBaseMs: 30,
+      signal: ac5.signal,
+      onEvent: async () => {},
+    } as never);
+    const p5 = c5.run();
+    await delay(60);
+    ac5.abort();
+    await p5;
+    expect(srv.claims.length).toBeGreaterThan(claimsBeforeLP);
+
+    await srv.close();
+  });
+});
