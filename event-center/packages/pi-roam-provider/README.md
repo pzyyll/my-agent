@@ -50,7 +50,8 @@ try {
 
 - `ensureConsumer({})` returns the consumer ID. Other methods provision it automatically. The queue belongs to one Pi settings instance and one plugin name. Use one poller per queue and route by `event.source_id`.
 - `subscribe` returns `subscriptionId`. Repeating an identical filter reuses it. A disabled subscription or different `types` / `exclude_actors` causes an error; this API does not edit sources or existing filters.
-- `claim` takes `limit` (1–100, default 10) and `waitSeconds` (0–60, default 20). Cancel the call context on shutdown. Each item has a lease and an event whose payload is untrusted data.
+- `claim` takes `limit` (1–100, default 10) and `waitSeconds` (0–60, default 20). Use `waitSeconds: 0` when draining after an `EventCenterAvailability` wake signal. Cancel the call context on shutdown. Each item has a lease and an event whose payload is untrusted data.
+- `EventCenterAvailability` (local contract, keyed by `plugin`) exposes `waitForChange({ after }) -> { revision }`. Use `after: ""` on the first wait, then pass the last returned `revision`. It holds the local call until an SSE hint, reconnect epoch rotation, or caller cancellation without recurring timeouts. Release the reference when stopping so unused SSE readers close. Keep `EventCenterProvider` v1 for `ensureConsumer`, `subscribe`, `claim`, `ack`, and `nack`.
 - Delivery is at least once. ACK only after durable storage, including duplicates. If ACK fails, retry within the lease or let the item return. Never NACK a committed write. NACK returns `retry` or `dead_letter`; send a short non-sensitive error code.
 - Missing settings or transport failures must leave other inputs working; retry with backoff. The provider uses the `event.center` plugin's global settings and Vault, and never returns API keys.
 - The caller must set a bounded discovery timeout. A missing provider must not block startup or unrelated tools.

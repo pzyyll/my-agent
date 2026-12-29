@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check:plugin": "pi-roam plugin check .",
-    "test:plugin": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"tests/*.test.ts\" && node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"tests/*.test.tsx\""
+    "test:plugin": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=180000 --test-force-exit \"tests/*.test.ts\" && node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"tests/*.test.tsx\""
   },
   "peerDependencies": {
     "@earendil-works/pi-roam": "^1.11.0"

@@ -7,7 +7,7 @@
     },
     "pi-roam": {
       "name": "@event-center/pi-roam",
-      "version": "0.6.1",
+      "version": "0.7.0",
       "dependencies": {
         "@event-center/sdk": "file:../../sdk/typescript",
         "@pzyyll/event-center-pi-roam-provider": "file:../../packages/pi-roam-provider",

@@ -1,6 +1,6 @@
 # Event Center
 
-Native Pi Roam adapter for Event Center. Each session owns an automatically provisioned Event Center consumer. Ask any session in natural language to monitor a repository: the model calls the Event Center tools, the server creates or reuses the session's consumer and key, registers the GitHub webhook, subscribes the consumer, and long-polls deliveries back into that same session as untrusted plugin input. Credentials are read on the server and never reach the model or worker.
+Native Pi Roam adapter for Event Center. Each session owns an automatically provisioned Event Center consumer. Ask any session in natural language to monitor a repository: the model calls the Event Center tools, the server creates or reuses the session's consumer and key, registers the GitHub webhook, subscribes the consumer, and streams `delivery.available` hints over HTTPS SSE (`GET /api/v1/deliveries/stream`) to trigger immediate claims back into that same session as untrusted plugin input. Legacy `EVENT_CENTER_TRANSPORT=long-poll` remains available only for explicit compatibility mode. Credentials are read on the server and never reach the model or worker.
 
 ## One-time connection setup
 
@@ -31,7 +31,9 @@ Each delivery is placed in its owning session's main conversation with `author.k
 
 ## Consume events from another server plugin
 
-External plugins import `EventCenterProvider` from the server-only contract package `@pzyyll/event-center-pi-roam-provider/contract.server`. It is published to GitHub Packages; see the [package README](../../packages/pi-roam-provider/README.md) for registry authentication and installation. The adapter's `@event-center/pi-roam/contract.server` export is a private compatibility re-export for code inside this repository. Run imports on the server facet only. The running `event.center` plugin is optional; do not add it to `requires` if the consuming plugin can operate without it.
+External plugins import `EventCenterProvider` (and, once released, `EventCenterAvailability`) from the server-only contract package `@pzyyll/event-center-pi-roam-provider/contract.server`. It is published to GitHub Packages; see the [package README](../../packages/pi-roam-provider/README.md) for registry authentication and installation. The adapter's `@event-center/pi-roam/contract.server` export is a private compatibility re-export for code inside this repository. Run imports on the server facet only. The running `event.center` plugin is optional; do not add it to `requires` if the consuming plugin can operate without it.
+
+Use `EventCenterAvailability` (`waitForChange({ after }) -> { revision }`) alongside `EventCenterProvider` to wait on the plugin's shared SSE reader without issuing idle claims, then drain with `claim({ limit, waitSeconds: 0 })`. Pass an empty `after: ""` on the first call, then pass the previous `revision` on subsequent calls. Revisions contain an opaque instance epoch and monotonic counter; stale revisions and reconnect epoch changes return immediately. Cancel `ctx` on shutdown and release references when done so unused SSE readers close.
 
 Use the server call context `ctx` and your own fixed plugin name. Set a discovery timeout so that a missing provider cannot block startup. Run ingestion separately from interactive requests.
 

@@ -55,3 +55,31 @@ Per-key buckets are bounded to 4096 entries and idle buckets expire after ten mi
 The server validates requests against its embedded OpenAPI contract at runtime with `kin-openapi`, using `oapi-codegen/gin-middleware`. It runs after API authentication, per-key rate limiting and idempotency/body-size handling, so missing credentials still return `401`, an oversized webhook still returns `413`, and webhook HMAC verification still receives the original bytes. Invalid paths, query parameters and JSON bodies return RFC 9457 Problem Details (`invalid_request`, HTTP 400). Health and readiness endpoints, and unknown routes, are unaffected.
 
 `EVENT_CENTER_REQUEST_VALIDATION_ENABLED` defaults to `true`; disable it only for a controlled diagnostic comparison. Contract tests validate the embedded specification and HTTP tests cover missing fields, wrong types, length/range limits and malformed JSON.
+
+## Delivery SSE stream (`GET /api/v1/deliveries/stream`)
+
+Event Center sends empty `event: delivery.available` (`data: {}`) hints over HTTPS SSE so consumers stop idle long-polling. Existing `POST /api/v1/deliveries/claim` remains available for compatibility (`transport: "long-poll"`).
+
+### PostgreSQL and replica requirements
+
+- Migration `00005_delivery_signals.sql` installs `deliveries_signal_trigger` (`AFTER INSERT OR UPDATE`), calling `pg_notify('delivery_signals', consumer_id)` only on insert or changes to `status`, `next_attempt_at`, or `lease_expires_at`.
+- Each Go instance opens **one dedicated PostgreSQL session** (`pgx.Connect`) listening on `delivery_signals` and `delivery_contention`. Do **not** route this session through a transaction-mode pooler (such as PgBouncer transaction pooling).
+- If the listener disconnects, the instance closes active streams, rejects new streams with HTTP `503` until `LISTEN` is restored, and reconnects with jittered backoff. Reconnected streams recompute backlog and future deadlines from PostgreSQL immediately.
+- Limits: 8 concurrent streams per consumer and 1024 per instance (HTTP `429` before SSE headers). Comment heartbeats (`: ping`) run every 15 seconds.
+
+### Reverse proxy configuration (required before production rollout)
+
+Configure the HTTPS reverse proxy for `GET /api/v1/deliveries/stream` with:
+
+- Response buffering **disabled** (`proxy_buffering off;` on nginx; respect `X-Accel-Buffering: no`).
+- Response compression **disabled** (respect `Cache-Control: no-store, no-transform`).
+- Idle/read timeout **above** the 15-second heartbeat interval (for example `proxy_read_timeout 60s;`).
+- HTTP/1.1 or HTTP/2 streaming preserved with `Connection` passthrough when applicable.
+
+Verify first-frame flush, `: ping` heartbeat visibility, slow-reader eviction, disconnect cleanup, and concurrent legacy long-poll clients through the **target production HTTPS proxy** before rollout. Unverified proxy behavior blocks production release.
+
+### Rollout and rollback
+
+1. Deploy migration `00005_delivery_signals.sql` and the updated server first. Confirm each replica logs no `signal_listener_*` errors.
+2. Migrate one test consumer, then remaining consumers in stages. Track aggregate SSE counters (`StreamHub.Metrics()`: active streams, hints sent, notifications, listener disconnects, listener errors) without per-consumer labels, payloads, or credentials.
+3. To roll back, switch clients back to explicit `transport: "long-poll"` (or previous version) first. Keep durable rows, subscriptions, and leases intact. Remove the trigger (`goose down`) only after all SSE clients are disconnected and the previous server binary is restored.

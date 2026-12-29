@@ -83,9 +83,84 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
   const container = "ec-pi-e2e-" + randomUUID().slice(0, 8);
   const dbPort = await freePort();
   const apiPort = await freePort();
-  const baseUrl = `http://127.0.0.1:${apiPort}`;
+  const proxyPort = await freePort();
+  const goUrl = `http://127.0.0.1:${apiPort}`;
+  const baseUrl = `http://127.0.0.1:${proxyPort}`;
   const masterKey = Buffer.alloc(32, 9).toString("base64");
   const databaseUrl = `postgres://eventcenter:eventcenter@127.0.0.1:${dbPort}/eventcenter?sslmode=disable`;
+
+  // Transparent loopback HTTP proxy to count SSE opens, heartbeats, claims, and simulate forced disconnects.
+  const proxyStats = {
+    streamOpens: 0,
+    claims: 0,
+    acks: 0,
+    heartbeats: 0,
+    lastClaimAt: 0,
+    failNextAckOnce: false,
+    sockets: new Set<import("node:net").Socket>(),
+    sseResponses: new Set<import("node:http").ServerResponse>(),
+    dropStreams() {
+      for (const r of [...this.sseResponses]) {
+        r.socket?.destroy();
+        this.sseResponses.delete(r);
+      }
+    },
+  };
+  const { request: httpRequest } = await import("node:http");
+  const proxyServer: Server = createServer((req, res) => {
+    const u = new URL(req.url ?? "/", baseUrl);
+    const isStream = req.method === "GET" && u.pathname === "/api/v1/deliveries/stream";
+    const isClaim = req.method === "POST" && u.pathname === "/api/v1/deliveries/claim";
+    const isAck = req.method === "POST" && u.pathname.endsWith("/ack");
+    if (isStream) {
+      proxyStats.streamOpens++;
+      proxyStats.sseResponses.add(res);
+      res.on("close", () => proxyStats.sseResponses.delete(res));
+    }
+    if (isClaim) {
+      proxyStats.claims++;
+      proxyStats.lastClaimAt = Date.now();
+    }
+    if (isAck) {
+      proxyStats.acks++;
+      if (proxyStats.failNextAckOnce) {
+        proxyStats.failNextAckOnce = false;
+        res.writeHead(503, { "Content-Type": "application/problem+json" });
+        res.end(JSON.stringify({ status: 503, title: "Service Unavailable", detail: "injected ack interruption" }));
+        req.resume();
+        return;
+      }
+    }
+    const upstream = httpRequest(
+      { hostname: "127.0.0.1", port: apiPort, path: req.url, method: req.method, headers: req.headers },
+      (upRes) => {
+        res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+        upRes.on("data", (chunk: Buffer) => {
+          if (isStream && chunk.toString("utf8").includes(": ping")) {
+            proxyStats.heartbeats++;
+          }
+        });
+        upRes.pipe(res);
+      },
+    );
+    upstream.on("error", () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    res.on("close", () => upstream.destroy());
+    req.pipe(upstream);
+  });
+  proxyServer.on("connection", (sock) => {
+    proxyStats.sockets.add(sock);
+    sock.on("close", () => proxyStats.sockets.delete(sock));
+  });
+  await new Promise<void>((resolve) => proxyServer.listen(proxyPort, "127.0.0.1", resolve));
+
+  const psql = (sql: string) =>
+    execFileSync("docker", ["exec", container, "psql", "-U", "eventcenter", "-d", "eventcenter", "-tAc", sql], {
+      encoding: "utf8",
+      timeout: 15000,
+    }).trim();
 
   const gh = { hooks: [] as any[], hookPosts: 0, auth: [] as string[] };
   const ghServer: Server = createServer(async (req, res) => {
@@ -115,7 +190,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
   try {
     execFileSync("docker", ["run", "--rm", "-d", "--name", container,
       "-e", "POSTGRES_USER=eventcenter", "-e", "POSTGRES_PASSWORD=eventcenter", "-e", "POSTGRES_DB=eventcenter",
-      "-p", `127.0.0.1:${dbPort}:5432`, "postgres:18-alpine"], { stdio: "pipe", timeout: 120000 });
+      "-p", `127.0.0.1:${dbPort}:5432`, "postgres:18-alpine", "-c", "log_statement=all", "-c", "log_line_prefix=%m [%p] "], { stdio: "pipe", timeout: 120000 });
     dockerStarted = true;
     await waitFor(async () => ((await portOpen(dbPort)) ? true : undefined), "PostgreSQL port", 45000);
 
@@ -145,7 +220,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     goProcess.stderr?.on("data", (chunk) => { goLogs += String(chunk); });
 
     const api = async (method: string, apiPath: string, body?: unknown, key = adminKey) => {
-      const res = await fetch(baseUrl + apiPath, {
+      const res = await fetch(goUrl + apiPath, {
         method,
         headers: { Authorization: `Bearer ${key}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -158,7 +233,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     };
     await waitFor(async () => {
       if (goProcess!.exitCode !== null) throw new Error("Go server exited early: " + goLogs);
-      try { const r = await fetch(baseUrl + "/readyz"); if (r.status === 200) return true; } catch {}
+      try { const r = await fetch(goUrl + "/readyz"); if (r.status === 200) return true; } catch {}
       return undefined;
     }, "Go server /readyz", 45000);
     process.env.EVENT_CENTER_URL = baseUrl;
@@ -224,14 +299,56 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       } finally { board.release(); }
     }, context);
 
-    // 2) Signed GitHub webhook into the real Go server -> River dispatch -> delivery -> Pi plugin -> ACK in Go.
+    // 2) Verify 60s healthy idle SSE stream: zero claims, zero periodic reconnects, zero recurring delivery scans, real heartbeats.
+    const readScanCounts = () => {
+      const row = psql("SELECT COALESCE(seq_scan,0) || ',' || COALESCE(idx_scan,0) || ',' || COALESCE(last_idx_scan::text,'') FROM pg_stat_user_tables WHERE relname = 'deliveries'");
+      const [seq, idx, lastIdx] = row.split(",");
+      return { seq: Number(seq) || 0, idx: Number(idx) || 0, total: (Number(seq) || 0) + (Number(idx) || 0), lastIdx: lastIdx ?? "" };
+    };
+    await waitFor(() => (proxyStats.streamOpens >= 1 ? true : undefined), "initial session SSE stream open", 15000);
+    // Wait until PostgreSQL flushes the initial connect-time GetConsumerSchedule stats so they do not land inside the idle window.
+    const scansIdleStart = await waitFor(() => {
+      const s = readScanCounts();
+      return s.idx > 0 ? s : undefined;
+    }, "initial GetConsumerSchedule stats flush", 15000);
+    await sleep(500);
+    const claimsIdleStart = proxyStats.claims;
+    const streamsIdleStart = proxyStats.streamOpens;
+    const heartbeatsIdleStart = proxyStats.heartbeats;
+    const idleStartMark = new Date().toISOString();
+    console.log(`[idle-start] ts=${idleStartMark} claims=${claimsIdleStart} streams=${streamsIdleStart} heartbeats=${heartbeatsIdleStart} seq=${scansIdleStart.seq} idx=${scansIdleStart.idx}`);
+    await sleep(61_000);
+    const claimsIdleEnd = proxyStats.claims;
+    const streamsIdleEnd = proxyStats.streamOpens;
+    const heartbeatsIdleEnd = proxyStats.heartbeats;
+    const scansIdleEnd = readScanCounts();
+    console.log(`[idle-end] ts=${new Date().toISOString()} claims=${claimsIdleEnd} streams=${streamsIdleEnd} heartbeats=${heartbeatsIdleEnd} seq=${scansIdleEnd.seq} idx=${scansIdleEnd.idx}`);
+    const { spawnSync } = await import("node:child_process");
+    const idlePg = spawnSync("docker", ["logs", "--since", idleStartMark, container], { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
+    const idleDeliveryQueries = `${idlePg.stdout ?? ""}\n${idlePg.stderr ?? ""}`
+      .split(/\r?\n/)
+      .filter((l) => /deliveries|GetConsumerSchedule|DeleteAcknowledged/i.test(l) && !/pg_stat_user_tables|pg_stat_user_indexes/.test(l));
+    assert.equal(idleDeliveryQueries.length, 0, "expected ZERO deliveries SQL statements during 60s idle window:\n" + idleDeliveryQueries.join("\n"));
+    assert.equal(claimsIdleEnd - claimsIdleStart, 0, "expected ZERO claims during 60s idle window");
+    assert.equal(streamsIdleEnd - streamsIdleStart, 0, "expected ZERO reconnects during 60s idle window");
+    assert.equal(scansIdleEnd.total - scansIdleStart.total, 0, "expected ZERO delivery table/index scans during 60s idle window");
+    assert.ok(heartbeatsIdleEnd - heartbeatsIdleStart >= 3, `expected >=3 heartbeats during 61s, got ${heartbeatsIdleEnd - heartbeatsIdleStart}`);
+
+    const explainPlan = psql(
+      `EXPLAIN (FORMAT TEXT) SELECT EXISTS (SELECT 1 FROM deliveries d1 WHERE d1.consumer_id = '${consumer.id}' AND ((d1.status IN ('pending', 'retry') AND d1.next_attempt_at <= now()) OR (d1.status = 'leased' AND d1.lease_expires_at <= now()))), (SELECT min(d2.next_attempt_at) FROM deliveries d2 WHERE d2.consumer_id = '${consumer.id}' AND d2.status IN ('pending', 'retry') AND d2.next_attempt_at > now()), (SELECT min(d3.lease_expires_at) FROM deliveries d3 WHERE d3.consumer_id = '${consumer.id}' AND d3.status = 'leased' AND d3.lease_expires_at > now()), now()`,
+    );
+    console.log(`[explain-schedule]\n${explainPlan}`);
+
+    // 3) Signed local GitHub webhook #1 -> River dispatch -> SSE hint -> claim -> Pi commit -> ACK in Go.
+    const hookPostUrl = hook.config.url.replace(baseUrl, goUrl);
     const payload = JSON.stringify({
       action: "opened",
       issue: { number: 42, title: "Real Go to Pi issue", html_url: "https://github.com/acme/real/issues/42", user: { login: "alice" }, labels: [] },
       repository: { full_name: "acme/real" },
     });
     const signature = "sha256=" + createHmac("sha256", hook.config.secret).update(payload).digest("hex");
-    const hookRes = await fetch(hook.config.url, {
+    const webhookSentAt = Date.now();
+    const hookRes = await fetch(hookPostUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-GitHub-Event": "issues", "X-GitHub-Delivery": randomUUID(), "X-Hub-Signature-256": signature },
       body: payload,
@@ -249,6 +366,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     }, "delivery acknowledged by Go server", 30000);
     assert.equal(acked.status, "acknowledged");
     assert.ok(acked.acked_at);
+    console.log(`[latency] webhook_to_last_claim_ms=${Math.max(0, proxyStats.lastClaimAt - webhookSentAt)} claims_for_first=${proxyStats.claims - claimsIdleEnd}`);
 
     // Session ACK does not settle the board delivery. A NACK transfers it to a fresh lease.
     await t.host.root(async (root) => {
@@ -270,7 +388,35 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       } finally { board.release(); other.release(); }
     }, context);
     const confirmed = await api("GET", `/api/v1/deliveries?subscription_id=${boardSubscription}&status=acknowledged`);
-    assert.equal(confirmed.items[0]?.event_id, eventId);
+    assert.ok(confirmed.items?.some((d: any) => d.event_id === eventId));
+
+    // 4) Force stream disconnect + interrupt ACK once on delivery #2, confirm recovery with NO new webhook.
+    const streamsBeforeDrop = proxyStats.streamOpens;
+    const acksBeforeDrop = proxyStats.acks;
+    proxyStats.failNextAckOnce = true;
+    proxyStats.dropStreams();
+    const payload2 = JSON.stringify({
+      action: "opened",
+      issue: { number: 43, title: "Recovered after disconnect issue", html_url: "https://github.com/acme/real/issues/43", user: { login: "bob" }, labels: [] },
+      repository: { full_name: "acme/real" },
+    });
+    const sig2 = "sha256=" + createHmac("sha256", hook.config.secret).update(payload2).digest("hex");
+    const hookRes2 = await fetch(hookPostUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-GitHub-Event": "issues", "X-GitHub-Delivery": randomUUID(), "X-Hub-Signature-256": sig2 },
+      body: payload2,
+    });
+    const accepted2 = await hookRes2.json();
+    assert.equal(hookRes2.status, 202, JSON.stringify(accepted2));
+    const eventId2 = accepted2.event_id as string;
+    const acked2 = await waitFor(async () => {
+      const list = await api("GET", `/api/v1/deliveries?subscription_id=${watch.subscription.id}&status=acknowledged`);
+      const row = list.items?.find((d: any) => d.event_id === eventId2);
+      return row ? row : undefined;
+    }, "delivery #2 acknowledged after disconnect and ACK retry", 30000);
+    assert.equal(acked2.status, "acknowledged");
+    assert.ok(proxyStats.streamOpens > streamsBeforeDrop, "expected SSE reconnect after forced drop");
+    assert.ok(proxyStats.acks - acksBeforeDrop >= 2, "expected retried ACK after injected 503");
 
     // The event was placed in the real Pi session's main conversation with plugin author + untrusted framing.
     const main = await t.host.root(async (root) => {
@@ -308,6 +454,8 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       try { execFileSync("docker", ["rm", "-f", container], { stdio: "ignore", timeout: 30000 }); } catch {}
     }
     await new Promise<void>((resolve) => ghServer.close(() => resolve()));
+    for (const sock of [...proxyStats.sockets]) sock.destroy();
+    await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
     for (const key of ["EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_WAIT_SECONDS", "EVENT_CENTER_POLL_INTERVAL_MS", "EVENT_CENTER_LIMIT", "EVENT_CENTER_SESSION"]) {
       if (savedEnv[key] === undefined) delete process.env[key]; else process.env[key] = savedEnv[key];
     }
