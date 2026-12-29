@@ -14,7 +14,7 @@ Configure the `@pzyyll` scope in the consuming repository's `.npmrc`:
 The token needs `read:packages`. GitHub Packages may require authentication even for a package linked to a public repository. Do not commit a real token.
 
 ```sh
-npm install @pzyyll/event-center-pi-roam-provider@0.6.1
+npm install @pzyyll/event-center-pi-roam-provider
 ```
 
 With Bun, the same `.npmrc` applies to `bun install`. The consuming package should keep its own Pi Roam peer or development dependency; the provider package does not install a second Pi Roam version.
