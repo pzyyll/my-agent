@@ -125,14 +125,9 @@ function repairReason(error: unknown): string {
   return "registration_failed";
 }
 
-const REPO_SUBSCRIPTION_TYPES = [
-  "github.issue.opened",
-  "github.pull_request.opened",
-  "github.pull_request.edited",
-  "github.pull_request.synchronize",
-  "github.pull_request.ready_for_review",
-  "github.pull_request.review_requested",
-];
+// New repository watches receive opened issues and every pull request action, including actions added later.
+// Existing subscriptions are never rewritten, and the default GitHub hook categories stay unchanged.
+const REPO_SUBSCRIPTION_TYPES = ["github.issue.opened", "github.pull_request.*"];
 const RELEASE_SUBSCRIPTION_TYPES = ["github.release.published"];
 
 type Page<T> = { items?: T[]; next_cursor?: string | null };

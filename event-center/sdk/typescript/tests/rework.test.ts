@@ -87,14 +87,12 @@ describe("Event Center rework", () => {
       expect(hook.method).toBe("POST");
       expect(hook.auth).toBe("Bearer gh-token");
       expect(hook.body.config).toMatchObject({ url: "https://events.test/hooks/wh_9", content_type: "json", secret: "whsec_REAL_SECRET" });
-      expect(hook.body.events).toContain("pull_request");
+      expect(hook.body.events).toEqual(["issues", "pull_request", "release", "ping"]);
       const patch = seen.find((r) => r.method === "PATCH" && r.path === "/api/v1/sources/src-9")!;
       expect(patch.body.metadata.github_hook_id).toBe(4242);
       const sub = seen.find((r) => r.method === "POST" && r.path === "/api/v1/subscriptions")!;
       expect(sub.body).toMatchObject({ consumer_id: "cons-9", source_id: "src-9" });
-      expect(sub.body.filter.types).toContain("github.pull_request.opened");
-      expect(sub.body.filter.types).toContain("github.pull_request.synchronize");
-      expect(sub.body.filter.types).toContain("github.pull_request.edited");
+      expect(sub.body.filter.types).toEqual(["github.issue.opened", "github.pull_request.*"]);
       expect(tools.pendingRepairs()).toHaveLength(0);
     } finally {
       server.stop(true);
@@ -163,6 +161,8 @@ describe("Event Center rework", () => {
     expect(second.subscription.id).toBe("sub-1");
     expect(hookPosts).toBe(1);
     expect(subscriptions).toHaveLength(1);
+    expect(subscriptions[0].filter.types).toEqual(["github.issue.opened", "github.pull_request.*"]);
+    expect(calls.some((c) => c.startsWith("PATCH /api/v1/subscriptions"))).toBe(false);
     expect(tools2.pendingRepairs()).toHaveLength(0);
     expect(calls.some((c) => c.includes("cursor=s-page-2"))).toBe(true);
     expect(calls.some((c) => c.includes("cursor=sub-page-2"))).toBe(true);
@@ -274,10 +274,11 @@ describe("Event Center rework", () => {
 
     // No existing hook: register receives the caller's registerEvents rather than a fixed default list.
     let registeredWith: any;
+    let createdSubscriptionFilter: any;
     const clientNew: any = {
       async createSource() { return { source: { id: "src-new", metadata: {} }, webhook: { url: "https://events.test/hooks/wh_new" }, webhook_secret: "whsec_NEW" }; },
       async listSubscriptions() { return { items: [] }; },
-      async createSubscription(body: any) { return { id: "sub-new", ...body }; },
+      async createSubscription(body: any) { createdSubscriptionFilter = body.filter; return { id: "sub-new", ...body }; },
       async patchSource(id: string, body: any) { return { source: { id, metadata: body.metadata } }; },
     };
     const registrarNew: any = { async list() { return []; }, async register(input: any) { registeredWith = input; return { id: 101 }; } };
@@ -285,6 +286,7 @@ describe("Event Center rework", () => {
     const created: any = await toolsNew.events_watch_github_repository({ repository: "acme/new", register: true, registerEvents: ["issues", "workflow_run"] });
     expect(created.pending_repair).toBeUndefined();
     expect(registeredWith.events).toEqual(["issues", "workflow_run"]);
+    expect(createdSubscriptionFilter).toEqual({ types: ["github.issue.opened", "github.pull_request.*"] });
   });
 
   test("authorization is enforced before any source, GitHub write, secret rotation or subscription call", async () => {
@@ -348,6 +350,62 @@ describe("Event Center rework", () => {
     expect(createSubCalls).toBe(0);
     expect(patchSubCalls).toBe(0);
     expect(patchSourceCalls).toBe(0);
+
+    // Subscriptions created by the old enumerated PR action default keep their narrower scope until the owner opts in.
+    const legacyTypes = ["github.issue.opened", "github.pull_request.opened", "github.pull_request.edited", "github.pull_request.synchronize", "github.pull_request.ready_for_review", "github.pull_request.review_requested"];
+    subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", enabled: true, filter: { types: legacyTypes } };
+    const legacy: any = await tools.events_watch_github_repository({ repository: "acme/repo" });
+    expect(legacy.pending_repair.reason).toContain("subscription_filter_mismatch");
+    expect(legacy.subscription.filter.types).toEqual(legacyTypes);
+    expect(createSubCalls).toBe(0);
+    expect(patchSubCalls).toBe(0);
+    expect(patchSourceCalls).toBe(0);
+  });
+
+  test("new repository default reuses a matching wildcard subscription without PATCH", async () => {
+    let createSubCalls = 0, patchSubCalls = 0, patchSourceCalls = 0;
+    const source = { id: "src-reuse", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: {} };
+    const webhook = { source_id: "src-reuse", url: "https://events.test/hooks/wh_reuse" };
+    const existing = { id: "sub-reuse", consumer_id: "cons-1", source_id: "src-reuse", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*"] } };
+    const client: any = {
+      async createSource() { return { source, webhook }; },
+      async listSubscriptions() { return { items: [existing] }; },
+      async createSubscription(body: any) { createSubCalls++; return { id: "sub-new", ...body }; },
+      async patchSubscription() { patchSubCalls++; throw new Error("must not patch subscription"); },
+      async patchSource() { patchSourceCalls++; throw new Error("must not patch source"); },
+    };
+    const tools = createAgentTools({ client, consumerId: "cons-1" });
+    const reused: any = await tools.events_watch_github_repository({ repository: "acme/repo" });
+    expect(reused.subscription).toBe(existing);
+    expect(reused.subscription.id).toBe("sub-reuse");
+    expect(reused.pending_repair).toBeUndefined();
+    expect(reused.subscription.filter.types).toEqual(["github.issue.opened", "github.pull_request.*"]);
+    expect(createSubCalls).toBe(0);
+    expect(patchSubCalls).toBe(0);
+    expect(patchSourceCalls).toBe(0);
+  });
+
+  test("explicit subscription filters are preserved and never replaced by repository defaults", async () => {
+    const created: any[] = [];
+    let patchCalls = 0;
+    const client: any = {
+      async listSubscriptions() { return { items: [] }; },
+      async createSubscription(body: any) { created.push(body); return { id: "sub-" + created.length, ...body }; },
+      async patchSubscription() { patchCalls++; throw new Error("must not patch subscription"); },
+      async patchSource() { patchCalls++; throw new Error("must not patch source"); },
+    };
+    const tools = createAgentTools({ client, consumerId: "cons-1" });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-1", filter: { types: ["github.pull_request.opened"], exclude_actors: ["dependabot[bot]"] } });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-2", filter: {} });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-3", filter: { types: [] } });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-4" });
+    expect(created.map((body) => body.filter)).toEqual([
+      { types: ["github.pull_request.opened"], exclude_actors: ["dependabot[bot]"] },
+      {},
+      { types: [] },
+      {},
+    ]);
+    expect(patchCalls).toBe(0);
   });
 
   test("register:true checks register_hook before createSource, so a watch-only grant performs zero writes", async () => {
