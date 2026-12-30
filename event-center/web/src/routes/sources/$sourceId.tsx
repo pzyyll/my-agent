@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, Pause, Play, RefreshCw, RotateCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
+import { SourceEventsHistory } from "../../components/events/event-history.tsx";
 import {
   ConfirmDialog,
   CopyButton,
@@ -304,26 +305,19 @@ export function SourceDetailPage() {
             </Tabs.Panel>
 
             <Tabs.Panel value="events">
-              <div className="space-y-2">
-                {eventsQuery.data?.items.length ? (
-                  eventsQuery.data.items.map((ev) => (
-                    <Link
-                      key={ev.id}
-                      to="/events/$eventId"
-                      params={{ eventId: ev.id }}
-                      className="flex flex-wrap items-center justify-between gap-2 p-3 ec-card-soft no-underline text-inherit hover:border-[var(--color-border-strong)]"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="ec-badge ec-badge-soft font-mono-code">{ev.type}</span>
-                        <span className="text-xs font-mono-code truncate">{ev.subject || ev.external_id}</span>
-                      </div>
-                      <span className="text-xs font-mono-code text-[var(--color-muted)]">{formatTime(ev.received_at)}</span>
-                    </Link>
-                  ))
-                ) : (
-                  <div className="text-xs text-[var(--color-muted)] py-6 text-center">暂无事件记录</div>
+              <SourceEventsHistory
+                items={eventsQuery.data?.items ?? []}
+                loading={eventsQuery.isLoading}
+                renderEventLink={(ev, content, className) => (
+                  <Link
+                    to="/events/$eventId"
+                    params={{ eventId: ev.id }}
+                    className={className}
+                  >
+                    {content}
+                  </Link>
                 )}
-              </div>
+              />
             </Tabs.Panel>
           </div>
         </Tabs.Root>
