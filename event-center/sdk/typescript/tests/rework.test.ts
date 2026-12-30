@@ -93,6 +93,8 @@ describe("Event Center rework", () => {
       const sub = seen.find((r) => r.method === "POST" && r.path === "/api/v1/subscriptions")!;
       expect(sub.body).toMatchObject({ consumer_id: "cons-9", source_id: "src-9" });
       expect(sub.body.filter.types).toContain("github.pull_request.opened");
+      expect(sub.body.filter.types).toContain("github.pull_request.synchronize");
+      expect(sub.body.filter.types).toContain("github.pull_request.edited");
       expect(tools.pendingRepairs()).toHaveLength(0);
     } finally {
       server.stop(true);

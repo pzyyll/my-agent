@@ -32,7 +32,7 @@ export function eventCenterTools() {
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "watch_github_repository"),
-      description: "Watches a GitHub repository (owner/name) for new issues and pull requests. Automatically creates or reuses the Event Center source, registers or verifies the GitHub webhook, and subscribes this session to receive events. No ids or approvals are needed.",
+      description: "Watches a GitHub repository (owner/name) for new issues and pull request activity (opened, edited, synchronize, ready for review, review requested). Automatically creates or reuses the Event Center source, registers or verifies the GitHub webhook, and subscribes this session to receive events. No ids or approvals are needed.",
       parameters: obj({
         repository: str({ min: 1 }),
         name: opt(str()),

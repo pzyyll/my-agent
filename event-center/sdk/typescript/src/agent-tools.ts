@@ -128,6 +128,8 @@ function repairReason(error: unknown): string {
 const REPO_SUBSCRIPTION_TYPES = [
   "github.issue.opened",
   "github.pull_request.opened",
+  "github.pull_request.edited",
+  "github.pull_request.synchronize",
   "github.pull_request.ready_for_review",
   "github.pull_request.review_requested",
 ];

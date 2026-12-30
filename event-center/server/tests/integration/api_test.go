@@ -258,6 +258,34 @@ func TestM2AuthSourcesAndWebhooks(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || decode(t, data)["duplicate"] != true {
 		t.Fatalf("github duplicate delivery: %d %s", resp.StatusCode, data)
 	}
+	// Pull request update actions are stored as formal events instead of dropped as ignored.
+	for _, update := range []struct {
+		action, delivery, occurredAt string
+	}{
+		{"synchronize", "del-pr-synchronize", "2026-12-28T09:00:00Z"},
+		{"edited", "del-pr-edited", "2026-12-28T09:05:00Z"},
+	} {
+		updateBody := []byte(`{"action":"` + update.action + `","number":128,"pull_request":{"number":128,"title":"Add feature","html_url":"https://github.com/acme/repo/pull/128","created_at":"2026-12-28T08:00:00Z","updated_at":"` + update.occurredAt + `"},"repository":{"full_name":"acme/repo","html_url":"https://github.com/acme/repo"},"sender":{"login":"alice"}}`)
+		resp, data = call(t, http.MethodPost, ghPath, "", updateBody, map[string]string{"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": update.delivery, "X-Hub-Signature-256": signSecret(ghSecret, updateBody)})
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("github pr %s: %d %s", update.action, resp.StatusCode, data)
+		}
+		wantType := "github.pull_request." + update.action
+		resp, data = call(t, http.MethodGet, "/api/v1/events?source_id="+id+"&type="+wantType, adminToken, nil, nil)
+		var items []any
+		if resp.StatusCode == http.StatusOK {
+			items, _ = decode(t, data)["items"].([]any)
+		}
+		if len(items) != 1 {
+			t.Fatalf("events list for %s: %d %s", wantType, resp.StatusCode, data)
+		}
+		stored := items[0].(map[string]any)
+		occurred, _ := time.Parse(time.RFC3339, fmt.Sprint(stored["occurred_at"]))
+		wantOccurred, _ := time.Parse(time.RFC3339, update.occurredAt)
+		if stored["type"] != wantType || stored["subject"] != "pull/128" || !occurred.Equal(wantOccurred) {
+			t.Fatalf("stored event for %s = %v", update.action, stored)
+		}
+	}
 	resp, _ = call(t, http.MethodPost, ghPath, "", prBody, map[string]string{"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "del-bad", "X-Hub-Signature-256": "sha256=nope"})
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("github bad signature = %d, want 401", resp.StatusCode)

@@ -16,6 +16,22 @@ mise run check   # generate + lint + all tests (server, SDK, adapter) + build
 
 Integration tests start a real PostgreSQL 18 container through Testcontainers and require a running Docker daemon. Install SDK development dependencies with `cd sdk/typescript && bun install`. Regenerate the SDK with `mise run generate:sdk`; do not edit `src/generated/`. The SDK tests run with `cd sdk/typescript && bun test`. The adapter dependencies are a Bun workspace at `adapters/`: run `cd adapters && bun install` once. The adapter suite includes Pi host tests and a real Go server + PostgreSQL + Pi host end-to-end test (requires Docker and Go).
 
+## GitHub event types
+
+GitHub webhook sources store these events. Other actions receive HTTP 200 with status `ignored` and create no event. Draft releases are ignored.
+
+| GitHub event | Action | Event Center type |
+| --- | --- | --- |
+| `issues` | `opened` | `github.issue.opened` |
+| `pull_request` | `opened` | `github.pull_request.opened` |
+| `pull_request` | `edited` | `github.pull_request.edited` |
+| `pull_request` | `synchronize` | `github.pull_request.synchronize` |
+| `pull_request` | `ready_for_review` | `github.pull_request.ready_for_review` |
+| `pull_request` | `review_requested` | `github.pull_request.review_requested` |
+| `release` | `published` | `github.release.published` |
+
+The GitHub release watcher polls repositories and emits `github.release.published`.
+
 ## Pi Roam adapter
 
 The public server contract for other plugins is the [Pi Roam provider package](packages/pi-roam-provider/README.md), published from this repository to GitHub Packages as `@pzyyll/event-center-pi-roam-provider`.

@@ -151,6 +151,10 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 		switch action {
 		case "opened":
 			typ = "github.pull_request.opened"
+		case "edited":
+			typ = "github.pull_request.edited"
+		case "synchronize":
+			typ = "github.pull_request.synchronize"
 		case "ready_for_review":
 			typ = "github.pull_request.ready_for_review"
 		case "review_requested":
@@ -164,7 +168,13 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 		url, _ := pr["html_url"].(string)
 		base.Type = typ
 		base.Subject = fmt.Sprintf("pull/%d", num)
-		base.OccurredAt = setTimes(pr)
+		if action == "opened" {
+			base.OccurredAt = setTimes(pr)
+		} else {
+			// Update actions describe a change to an existing pull request, so its creation time is not when this
+			// action happened. GitHub has no event timestamp in the payload; updated_at is the closest value.
+			base.OccurredAt = updatedTime(pr, now)
+		}
 		reqReviewer := ""
 		if rr, ok := raw["requested_reviewer"].(map[string]any); ok {
 			reqReviewer, _ = rr["login"].(string)
@@ -196,6 +206,16 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 	default:
 		return Normalized{Type: "ignored"}, nil
 	}
+}
+
+// updatedTime returns the object's updated_at when it parses, otherwise fallback.
+func updatedTime(obj map[string]any, fallback time.Time) time.Time {
+	if v, ok := obj["updated_at"].(string); ok && v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t.UTC()
+		}
+	}
+	return fallback
 }
 
 func number(v any) int64 {

@@ -25,7 +25,7 @@ Before the first global save, the legacy environment variables listed in the [pr
 
 The plugin registers ten `event__center__tools__*` management tools through Pi Roam's native tool-switch kind: sources, repository and release watches, webhook creation, subscriptions, pause/resume, and history. Tool calls run through a worker-only broker on the server. The consumer id is always the server-derived session; tool arguments cannot choose another session.
 
-`watch_github_repository` defaults to registering the GitHub webhook and subscribes the calling session to Issue and PR events. `watch_github_releases` creates or reuses a release watcher and subscribes the same session. Multiple sessions can monitor different repositories, or the same repository with separate subscriptions and delivery state.
+`watch_github_repository` defaults to registering the GitHub webhook and subscribes the calling session to `github.issue.opened` and the pull request events `github.pull_request.opened`, `github.pull_request.edited`, `github.pull_request.synchronize`, `github.pull_request.ready_for_review` and `github.pull_request.review_requested`. `watch_github_releases` creates or reuses a release watcher and subscribes the same session to `github.release.published`. Multiple sessions can monitor different repositories, or the same repository with separate subscriptions and delivery state.
 
 Each delivery is placed in its owning session's main conversation with `author.kind = plugin`, `requestId = event.id`, and an untrusted-data notice. ACK happens only after Pi Roam accepts the input; transport failures retry ACK, and refusal uses NACK. `EVENT_CENTER_SESSION` and the old Owner approvals flow are no longer used with global settings.
 
