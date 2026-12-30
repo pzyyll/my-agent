@@ -102,7 +102,7 @@ func watcherAPI(w store.WatcherRow) gen.WatcherStatus {
 	known := len(w.KnownIDs) + len(w.KnownPrereleaseIDs)
 	return gen.WatcherStatus{
 		SourceId: uid(w.SourceID), IntervalSeconds: w.IntervalSeconds,
-		Config: gen.WatcherConfig{Repository: w.Config.Repository, IntervalSeconds: w.IntervalSeconds, IncludePrereleases: w.Config.IncludePrereleases},
+		Config:        gen.WatcherConfig{Repository: w.Config.Repository, IntervalSeconds: w.IntervalSeconds, IncludePrereleases: w.Config.IncludePrereleases},
 		LastCheckedAt: w.LastCheckedAt, NextCheckAt: w.NextCheckAt, LastError: w.LastError, KnownCount: &known,
 	}
 }
@@ -123,7 +123,11 @@ func subscriptionAPI(r store.SubscriptionRow) gen.Subscription {
 		ex := append([]string(nil), f.ExcludeActors...)
 		filter.ExcludeActors = &ex
 	}
-	return gen.Subscription{Id: uid(r.ID), ConsumerId: uid(r.ConsumerID), SourceId: uid(r.SourceID), Enabled: r.Enabled, Filter: filter, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	scopeMode := r.ScopeMode
+	if scopeMode == "" {
+		scopeMode = "current"
+	}
+	return gen.Subscription{Id: uid(r.ID), ConsumerId: uid(r.ConsumerID), SourceId: uid(r.SourceID), Enabled: r.Enabled, Filter: filter, ScopeMode: gen.SubscriptionScopeMode(scopeMode), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 func eventAPI(e store.EventRow) gen.Event {

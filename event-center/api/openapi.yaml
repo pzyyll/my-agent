@@ -840,6 +840,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/Problem"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -898,6 +900,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/Problem"
         "404":
           $ref: "#/components/responses/Problem"
     delete:
@@ -1506,6 +1510,7 @@ components:
       properties:
         types:
           type: array
+          description: Empty or omitted matches all within the effective scope. GitHub webhook subscriptions in current scope accept exact types, "*", and terminal ".*" action wildcards such as github.pull_request.*. Legacy scopes and non-GitHub sources keep exact-match semantics for stored values.
           items:
             type: string
         exclude_actors:
@@ -1514,7 +1519,7 @@ components:
             type: string
     Subscription:
       type: object
-      required: [id, consumer_id, source_id, enabled, filter, created_at, updated_at]
+      required: [id, consumer_id, source_id, enabled, filter, scope_mode, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1529,6 +1534,11 @@ components:
           type: boolean
         filter:
           $ref: "#/components/schemas/SubscriptionFilter"
+        scope_mode:
+          type: string
+          enum: [legacy_v1, legacy_v2, current]
+          description: |
+            Effective compatibility scope marker. legacy_v1 applies only to existing GitHub webhook subscriptions migrated from the receiver before 2fd30b5: allowed types are github.issue.opened, github.pull_request.opened, github.pull_request.ready_for_review, github.pull_request.review_requested, and github.release.published. legacy_v2 applies only to existing GitHub webhook subscriptions migrated from 2fd30b5: the same five types plus github.pull_request.edited and github.pull_request.synchronize. Legacy modes keep the stored filter's old exact-match semantics (wildcards remain inert), intersect it with those eligible types, and exclude github.release.published when payload.draft is true. current uses the new GitHub webhook rules: exact types, "*", and terminal action wildcards such as github.pull_request.*; draft-flagged releases are not excluded. New subscriptions always use current.
         created_at:
           type: string
           format: date-time
@@ -1556,6 +1566,9 @@ components:
           type: boolean
         filter:
           $ref: "#/components/schemas/SubscriptionFilter"
+        upgrade_scope:
+          type: boolean
+          description: Set true to explicitly remove a legacy_v1 or legacy_v2 scope marker on a GitHub webhook subscription. False or omitted preserves the current marker. The stored filter is not rewritten automatically.
     SubscriptionList:
       type: object
       required: [items]

@@ -149,6 +149,9 @@ export type ApiKeyCreated = {
 };
 
 export type SubscriptionFilter = {
+    /**
+     * Empty or omitted matches all within the effective scope. GitHub webhook subscriptions in current scope accept exact types, "*", and terminal ".*" action wildcards such as github.pull_request.*. Legacy scopes and non-GitHub sources keep exact-match semantics for stored values.
+     */
     types?: Array<string>;
     exclude_actors?: Array<string>;
 };
@@ -159,6 +162,11 @@ export type Subscription = {
     source_id: string;
     enabled: boolean;
     filter: SubscriptionFilter;
+    /**
+     * Effective compatibility scope marker. legacy_v1 applies only to existing GitHub webhook subscriptions migrated from the receiver before 2fd30b5: allowed types are github.issue.opened, github.pull_request.opened, github.pull_request.ready_for_review, github.pull_request.review_requested, and github.release.published. legacy_v2 applies only to existing GitHub webhook subscriptions migrated from 2fd30b5: the same five types plus github.pull_request.edited and github.pull_request.synchronize. Legacy modes keep the stored filter's old exact-match semantics (wildcards remain inert), intersect it with those eligible types, and exclude github.release.published when payload.draft is true. current uses the new GitHub webhook rules: exact types, "*", and terminal action wildcards such as github.pull_request.*; draft-flagged releases are not excluded. New subscriptions always use current.
+     *
+     */
+    scope_mode: 'legacy_v1' | 'legacy_v2' | 'current';
     created_at: string;
     updated_at: string;
 };
@@ -173,6 +181,10 @@ export type CreateSubscriptionRequest = {
 export type PatchSubscriptionRequest = {
     enabled?: boolean;
     filter?: SubscriptionFilter;
+    /**
+     * Set true to explicitly remove a legacy_v1 or legacy_v2 scope marker on a GitHub webhook subscription. False or omitted preserves the current marker. The stored filter is not rewritten automatically.
+     */
+    upgrade_scope?: boolean;
 };
 
 export type SubscriptionList = {
@@ -1681,6 +1693,10 @@ export type CreateSubscriptionErrors = {
     /**
      * RFC 9457 Problem Details
      */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
     404: Problem;
     /**
      * RFC 9457 Problem Details
@@ -1763,6 +1779,10 @@ export type PatchSubscriptionData = {
 };
 
 export type PatchSubscriptionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
     /**
      * RFC 9457 Problem Details
      */

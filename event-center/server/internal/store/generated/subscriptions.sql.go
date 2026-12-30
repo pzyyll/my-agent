@@ -13,9 +13,9 @@ import (
 )
 
 const createSubscription = `-- name: CreateSubscription :one
-INSERT INTO subscriptions(id, consumer_id, source_id, enabled, filter)
-VALUES($1, $2, $3, $4, $5)
-RETURNING created_at, updated_at
+INSERT INTO subscriptions(id, consumer_id, source_id, enabled, filter, scope_mode)
+VALUES($1, $2, $3, $4, $5, $6)
+RETURNING scope_mode, created_at, updated_at
 `
 
 type CreateSubscriptionParams struct {
@@ -24,9 +24,11 @@ type CreateSubscriptionParams struct {
 	SourceID   uuid.UUID
 	Enabled    bool
 	Filter     []byte
+	ScopeMode  string
 }
 
 type CreateSubscriptionRow struct {
+	ScopeMode string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -38,9 +40,10 @@ func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscription
 		arg.SourceID,
 		arg.Enabled,
 		arg.Filter,
+		arg.ScopeMode,
 	)
 	var i CreateSubscriptionRow
-	err := row.Scan(&i.CreatedAt, &i.UpdatedAt)
+	err := row.Scan(&i.ScopeMode, &i.CreatedAt, &i.UpdatedAt)
 	return i, err
 }
 
@@ -57,7 +60,7 @@ func (q *Queries) DeleteSubscription(ctx context.Context, id uuid.UUID) (int64, 
 }
 
 const getSubscription = `-- name: GetSubscription :one
-SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at
+SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode
 FROM subscriptions
 WHERE id = $1
 `
@@ -73,20 +76,25 @@ func (q *Queries) GetSubscription(ctx context.Context, id uuid.UUID) (Subscripti
 		&i.Filter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ScopeMode,
 	)
 	return i, err
 }
 
 const listEnabledSubscriptionsBySource = `-- name: ListEnabledSubscriptionsBySource :many
-SELECT id, consumer_id, filter
-FROM subscriptions
-WHERE source_id = $1 AND enabled = true
+SELECT sub.id, sub.consumer_id, sub.filter, sub.scope_mode, src.kind AS source_kind, src.provider AS source_provider
+FROM subscriptions sub
+JOIN sources src ON src.id = sub.source_id
+WHERE sub.source_id = $1 AND sub.enabled = true
 `
 
 type ListEnabledSubscriptionsBySourceRow struct {
-	ID         uuid.UUID
-	ConsumerID uuid.UUID
-	Filter     []byte
+	ID             uuid.UUID
+	ConsumerID     uuid.UUID
+	Filter         []byte
+	ScopeMode      string
+	SourceKind     string
+	SourceProvider string
 }
 
 func (q *Queries) ListEnabledSubscriptionsBySource(ctx context.Context, sourceID uuid.UUID) ([]ListEnabledSubscriptionsBySourceRow, error) {
@@ -98,7 +106,14 @@ func (q *Queries) ListEnabledSubscriptionsBySource(ctx context.Context, sourceID
 	var items []ListEnabledSubscriptionsBySourceRow
 	for rows.Next() {
 		var i ListEnabledSubscriptionsBySourceRow
-		if err := rows.Scan(&i.ID, &i.ConsumerID, &i.Filter); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConsumerID,
+			&i.Filter,
+			&i.ScopeMode,
+			&i.SourceKind,
+			&i.SourceProvider,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -110,7 +125,7 @@ func (q *Queries) ListEnabledSubscriptionsBySource(ctx context.Context, sourceID
 }
 
 const listSubscriptions = `-- name: ListSubscriptions :many
-SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at
+SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode
 FROM subscriptions
 WHERE ($1::uuid IS NULL OR consumer_id = $1::uuid)
   AND ($2::uuid IS NULL OR source_id = $2::uuid)
@@ -151,6 +166,7 @@ func (q *Queries) ListSubscriptions(ctx context.Context, arg ListSubscriptionsPa
 			&i.Filter,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ScopeMode,
 		); err != nil {
 			return nil, err
 		}
@@ -164,20 +180,31 @@ func (q *Queries) ListSubscriptions(ctx context.Context, arg ListSubscriptionsPa
 
 const patchSubscription = `-- name: PatchSubscription :one
 UPDATE subscriptions
-SET enabled = $1, filter = $2, updated_at = now()
-WHERE id = $3
-RETURNING updated_at
+SET enabled = $1, filter = $2, scope_mode = $3, updated_at = now()
+WHERE id = $4
+RETURNING scope_mode, updated_at
 `
 
 type PatchSubscriptionParams struct {
-	Enabled bool
-	Filter  []byte
-	ID      uuid.UUID
+	Enabled   bool
+	Filter    []byte
+	ScopeMode string
+	ID        uuid.UUID
 }
 
-func (q *Queries) PatchSubscription(ctx context.Context, arg PatchSubscriptionParams) (time.Time, error) {
-	row := q.db.QueryRow(ctx, patchSubscription, arg.Enabled, arg.Filter, arg.ID)
-	var updated_at time.Time
-	err := row.Scan(&updated_at)
-	return updated_at, err
+type PatchSubscriptionRow struct {
+	ScopeMode string
+	UpdatedAt time.Time
+}
+
+func (q *Queries) PatchSubscription(ctx context.Context, arg PatchSubscriptionParams) (PatchSubscriptionRow, error) {
+	row := q.db.QueryRow(ctx, patchSubscription,
+		arg.Enabled,
+		arg.Filter,
+		arg.ScopeMode,
+		arg.ID,
+	)
+	var i PatchSubscriptionRow
+	err := row.Scan(&i.ScopeMode, &i.UpdatedAt)
+	return i, err
 }

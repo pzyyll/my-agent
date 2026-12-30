@@ -20,6 +20,7 @@ type SubscriptionRow struct {
 	SourceID   uuid.UUID
 	Enabled    bool
 	Filter     json.RawMessage
+	ScopeMode  string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
@@ -31,6 +32,7 @@ func subscriptionFromGenerated(r generated.Subscription) SubscriptionRow {
 		SourceID:   r.SourceID,
 		Enabled:    r.Enabled,
 		Filter:     json.RawMessage(r.Filter),
+		ScopeMode:  r.ScopeMode,
 		CreatedAt:  r.CreatedAt,
 		UpdatedAt:  r.UpdatedAt,
 	}
@@ -45,7 +47,7 @@ func subscriptionNotFound(err error) error {
 
 // CreateSubscription inserts a subscription after verifying consumer and source exist (FK violations map to ErrNotFound).
 func (s *Store) CreateSubscription(ctx context.Context, consumerID, sourceID uuid.UUID, enabled bool, filter json.RawMessage) (SubscriptionRow, error) {
-	row := SubscriptionRow{ID: uuid.New(), ConsumerID: consumerID, SourceID: sourceID, Enabled: enabled, Filter: filter}
+	row := SubscriptionRow{ID: uuid.New(), ConsumerID: consumerID, SourceID: sourceID, Enabled: enabled, Filter: filter, ScopeMode: "current"}
 	if len(row.Filter) == 0 {
 		row.Filter = json.RawMessage(`{}`)
 	}
@@ -55,11 +57,13 @@ func (s *Store) CreateSubscription(ctx context.Context, consumerID, sourceID uui
 		SourceID:   row.SourceID,
 		Enabled:    row.Enabled,
 		Filter:     []byte(row.Filter),
+		ScopeMode:  row.ScopeMode,
 	})
 	if pgconnErr(err) == "23503" {
 		return SubscriptionRow{}, fmt.Errorf("%w: consumer or source", ErrNotFound)
 	}
 	if err == nil {
+		row.ScopeMode = created.ScopeMode
 		row.CreatedAt = created.CreatedAt
 		row.UpdatedAt = created.UpdatedAt
 	}
@@ -105,8 +109,13 @@ func (s *Store) ListSubscriptions(ctx context.Context, limit int, cursor string,
 	return items, next, nil
 }
 
-// PatchSubscription changes enabled/filter when provided.
+// PatchSubscription changes enabled/filter when provided and preserves scope_mode.
 func (s *Store) PatchSubscription(ctx context.Context, id uuid.UUID, enabled *bool, filter json.RawMessage) (SubscriptionRow, error) {
+	return s.PatchSubscriptionWithScope(ctx, id, enabled, filter, "")
+}
+
+// PatchSubscriptionWithScope changes enabled/filter when provided and sets scopeMode unless it is empty.
+func (s *Store) PatchSubscriptionWithScope(ctx context.Context, id uuid.UUID, enabled *bool, filter json.RawMessage, scopeMode string) (SubscriptionRow, error) {
 	cur, err := s.GetSubscription(ctx, id)
 	if err != nil {
 		return SubscriptionRow{}, err
@@ -117,15 +126,20 @@ func (s *Store) PatchSubscription(ctx context.Context, id uuid.UUID, enabled *bo
 	if filter != nil {
 		cur.Filter = filter
 	}
-	updatedAt, err := s.queries.PatchSubscription(ctx, generated.PatchSubscriptionParams{
-		ID:      id,
-		Enabled: cur.Enabled,
-		Filter:  []byte(cur.Filter),
+	if scopeMode != "" {
+		cur.ScopeMode = scopeMode
+	}
+	updated, err := s.queries.PatchSubscription(ctx, generated.PatchSubscriptionParams{
+		ID:        id,
+		Enabled:   cur.Enabled,
+		Filter:    []byte(cur.Filter),
+		ScopeMode: cur.ScopeMode,
 	})
 	if err != nil {
 		return SubscriptionRow{}, err
 	}
-	cur.UpdatedAt = updatedAt
+	cur.ScopeMode = updated.ScopeMode
+	cur.UpdatedAt = updated.UpdatedAt
 	return cur, nil
 }
 

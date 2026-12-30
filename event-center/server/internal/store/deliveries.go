@@ -66,10 +66,17 @@ func (s *Store) DispatchEventTx(ctx context.Context, tx pgx.Tx, e EventRow, maxA
 		return nil, err
 	}
 	actor, _ := e.Payload["actor"].(string)
+	draft, _ := e.Payload["draft"].(bool)
 	var created []uuid.UUID
 	for _, x := range subs {
 		f := filter.Parse(x.Filter)
-		if !f.Matches(e.Type, actor) {
+		matches := false
+		if x.SourceKind == "webhook" && x.SourceProvider == "github" {
+			matches = f.MatchesGitHub(x.ScopeMode, e.Type, actor, draft)
+		} else {
+			matches = f.Matches(e.Type, actor)
+		}
+		if !matches {
 			continue
 		}
 		id := uuid.New()

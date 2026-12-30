@@ -182,6 +182,7 @@ type Subscription struct {
 	Filter     []byte
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	ScopeMode  string
 }
 
 type Watcher struct {

@@ -8,7 +8,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/czllo/event-center/server/internal/auth"
+	"github.com/czllo/event-center/server/internal/filter"
 	gen "github.com/czllo/event-center/server/internal/httpapi/generated"
+	"github.com/czllo/event-center/server/internal/store"
 )
 
 func consumer404() gen.GetConsumerResponseObject {
@@ -141,25 +143,56 @@ func subscription404() gen.GetSubscriptionResponseObject {
 	return gen.GetSubscription404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}
 }
 
+func createSubscription404() gen.CreateSubscriptionResponseObject {
+	p := newProblem(404, "", "Not Found", "consumer or source not found")
+	return gen.CreateSubscription404ApplicationProblemPlusJSONResponse(p)
+}
+
+func createSubscription400(detail string) gen.CreateSubscriptionResponseObject {
+	p := newProblem(400, "", "Invalid request", detail)
+	return gen.CreateSubscription400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}
+}
+
+func patchSubscription400(detail string) gen.PatchSubscriptionResponseObject {
+	p := newProblem(400, "", "Invalid request", detail)
+	return gen.PatchSubscription400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}
+}
+
+func isGitHubWebhookSource(src store.SourceRow) bool {
+	return src.Kind == "webhook" && src.Provider == "github"
+}
+
 // CreateSubscription implements POST /api/v1/subscriptions.
 func (s *Server) CreateSubscription(ctx context.Context, req gen.CreateSubscriptionRequestObject) (gen.CreateSubscriptionResponseObject, error) {
 	if req.Body == nil {
-		p := newProblem(404, "", "Not Found", "consumer or source not found")
-		return gen.CreateSubscription404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+		return createSubscription404(), nil
 	}
-	filter, err := filterJSON(req.Body.Filter)
+	rawFilter, err := filterJSON(req.Body.Filter)
 	if err != nil {
 		return nil, err
+	}
+	sourceID := uuid.UUID(req.Body.SourceId)
+	src, err := s.store.GetSource(ctx, sourceID)
+	if err != nil {
+		if isNotFound(err) {
+			return createSubscription404(), nil
+		}
+		return nil, err
+	}
+	if isGitHubWebhookSource(src) {
+		if err := filter.ValidateGitHubTypes(filter.Parse(rawFilter).Types); err != nil {
+			return createSubscription400(err.Error()), nil
+		}
 	}
 	enabled := true
 	if req.Body.Enabled != nil {
 		enabled = *req.Body.Enabled
 	}
-	row, err := s.store.CreateSubscription(ctx, uuid.UUID(req.Body.ConsumerId), uuid.UUID(req.Body.SourceId), enabled, filter)
+	row, err := s.store.CreateSubscription(ctx, uuid.UUID(req.Body.ConsumerId), sourceID, enabled, rawFilter)
 	if err != nil {
 		status, p := s.problemFor(err)
 		if status == 404 {
-			return gen.CreateSubscription404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+			return gen.CreateSubscription404ApplicationProblemPlusJSONResponse(p), nil
 		}
 		if status == 409 {
 			return gen.CreateSubscription409ApplicationProblemPlusJSONResponse(p), nil
@@ -220,20 +253,46 @@ func (s *Server) PatchSubscription(ctx context.Context, req gen.PatchSubscriptio
 	id, err := pathID(req.Id)
 	if err != nil || req.Body == nil {
 		p := newProblem(404, "", "Not Found", "subscription not found")
-		return gen.PatchSubscription404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+		return gen.PatchSubscription404ApplicationProblemPlusJSONResponse(p), nil
 	}
-	var filter json.RawMessage
+	cur, err := s.store.GetSubscription(ctx, id)
+	if err != nil {
+		if isNotFound(err) {
+			p := newProblem(404, "", "Not Found", "subscription not found")
+			return gen.PatchSubscription404ApplicationProblemPlusJSONResponse(p), nil
+		}
+		return nil, err
+	}
+	var rawFilter json.RawMessage
 	if req.Body.Filter != nil {
-		filter, err = filterJSON(req.Body.Filter)
+		rawFilter, err = filterJSON(req.Body.Filter)
 		if err != nil {
 			return nil, err
 		}
 	}
-	row, err := s.store.PatchSubscription(ctx, id, req.Body.Enabled, filter)
+	src, err := s.store.GetSource(ctx, cur.SourceID)
+	if err != nil {
+		return nil, err
+	}
+	upgrade := req.Body.UpgradeScope != nil && *req.Body.UpgradeScope
+	scopeMode := cur.ScopeMode
+	if upgrade {
+		scopeMode = "current"
+	}
+	if isGitHubWebhookSource(src) && (rawFilter != nil || upgrade) {
+		candidate := cur.Filter
+		if rawFilter != nil {
+			candidate = rawFilter
+		}
+		if err := filter.ValidateGitHubTypes(filter.Parse(candidate).Types); err != nil {
+			return patchSubscription400(err.Error()), nil
+		}
+	}
+	row, err := s.store.PatchSubscriptionWithScope(ctx, id, req.Body.Enabled, rawFilter, scopeMode)
 	if err != nil {
 		if isNotFound(err) {
 			p := newProblem(404, "", "Not Found", "subscription not found")
-			return gen.PatchSubscription404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+			return gen.PatchSubscription404ApplicationProblemPlusJSONResponse(p), nil
 		}
 		return nil, err
 	}
