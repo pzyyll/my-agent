@@ -180,6 +180,7 @@ var scopeByRoute = map[string]string{
 	"GET /api/v1/settings":                           "settings:read",
 	"GET /api/v1/subscriptions":                      "subscriptions:read",
 	"POST /api/v1/subscriptions":                     "subscriptions:write",
+	"POST /api/v1/subscriptions/preview":             "subscriptions:read",
 	"GET /api/v1/subscriptions/:id":                  "subscriptions:read",
 	"PATCH /api/v1/subscriptions/:id":                "subscriptions:write",
 	"DELETE /api/v1/subscriptions/:id":               "subscriptions:write",

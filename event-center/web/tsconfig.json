@@ -11,7 +11,11 @@
     "isolatedModules": true,
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "@event-center/sdk/generated": ["../sdk/typescript/src/generated/index.ts"],
+      "@event-center/sdk/generated/client": ["../sdk/typescript/src/generated/client.gen.ts"]
+    }
   },
   "include": ["src"]
 }

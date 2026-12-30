@@ -869,6 +869,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SubscriptionList"
+  /api/v1/subscriptions/preview:
+    post:
+      operationId: previewSubscription
+      tags: [subscriptions]
+      description: Evaluate a candidate GitHub webhook filter against stored source events without writing subscriptions or deliveries. Samples at most the latest 50 source events in descending receive order, or only the specified event when event_id is provided. Requires a subscription management scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreviewSubscriptionRequest"
+      responses:
+        "200":
+          description: Preview match results for the sample
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionPreview"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
   /api/v1/subscriptions/{id}:
     parameters:
       - $ref: "#/components/parameters/PathId"
@@ -1597,6 +1623,54 @@ components:
         upgrade_scope:
           type: boolean
           description: Set true to explicitly remove a legacy_v1 or legacy_v2 scope marker on a GitHub webhook subscription. False or omitted preserves the current marker. The stored filter is not rewritten automatically.
+    PreviewSubscriptionRequest:
+      type: object
+      required: [source_id, filter]
+      properties:
+        source_id:
+          type: string
+          format: uuid
+        filter:
+          $ref: "#/components/schemas/SubscriptionFilter"
+        subscription_id:
+          type: string
+          format: uuid
+          description: Optional existing subscription on the same source. Its effective scope (legacy_v1 or legacy_v2) applies to the candidate filter unless upgrade_scope is true. An unknown or cross-source subscription returns 404.
+        upgrade_scope:
+          type: boolean
+          description: Set true to preview the candidate filter in current scope even when subscription_id refers to a legacy-scoped subscription. The stored subscription is never changed.
+        event_id:
+          type: string
+          format: uuid
+          description: Optional single event on the same source to evaluate instead of the latest 50 source events. An unknown or cross-source event returns 404.
+    SubscriptionPreview:
+      type: object
+      required: [sample_size, matched_count, items]
+      properties:
+        sample_size:
+          type: integer
+        matched_count:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubscriptionPreviewItem"
+    SubscriptionPreviewItem:
+      type: object
+      required: [event_id, type, matched, reasons]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+        matched:
+          type: boolean
+        reasons:
+          type: array
+          description: Ordered exclusion reasons (legacy_scope, type, actor). Empty when matched is true.
+          items:
+            type: string
     SubscriptionList:
       type: object
       required: [items]

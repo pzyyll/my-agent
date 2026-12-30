@@ -187,6 +187,39 @@ export type PatchSubscriptionRequest = {
     upgrade_scope?: boolean;
 };
 
+export type PreviewSubscriptionRequest = {
+    source_id: string;
+    filter: SubscriptionFilter;
+    /**
+     * Optional existing subscription on the same source. Its effective scope (legacy_v1 or legacy_v2) applies to the candidate filter unless upgrade_scope is true. An unknown or cross-source subscription returns 404.
+     */
+    subscription_id?: string;
+    /**
+     * Set true to preview the candidate filter in current scope even when subscription_id refers to a legacy-scoped subscription. The stored subscription is never changed.
+     */
+    upgrade_scope?: boolean;
+    /**
+     * Optional single event on the same source to evaluate instead of the latest 50 source events. An unknown or cross-source event returns 404.
+     */
+    event_id?: string;
+};
+
+export type SubscriptionPreview = {
+    sample_size: number;
+    matched_count: number;
+    items: Array<SubscriptionPreviewItem>;
+};
+
+export type SubscriptionPreviewItem = {
+    event_id: string;
+    type: string;
+    matched: boolean;
+    /**
+     * Ordered exclusion reasons (legacy_scope, type, actor). Empty when matched is true.
+     */
+    reasons: Array<string>;
+};
+
 export type SubscriptionList = {
     items: Array<Subscription>;
     next_cursor?: string;
@@ -1719,6 +1752,43 @@ export type CreateSubscriptionResponses = {
 };
 
 export type CreateSubscriptionResponse = CreateSubscriptionResponses[keyof CreateSubscriptionResponses];
+
+export type PreviewSubscriptionData = {
+    body: PreviewSubscriptionRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/subscriptions/preview';
+};
+
+export type PreviewSubscriptionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+};
+
+export type PreviewSubscriptionError = PreviewSubscriptionErrors[keyof PreviewSubscriptionErrors];
+
+export type PreviewSubscriptionResponses = {
+    /**
+     * Preview match results for the sample
+     */
+    200: SubscriptionPreview;
+};
+
+export type PreviewSubscriptionResponse = PreviewSubscriptionResponses[keyof PreviewSubscriptionResponses];
 
 export type DeleteSubscriptionData = {
     body?: never;

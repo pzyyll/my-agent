@@ -1,15 +1,19 @@
 import {
   createSubscription,
   deleteSubscription,
+  getSource,
   listConsumers,
   listSources,
   listSubscriptions,
   patchSubscription,
+  previewSubscription,
+  type Subscription,
 } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { SubscriptionForm, type SaveSubscriptionPayload } from "../components/subscriptions/subscription-form.tsx";
 import {
   ConfirmDialog,
   Modal,
@@ -18,7 +22,7 @@ import {
   useToast,
 } from "../components/ui/primitives.tsx";
 import { unwrap } from "../lib/api.ts";
-import { splitCSV } from "../lib/format.ts";
+import type { PreviewRequestBody, SubscriptionPreview } from "../lib/github-event-selection.ts";
 
 export function SubscriptionsPage() {
   const qc = useQueryClient();
@@ -48,13 +52,17 @@ export function SubscriptionsPage() {
       ),
   });
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [consumerId, setConsumerId] = useState("");
-  const [sourceId, setSourceId] = useState("");
-  const [typesRaw, setTypesRaw] = useState("github.issue.opened, github.pull_request.opened");
-  const [excludeRaw, setExcludeRaw] = useState("dependabot[bot]");
+  const [formTarget, setFormTarget] = useState<{ mode: "create" } | { mode: "edit"; subscription: Subscription } | null>(null);
+  const [formKey, setFormKey] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+
+  const editSourceId = formTarget?.mode === "edit" ? formTarget.subscription.source_id : "";
+  const editSourceQuery = useQuery({
+    queryKey: ["sources", "detail", editSourceId],
+    queryFn: async () => unwrap(await getSource({ path: { id: editSourceId } })),
+    enabled: editSourceId !== "",
+  });
 
   const consumerMap = new Map((consumersQuery.data?.items ?? []).map((c) => [c.id, c.name]));
   const sourceMap = new Map((sourcesQuery.data?.items ?? []).map((s) => [s.source.id, s.source.name]));
@@ -69,32 +77,31 @@ export function SubscriptionsPage() {
     });
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const types = splitCSV(typesRaw);
-    const exclude = splitCSV(excludeRaw);
-    try {
-      unwrap(
-        await createSubscription({
-          body: {
-            consumer_id: consumerId || consumersQuery.data?.items[0]?.id || "",
-            source_id: sourceId || sourcesQuery.data?.items[0]?.source.id || "",
-            enabled: true,
-            filter: {
-              ...(types.length ? { types } : {}),
-              ...(exclude.length ? { exclude_actors: exclude } : {}),
-            },
-          },
-        }),
-      );
-      setCreateOpen(false);
-      await qc.invalidateQueries({ queryKey: ["subscriptions"] });
-      await qc.invalidateQueries({ queryKey: ["overview"] });
+  const openCreate = () => {
+    setFormKey((k) => k + 1);
+    setFormTarget({ mode: "create" });
+  };
+
+  const openEdit = (subscription: Subscription) => {
+    setFormKey((k) => k + 1);
+    setFormTarget({ mode: "edit", subscription });
+  };
+
+  const handleSave = async (payload: SaveSubscriptionPayload) => {
+    if (payload.kind === "create") {
+      unwrap(await createSubscription({ body: payload.body }));
       toast.push("订阅已创建", "success");
-    } catch (err) {
-      setError(err);
+    } else {
+      unwrap(await patchSubscription({ path: { id: payload.id }, body: payload.body }));
+      toast.push("订阅已更新", "success");
     }
+    setFormTarget(null);
+    await qc.invalidateQueries({ queryKey: ["subscriptions"] });
+    await qc.invalidateQueries({ queryKey: ["overview"] });
+  };
+
+  const handlePreview = async (body: PreviewRequestBody): Promise<SubscriptionPreview> => {
+    return unwrap<SubscriptionPreview>(await previewSubscription({ body }));
   };
 
   const handleToggle = async (id: string, enabled: boolean) => {
@@ -148,7 +155,7 @@ export function SubscriptionsPage() {
             ))}
           </select>
         </div>
-        <button type="button" className="ec-btn ec-btn-primary" onClick={() => setCreateOpen(true)}>
+        <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           新建订阅
         </button>
@@ -179,6 +186,14 @@ export function SubscriptionsPage() {
                     </td>
                     <td data-label="事件类型">
                       <div className="flex flex-wrap gap-1">
+                        {sub.scope_mode && sub.scope_mode !== "current" && (
+                          <span
+                            className="ec-badge ec-badge-outline-warning font-mono-code"
+                            title="旧版兼容作用域：仅精确匹配，通配符不生效"
+                          >
+                            {sub.scope_mode}
+                          </span>
+                        )}
                         {sub.filter.types?.length ? (
                           sub.filter.types.map((t) => (
                             <span key={t} className="ec-badge ec-badge-soft font-mono-code">{t}</span>
@@ -210,6 +225,14 @@ export function SubscriptionsPage() {
                       <button
                         type="button"
                         className="ec-btn ec-btn-ghost ec-btn-sm"
+                        aria-label="编辑订阅"
+                        onClick={() => openEdit(sub)}
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ec-btn ec-btn-ghost ec-btn-sm"
                         aria-label="取消订阅"
                         onClick={() => setDeleteTarget(sub.id)}
                       >
@@ -230,49 +253,55 @@ export function SubscriptionsPage() {
         </div>
       </div>
 
-      <Modal open={createOpen} onOpenChange={setCreateOpen} title="新建订阅">
-        <form className="space-y-3.5" onSubmit={handleCreate}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-bold block mb-1" htmlFor="sub-con">Consumer</label>
-              <select
-                id="sub-con"
-                className="ec-select"
-                value={consumerId || consumersQuery.data?.items[0]?.id || ""}
-                onChange={(e) => setConsumerId(e.target.value)}
-              >
-                {consumersQuery.data?.items.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+      <Modal
+        open={formTarget !== null}
+        onOpenChange={(open) => { if (!open) setFormTarget(null); }}
+        title={formTarget?.mode === "edit" ? "编辑订阅" : "新建订阅"}
+        description={
+          formTarget?.mode === "edit"
+            ? "保存只更新筛选；旧作用域升级需要显式确认，且不会自动回放历史事件。"
+            : undefined
+        }
+        wide
+      >
+        {formTarget?.mode === "edit" ? (
+          editSourceQuery.isError ? (
+            <div className="space-y-3">
+              <ProblemAlert error={editSourceQuery.error} />
+              <div className="flex justify-end gap-2">
+                <button type="button" className="ec-btn" onClick={() => setFormTarget(null)}>
+                  关闭
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="text-xs font-bold block mb-1" htmlFor="sub-src">Source</label>
-              <select
-                id="sub-src"
-                className="ec-select"
-                value={sourceId || sourcesQuery.data?.items[0]?.source.id || ""}
-                onChange={(e) => setSourceId(e.target.value)}
-              >
-                {sourcesQuery.data?.items.map((s) => (
-                  <option key={s.source.id} value={s.source.id}>{s.source.name}</option>
-                ))}
-              </select>
+          ) : !editSourceQuery.data?.source ? (
+            <div role="status" className="ec-card p-4 text-xs text-[var(--color-muted)]">
+              正在按 ID 加载实际订阅的 Source…
             </div>
-          </div>
-          <div>
-            <label className="text-xs font-bold block mb-1" htmlFor="sub-types">事件类型白名单（逗号分隔，留空匹配全部）</label>
-            <input id="sub-types" className="ec-input font-mono-code text-xs" value={typesRaw} onChange={(e) => setTypesRaw(e.target.value)} />
-          </div>
-          <div>
-            <label className="text-xs font-bold block mb-1" htmlFor="sub-ex">排除作者（逗号分隔）</label>
-            <input id="sub-ex" className="ec-input font-mono-code text-xs" value={excludeRaw} onChange={(e) => setExcludeRaw(e.target.value)} />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="ec-btn" onClick={() => setCreateOpen(false)}>取消</button>
-            <button type="submit" className="ec-btn ec-btn-primary">创建订阅</button>
-          </div>
-        </form>
+          ) : (
+            <SubscriptionForm
+              key={formKey}
+              mode="edit"
+              consumers={consumersQuery.data?.items ?? []}
+              sources={[editSourceQuery.data.source]}
+              editSource={editSourceQuery.data.source}
+              subscription={formTarget.subscription}
+              onCancel={() => setFormTarget(null)}
+              onSave={handleSave}
+              onPreview={handlePreview}
+            />
+          )
+        ) : formTarget ? (
+          <SubscriptionForm
+            key={formKey}
+            mode="create"
+            consumers={consumersQuery.data?.items ?? []}
+            sources={(sourcesQuery.data?.items ?? []).map((s) => s.source)}
+            onCancel={() => setFormTarget(null)}
+            onSave={handleSave}
+            onPreview={handlePreview}
+          />
+        ) : null}
       </Modal>
 
       <ConfirmDialog
