@@ -19,7 +19,7 @@ import (
 // requires administrator access, and audits the access without ever logging the body.
 func (s *Server) GetEventRaw(ctx context.Context, req gen.GetEventRawRequestObject) (gen.GetEventRawResponseObject, error) {
 	principal, ok := principalFromCtx(ctx)
-	if !ok || !canReadRawEvent(principal) {
+	if !ok || !isManagementAdmin(principal) {
 		s.metrics.RecordRawAccessDenied()
 		p := newProblem(403, "forbidden", "Forbidden", "administrator access is required to read raw event bodies")
 		return gen.GetEventRaw403ApplicationProblemPlusJSONResponse(p), nil
@@ -60,9 +60,9 @@ func (r rawDownloadResponse) VisitGetEventRawResponse(w http.ResponseWriter) err
 	return r.GetEventRaw200ApplicationoctetStreamResponse.VisitGetEventRawResponse(w)
 }
 
-// canReadRawEvent allows only full administrator sessions or non-consumer management keys that carry every
+// isManagementAdmin allows only full administrator sessions or non-consumer management keys that carry every
 // AdminManagementScopes entry. A consumer key (even with extra scopes) and a partial read-only key are denied.
-func canReadRawEvent(p auth.Principal) bool {
+func isManagementAdmin(p auth.Principal) bool {
 	if p.ConsumerID != nil {
 		return false
 	}

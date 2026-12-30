@@ -432,7 +432,7 @@ const replayDelivery = `-- name: ReplayDelivery :one
 UPDATE deliveries
 SET status = 'pending', attempt_count = 0, next_attempt_at = now(), lease_token = NULL, lease_expires_at = NULL,
     acked_at = NULL, last_error = NULL, updated_at = now()
-WHERE id = $1
+WHERE id = $1 AND status <> 'leased'
 RETURNING id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
 `
 

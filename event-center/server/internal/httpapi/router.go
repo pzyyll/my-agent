@@ -187,6 +187,7 @@ var scopeByRoute = map[string]string{
 	"GET /api/v1/events":                             "events:read",
 	"GET /api/v1/events/:id":                         "events:read",
 	"GET /api/v1/events/:id/raw":                     "events:read",
+	"POST /api/v1/events/:id/replay":                 "deliveries:replay",
 	"GET /api/v1/deliveries":                         "events:read",
 	"POST /api/v1/deliveries/claim":                  "deliveries:consume",
 	"GET /api/v1/deliveries/stream":                  "deliveries:consume",

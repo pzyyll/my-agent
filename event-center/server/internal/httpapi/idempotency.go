@@ -43,7 +43,8 @@ func idempotencyEligible(method, fullPath, rawPath string) bool {
 	case "POST /api/v1/sources",
 		"POST /api/v1/sources/:id/webhook/rotate-secret",
 		"POST /api/v1/consumers/:id/keys",
-		"POST /api/v1/keys":
+		"POST /api/v1/keys",
+		"POST /api/v1/events/:id/replay":
 		return false
 	}
 	return true
@@ -80,11 +81,20 @@ func containsSensitiveResponseKey(raw []byte) bool {
 	return walk(value)
 }
 
+func isTransactionalEventReplay(method, fullPath string) bool {
+	return method == http.MethodPost && fullPath == "/api/v1/events/:id/replay"
+}
+
 // managementMiddleware implements principal-scoped Idempotency-Key replay for eligible management writes and writes
-// redacted audit rows. It is skipped entirely for /api/v1/deliveries consumer endpoints.
+// redacted audit rows. It is skipped entirely for /api/v1/deliveries consumer endpoints and for targeted event replay,
+// whose idempotency record and delivery mutation commit atomically in the store.
 func managementMiddleware(srv *Server) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
+		if isTransactionalEventReplay(c.Request.Method, c.FullPath()) {
+			c.Next()
+			return
+		}
 		if srv.store == nil || !strings.HasPrefix(path, "/api/v1/") || strings.HasPrefix(path, "/api/v1/deliveries") || strings.HasPrefix(path, "/api/v1/auth/") || c.Request.Method == http.MethodGet {
 			c.Next()
 			return

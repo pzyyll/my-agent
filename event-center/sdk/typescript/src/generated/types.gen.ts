@@ -258,6 +258,13 @@ export type EventList = {
     next_cursor?: string;
 };
 
+export type ReplayEventRequest = {
+    /**
+     * Active GitHub webhook subscription on the event's source. Its current filter and scope must match the stored event.
+     */
+    subscription_id: string;
+};
+
 export type Delivery = {
     id: string;
     subscription_id: string;
@@ -1957,6 +1964,52 @@ export type GetEventRawResponses = {
 };
 
 export type GetEventRawResponse = GetEventRawResponses[keyof GetEventRawResponses];
+
+export type ReplayEventData = {
+    body: ReplayEventRequest;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/events/{id}/replay';
+};
+
+export type ReplayEventErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+};
+
+export type ReplayEventError = ReplayEventErrors[keyof ReplayEventErrors];
+
+export type ReplayEventResponses = {
+    /**
+     * Delivery created or reset to pending
+     */
+    200: Delivery;
+};
+
+export type ReplayEventResponse = ReplayEventResponses[keyof ReplayEventResponses];
 
 export type ListDeliveriesData = {
     body?: never;

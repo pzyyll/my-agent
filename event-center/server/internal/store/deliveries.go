@@ -280,20 +280,31 @@ func (s *Store) NackDelivery(ctx context.Context, id, consumerID uuid.UUID, toke
 	return out, err
 }
 
-// ReplayDelivery resets a delivery to pending for manual reprocessing.
+// ReplayDelivery resets a delivery to pending for manual reprocessing. The row is locked before checking and updating
+// so a concurrent claim or targeted replay cannot be reset while it is leased.
 func (s *Store) ReplayDelivery(ctx context.Context, id uuid.UUID) (DeliveryRow, error) {
-	d, err := s.GetDelivery(ctx, id)
+	var out DeliveryRow
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		locked, err := q.LockDelivery(ctx, id)
+		if err != nil {
+			return deliveryNotFound(err)
+		}
+		d := deliveryFromGenerated(locked)
+		if d.Status == "leased" {
+			return fmt.Errorf("%w: delivery is currently leased", ErrConflict)
+		}
+		updated, err := q.ReplayDelivery(ctx, id)
+		if err != nil {
+			return deliveryNotFound(err)
+		}
+		out = deliveryFromGenerated(updated)
+		return nil
+	})
 	if err != nil {
 		return DeliveryRow{}, err
 	}
-	if d.Status == "leased" {
-		return DeliveryRow{}, fmt.Errorf("%w: delivery is currently leased", ErrConflict)
-	}
-	updated, err := s.queries.ReplayDelivery(ctx, id)
-	if err != nil {
-		return DeliveryRow{}, deliveryNotFound(err)
-	}
-	return deliveryFromGenerated(updated), nil
+	return out, nil
 }
 
 // ConsumerSchedule summarizes due work and the earliest future retry/lease deadline using database time.
