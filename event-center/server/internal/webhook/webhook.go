@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ type Normalized struct {
 
 // Ping reports a GitHub ping (connection verified, no event stored).
 var Ping = errors.New("github ping")
+
+var githubSegment = regexp.MustCompile(`^[a-z0-9_]+$`)
 
 // VerifyGeneric checks Bearer or HMAC-SHA256 (X-Event-Center-Signature: sha256=<hex>) credentials.
 func VerifyGeneric(h http.Header, body []byte, verificationType, secret string) bool {
@@ -103,9 +106,34 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 	if eventType == "ping" {
 		return Normalized{}, Ping
 	}
+	if !githubSegment.MatchString(eventType) {
+		return Normalized{}, errors.New("invalid GitHub event type")
+	}
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return Normalized{}, fmt.Errorf("invalid GitHub payload: %w", err)
+	}
+	if raw == nil {
+		return Normalized{}, fmt.Errorf("invalid GitHub payload: expected a JSON object")
+	}
+	action := ""
+	if v, ok := raw["action"]; ok {
+		s, ok := v.(string)
+		if !ok {
+			return Normalized{}, fmt.Errorf("invalid GitHub action: expected a string")
+		}
+		if !githubSegment.MatchString(s) {
+			return Normalized{}, errors.New("invalid GitHub action")
+		}
+		action = s
+	}
+	event := eventType
+	if eventType == "issues" {
+		event = "issue"
+	}
+	typ := "github." + event
+	if action != "" {
+		typ += "." + action
 	}
 	repo, _ := raw["repository"].(map[string]any)
 	fullName, _ := repo["full_name"].(string)
@@ -116,7 +144,15 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 	sender, _ := raw["sender"].(map[string]any)
 	actor, _ := sender["login"].(string)
 	now := time.Now().UTC()
-	base := Normalized{Payload: map[string]any{"repository": fullName, "actor": actor}, SourceURI: "https://github.com/" + fullName, OccurredAt: now, Actor: actor}
+	genericPayload := map[string]any{"repository": fullName, "actor": actor}
+	if action != "" {
+		genericPayload["action"] = action
+	}
+	if eventType == "release" {
+		// Legacy filters inspect payload.draft, so every release summary must carry the boolean.
+		genericPayload["draft"] = false
+	}
+	base := Normalized{Type: typ, Payload: genericPayload, SourceURI: "https://github.com/" + fullName, OccurredAt: now, Actor: actor}
 	if base.SourceURI == "https://github.com/" {
 		base.SourceURI = "https://github.com"
 	}
@@ -132,41 +168,28 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 	}
 	switch eventType {
 	case "issues":
-		action, _ := raw["action"].(string)
-		if action != "opened" {
-			return Normalized{Type: "ignored"}, nil
+		issue, ok := raw["issue"].(map[string]any)
+		if !ok {
+			return base, nil
 		}
-		issue, _ := raw["issue"].(map[string]any)
 		num := number(issue["number"])
 		title, _ := issue["title"].(string)
 		url, _ := issue["html_url"].(string)
-		base.Type = "github.issue.opened"
 		base.Subject = fmt.Sprintf("issue/%d", num)
 		base.OccurredAt = setTimes(issue)
-		base.Payload = map[string]any{"repository": fullName, "number": num, "title": title, "actor": actor, "url": url, "action": action, "issue_id": number(issue["id"])}
+		base.Payload = map[string]any{"repository": fullName, "number": num, "title": title, "actor": actor, "url": url, "issue_id": number(issue["id"])}
+		if action != "" {
+			base.Payload["action"] = action
+		}
 		return base, nil
 	case "pull_request":
-		action, _ := raw["action"].(string)
-		typ := ""
-		switch action {
-		case "opened":
-			typ = "github.pull_request.opened"
-		case "edited":
-			typ = "github.pull_request.edited"
-		case "synchronize":
-			typ = "github.pull_request.synchronize"
-		case "ready_for_review":
-			typ = "github.pull_request.ready_for_review"
-		case "review_requested":
-			typ = "github.pull_request.review_requested"
-		default:
-			return Normalized{Type: "ignored"}, nil
+		pr, ok := raw["pull_request"].(map[string]any)
+		if !ok {
+			return base, nil
 		}
-		pr, _ := raw["pull_request"].(map[string]any)
 		num := number(pr["number"])
 		title, _ := pr["title"].(string)
 		url, _ := pr["html_url"].(string)
-		base.Type = typ
 		base.Subject = fmt.Sprintf("pull/%d", num)
 		if action == "opened" {
 			base.OccurredAt = setTimes(pr)
@@ -179,32 +202,33 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 		if rr, ok := raw["requested_reviewer"].(map[string]any); ok {
 			reqReviewer, _ = rr["login"].(string)
 		}
-		base.Payload = map[string]any{"repository": fullName, "number": num, "title": title, "actor": actor, "url": url, "action": action}
+		base.Payload = map[string]any{"repository": fullName, "number": num, "title": title, "actor": actor, "url": url}
+		if action != "" {
+			base.Payload["action"] = action
+		}
 		if reqReviewer != "" {
 			base.Payload["reviewer"] = reqReviewer
 		}
 		return base, nil
 	case "release":
-		action, _ := raw["action"].(string)
-		if action != "published" {
-			return Normalized{Type: "ignored"}, nil
+		rel, ok := raw["release"].(map[string]any)
+		if !ok {
+			return base, nil
 		}
-		rel, _ := raw["release"].(map[string]any)
 		tag, _ := rel["tag_name"].(string)
 		name, _ := rel["name"].(string)
 		url, _ := rel["html_url"].(string)
 		pre, _ := rel["prerelease"].(bool)
 		draft, _ := rel["draft"].(bool)
-		if draft {
-			return Normalized{Type: "ignored"}, nil
-		}
-		base.Type = "github.release.published"
 		base.Subject = tag
 		base.OccurredAt = setTimes(rel)
-		base.Payload = map[string]any{"repository": fullName, "tag": tag, "name": name, "url": url, "prerelease": pre, "actor": actor}
+		base.Payload = map[string]any{"repository": fullName, "tag": tag, "name": name, "url": url, "prerelease": pre, "draft": draft, "actor": actor}
+		if action != "" {
+			base.Payload["action"] = action
+		}
 		return base, nil
 	default:
-		return Normalized{Type: "ignored"}, nil
+		return base, nil
 	}
 }
 

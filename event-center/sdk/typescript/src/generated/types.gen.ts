@@ -212,6 +212,11 @@ export type Event = {
     payload: JsonObject;
     occurred_at: string;
     received_at: string;
+    /**
+     * Number of duplicate inbound GitHub webhook deliveries observed for this event since duplicate tracking began. New GitHub webhook events start at 0. Null means unknown for historical rows created before tracking; duplicate arrivals never refresh received_at or raw body expiry.
+     *
+     */
+    duplicate_count: number | null;
     cloudevent: CloudEvent;
 };
 
@@ -1847,6 +1852,41 @@ export type GetEventResponses = {
 };
 
 export type GetEventResponse = GetEventResponses[keyof GetEventResponses];
+
+export type GetEventRawData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/events/{id}/raw';
+};
+
+export type GetEventRawErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+};
+
+export type GetEventRawError = GetEventRawErrors[keyof GetEventRawErrors];
+
+export type GetEventRawResponses = {
+    /**
+     * Original GitHub webhook body as a non-cacheable attachment
+     */
+    200: Blob | File;
+};
+
+export type GetEventRawResponse = GetEventRawResponses[keyof GetEventRawResponses];
 
 export type ListDeliveriesData = {
     body?: never;

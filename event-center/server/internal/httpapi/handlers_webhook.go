@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -75,45 +76,55 @@ func (s *Server) ReceiveWebhook(ctx context.Context, req gen.ReceiveWebhookReque
 		return nil, err
 	}
 	var norm webhook.Normalized
+	var rawBody []byte
 	switch src.Provider {
 	case "github":
 		if !webhook.VerifyGitHub(h.headers, h.raw, secret) {
+			s.metrics.RecordValidationFailure()
 			return hook401("invalid GitHub signature"), nil
 		}
-		eventType := h.headers.Get("X-GitHub-Event")
-		delivery := h.headers.Get("X-GitHub-Delivery")
+		eventType := strings.TrimSpace(h.headers.Get("X-GitHub-Event"))
+		delivery := strings.TrimSpace(h.headers.Get("X-GitHub-Delivery"))
 		if eventType == "" || delivery == "" {
+			s.metrics.RecordValidationFailure()
 			return hook400("missing X-GitHub-Event or X-GitHub-Delivery"), nil
 		}
 		norm, err = webhook.NormalizeGitHub(eventType, h.raw)
 		if errors.Is(err, webhook.Ping) {
-			_ = s.store.MarkWebhookReceived(ctx, wh.SourceID, true)
+			if merr := s.store.MarkWebhookReceived(ctx, wh.SourceID, true); merr != nil {
+				return nil, merr
+			}
 			return gen.ReceiveWebhook200JSONResponse{Status: "ping"}, nil
 		}
 		if err != nil {
+			s.metrics.RecordValidationFailure()
 			return hook400(err.Error()), nil
 		}
-		if norm.Type == "ignored" || norm.Type == "" {
-			_ = s.store.MarkWebhookReceived(ctx, wh.SourceID, false)
-			return gen.ReceiveWebhook200JSONResponse{Status: "ignored"}, nil
+		if norm.Type == "" {
+			s.metrics.RecordValidationFailure()
+			return hook400("invalid GitHub payload: missing event type"), nil
 		}
-		// Verify the repository matches the source.
-		if src.ExternalID != "" {
-			repo, _ := norm.Payload["repository"].(string)
-			if repo != src.ExternalID {
-				return hook400("repository does not match the source"), nil
-			}
+		// Verify the repository identity before any business-event or raw-body storage.
+		repo, _ := norm.Payload["repository"].(string)
+		sourceRepo := strings.TrimSpace(src.ExternalID)
+		if sourceRepo == "" || repo == "" || repo != sourceRepo {
+			s.metrics.RecordValidationFailure()
+			return hook400("repository does not match the source"), nil
 		}
 		norm.ExternalID = delivery
+		rawBody = h.raw
 	case "generic":
 		if !webhook.VerifyGeneric(h.headers, h.raw, wh.VerificationType, secret) {
+			s.metrics.RecordValidationFailure()
 			return hook401("invalid webhook credentials"), nil
 		}
 		norm, err = webhook.NormalizeGeneric(h.headers, h.raw)
 		if err != nil {
+			s.metrics.RecordValidationFailure()
 			return hook400(err.Error()), nil
 		}
 	default:
+		s.metrics.RecordValidationFailure()
 		return hook400("unsupported provider"), nil
 	}
 
@@ -125,13 +136,27 @@ func (s *Server) ReceiveWebhook(ctx context.Context, req gen.ReceiveWebhookReque
 	var created bool
 	err = s.store.InTx(ctx, func(tx pgx.Tx) error {
 		var e error
-		stored, created, e = s.store.InsertEventTx(ctx, tx, ev)
+		if rawBody != nil {
+			stored, created, e = s.store.InsertGitHubEventTx(ctx, tx, ev, rawBody)
+		} else {
+			stored, created, e = s.store.InsertEventTx(ctx, tx, ev)
+		}
 		if e != nil {
 			return e
 		}
-		if created && s.worker != nil {
-			if e := s.worker.EnqueueDispatchTx(ctx, tx, stored.ID); e != nil {
-				return e
+		if created {
+			if rawBody != nil && s.worker == nil {
+				// GitHub intake must fail closed when dispatch enqueue is unavailable.
+				s.metrics.RecordDispatchError()
+				return errors.New("webhook dispatch queue unavailable")
+			}
+			if s.worker != nil {
+				if e := s.worker.EnqueueDispatchTx(ctx, tx, stored.ID); e != nil {
+					if rawBody != nil {
+						s.metrics.RecordDispatchError()
+					}
+					return e
+				}
 			}
 		}
 		return nil
@@ -142,8 +167,10 @@ func (s *Server) ReceiveWebhook(ctx context.Context, req gen.ReceiveWebhookReque
 	_ = s.store.MarkWebhookReceived(ctx, wh.SourceID, false)
 	id := stored.ID.String()
 	if !created {
+		s.metrics.RecordDuplicate()
 		dup := true
 		return gen.ReceiveWebhook200JSONResponse{Status: "duplicate", EventId: &id, Duplicate: &dup}, nil
 	}
+	s.metrics.RecordStoredEvent()
 	return gen.ReceiveWebhook202JSONResponse{Status: "accepted", EventId: &id}, nil
 }

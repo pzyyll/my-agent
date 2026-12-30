@@ -16,6 +16,7 @@ import (
 	"github.com/czllo/event-center/server/internal/config"
 	"github.com/czllo/event-center/server/internal/database"
 	"github.com/czllo/event-center/server/internal/httpapi"
+	"github.com/czllo/event-center/server/internal/observability"
 	"github.com/czllo/event-center/server/internal/store"
 	"github.com/czllo/event-center/server/internal/watcher"
 	"github.com/czllo/event-center/server/internal/worker"
@@ -76,6 +77,7 @@ func New(ctx context.Context, cfg config.Config, log *zap.Logger) (*App, error) 
 		return nil, err
 	}
 	srv := httpapi.NewServer(cfg, log, st, wm, ws, pool)
+	srv.SetMetrics(wm.Metrics())
 	hub := httpapi.NewStreamHub(st, log)
 	srv.SetStreamHub(hub)
 	listenCtx, listenCancel := context.WithCancel(context.Background())
@@ -94,6 +96,14 @@ func (a *App) Pool() *pgxpool.Pool { return a.pool }
 
 // Handler returns the HTTP handler.
 func (a *App) Handler() http.Handler { return a.router.Handler }
+
+// MetricsSnapshot returns aggregate intake, dispatch, cleanup and raw-access counters without payload content.
+func (a *App) MetricsSnapshot() observability.Snapshot {
+	if a.worker == nil {
+		return observability.Snapshot{}
+	}
+	return a.worker.Metrics().Snapshot()
+}
 
 // SetSignalReconnectGate pauses signal listener reconnects while gate is open (for deterministic outage tests).
 func (a *App) SetSignalReconnectGate(gate <-chan struct{}) {

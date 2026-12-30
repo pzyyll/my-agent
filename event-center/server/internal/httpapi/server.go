@@ -15,6 +15,7 @@ import (
 
 	"github.com/czllo/event-center/server/internal/config"
 	gen "github.com/czllo/event-center/server/internal/httpapi/generated"
+	"github.com/czllo/event-center/server/internal/observability"
 	"github.com/czllo/event-center/server/internal/store"
 	"github.com/czllo/event-center/server/internal/watcher"
 	"github.com/czllo/event-center/server/internal/worker"
@@ -30,13 +31,21 @@ type Server struct {
 	pool    *pgxpool.Pool
 	hub     *StreamHub
 	ready   func(context.Context) error
+	metrics *observability.Metrics
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
 
 // NewServer builds the strict API implementation from the application services.
 func NewServer(cfg config.Config, lg *zap.Logger, st *store.Store, wk *worker.Manager, ws *watcher.Service, pool *pgxpool.Pool) *Server {
-	return &Server{cfg: cfg, log: lg, store: st, worker: wk, watcher: ws, pool: pool, ready: pool.Ping}
+	return &Server{cfg: cfg, log: lg, store: st, worker: wk, watcher: ws, pool: pool, ready: pool.Ping, metrics: observability.New()}
+}
+
+// SetMetrics shares the worker's counters so intake, dispatch and cleanup outcomes appear in one snapshot.
+func (s *Server) SetMetrics(m *observability.Metrics) {
+	if s != nil && m != nil {
+		s.metrics = m
+	}
 }
 
 // SetStreamHub attaches the PostgreSQL-notification SSE hub for GET /api/v1/deliveries/stream.
@@ -141,7 +150,12 @@ func eventAPI(e store.EventRow) gen.Event {
 		Specversion: "1.0", Id: e.ID.String(), Source: e.SourceURI, Type: e.Type, Subject: subject,
 		Time: e.OccurredAt, Datacontenttype: "application/json", Data: payload,
 	}
-	return gen.Event{Id: uid(e.ID), SourceId: uid(e.SourceID), ExternalId: e.ExternalID, Type: e.Type, Subject: subject, Payload: payload, OccurredAt: e.OccurredAt, ReceivedAt: e.ReceivedAt, Cloudevent: ce}
+	var duplicateCount *int
+	if e.DuplicateCount != nil {
+		v := int(*e.DuplicateCount)
+		duplicateCount = &v
+	}
+	return gen.Event{Id: uid(e.ID), SourceId: uid(e.SourceID), ExternalId: e.ExternalID, Type: e.Type, Subject: subject, Payload: payload, OccurredAt: e.OccurredAt, ReceivedAt: e.ReceivedAt, Cloudevent: ce, DuplicateCount: duplicateCount}
 }
 
 func deliveryAPI(d store.DeliveryRow) gen.Delivery {

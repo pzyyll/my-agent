@@ -125,15 +125,23 @@ type Delivery struct {
 }
 
 type Event struct {
-	ID         uuid.UUID
-	SourceID   uuid.UUID
-	ExternalID string
-	Type       string
-	Subject    string
-	Payload    []byte
-	SourceUri  string
-	OccurredAt time.Time
-	ReceivedAt time.Time
+	ID             uuid.UUID
+	SourceID       uuid.UUID
+	ExternalID     string
+	Type           string
+	Subject        string
+	Payload        []byte
+	SourceUri      string
+	OccurredAt     time.Time
+	ReceivedAt     time.Time
+	DuplicateCount pgtype.Int4
+}
+
+type GithubRawEvent struct {
+	EventID   uuid.UUID
+	Body      []byte
+	ExpiresAt time.Time
+	CreatedAt time.Time
 }
 
 type IdempotencyKey struct {

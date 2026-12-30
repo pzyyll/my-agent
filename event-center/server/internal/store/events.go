@@ -9,22 +9,27 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/czllo/event-center/server/internal/store/generated"
 )
 
 // EventRow is a stored normalized event.
 type EventRow struct {
-	ID         uuid.UUID
-	SourceID   uuid.UUID
-	ExternalID string
-	Type       string
-	Subject    string
-	Payload    map[string]any
-	SourceURI  string
-	OccurredAt time.Time
-	ReceivedAt time.Time
+	ID             uuid.UUID
+	SourceID       uuid.UUID
+	ExternalID     string
+	Type           string
+	Subject        string
+	Payload        map[string]any
+	SourceURI      string
+	OccurredAt     time.Time
+	ReceivedAt     time.Time
+	DuplicateCount *int32
 }
+
+// GitHubRawRetention is how long a stored GitHub raw body stays readable after the event was received.
+const GitHubRawRetention = 30 * 24 * time.Hour
 
 func eventFromGenerated(e generated.Event) EventRow {
 	out := EventRow{
@@ -36,6 +41,10 @@ func eventFromGenerated(e generated.Event) EventRow {
 		SourceURI:  e.SourceUri,
 		OccurredAt: e.OccurredAt,
 		ReceivedAt: e.ReceivedAt,
+	}
+	if e.DuplicateCount.Valid {
+		v := e.DuplicateCount.Int32
+		out.DuplicateCount = &v
 	}
 	if len(e.Payload) > 0 {
 		_ = json.Unmarshal(e.Payload, &out.Payload)
@@ -68,15 +77,16 @@ func (s *Store) InsertEventTx(ctx context.Context, tx pgx.Tx, e EventRow) (Event
 	payload, _ := json.Marshal(e.Payload)
 	q := s.queries.WithTx(tx)
 	inserted, err := q.InsertEvent(ctx, generated.InsertEventParams{
-		ID:         e.ID,
-		SourceID:   e.SourceID,
-		ExternalID: e.ExternalID,
-		Type:       e.Type,
-		Subject:    e.Subject,
-		Payload:    payload,
-		SourceUri:  e.SourceURI,
-		OccurredAt: e.OccurredAt,
-		ReceivedAt: e.ReceivedAt,
+		ID:             e.ID,
+		SourceID:       e.SourceID,
+		ExternalID:     e.ExternalID,
+		Type:           e.Type,
+		Subject:        e.Subject,
+		Payload:        payload,
+		SourceUri:      e.SourceURI,
+		OccurredAt:     e.OccurredAt,
+		ReceivedAt:     e.ReceivedAt,
+		DuplicateCount: nullableInt4(e.DuplicateCount),
 	})
 	if err == nil {
 		return eventFromGenerated(inserted), true, nil
@@ -92,6 +102,83 @@ func (s *Store) InsertEventTx(ctx context.Context, tx pgx.Tx, e EventRow) (Event
 		return EventRow{}, false, eventNotFound(err)
 	}
 	return eventFromGenerated(existing), false, nil
+}
+
+// InsertGitHubEventTx inserts a normalized GitHub event and, only when the event row is new, its exact raw body in
+// the same transaction. New GitHub events initialize duplicate_count to zero. Duplicate deliveries increment the
+// persisted duplicate_count only when that event already has tracking (NULL historical rows stay unknown), return the
+// existing event, and never insert raw bytes or refresh received_at/raw expiry.
+func (s *Store) InsertGitHubEventTx(ctx context.Context, tx pgx.Tx, e EventRow, body []byte) (EventRow, bool, error) {
+	if e.DuplicateCount == nil {
+		zero := int32(0)
+		e.DuplicateCount = &zero
+	}
+	stored, created, err := s.InsertEventTx(ctx, tx, e)
+	if err != nil {
+		return stored, created, err
+	}
+	q := s.queries.WithTx(tx)
+	if !created {
+		updated, incErr := q.IncrementGitHubEventDuplicateCount(ctx, stored.ID)
+		if incErr != nil {
+			if errors.Is(incErr, pgx.ErrNoRows) {
+				return stored, false, nil
+			}
+			return EventRow{}, false, incErr
+		}
+		if updated.Valid {
+			v := updated.Int32
+			stored.DuplicateCount = &v
+		}
+		return stored, false, nil
+	}
+	raw := append([]byte(nil), body...)
+	if err := q.InsertGitHubRawEvent(ctx, generated.InsertGitHubRawEventParams{
+		EventID:   stored.ID,
+		Body:      raw,
+		ExpiresAt: stored.ReceivedAt.Add(GitHubRawRetention),
+	}); err != nil {
+		return EventRow{}, false, err
+	}
+	return stored, true, nil
+}
+
+func nullableInt4(v *int32) pgtype.Int4 {
+	if v == nil {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: *v, Valid: true}
+}
+
+// GetGitHubRawEvent returns the original body only while it exists and has not expired according to database time.
+func (s *Store) GetGitHubRawEvent(ctx context.Context, eventID uuid.UUID) ([]byte, error) {
+	body, err := s.queries.GetUnexpiredGitHubRawEvent(ctx, eventID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w: raw event", ErrNotFound)
+		}
+		return nil, err
+	}
+	return body, nil
+}
+
+// DeleteExpiredGitHubRawEvents removes expired raw bodies in bounded batches. It stops on the first error so the
+// caller can retry the failed batch; previously committed batches stay removed.
+func (s *Store) DeleteExpiredGitHubRawEvents(ctx context.Context, batchSize int64) (int64, error) {
+	if batchSize <= 0 {
+		batchSize = 500
+	}
+	var total int64
+	for {
+		n, err := s.queries.DeleteExpiredGitHubRawEvents(ctx, batchSize)
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if n < batchSize {
+			return total, nil
+		}
+	}
 }
 
 // GetEvent reads an event.

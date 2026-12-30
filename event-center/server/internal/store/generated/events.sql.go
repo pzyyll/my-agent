@@ -10,10 +10,30 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteExpiredGitHubRawEvents = `-- name: DeleteExpiredGitHubRawEvents :execrows
+DELETE FROM github_raw_events
+WHERE event_id IN (
+    SELECT event_id
+    FROM github_raw_events
+    WHERE expires_at <= now()
+    ORDER BY expires_at
+    LIMIT $1::bigint
+)
+`
+
+func (q *Queries) DeleteExpiredGitHubRawEvents(ctx context.Context, batchSize int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredGitHubRawEvents, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getEvent = `-- name: GetEvent :one
-SELECT id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at
+SELECT id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at, duplicate_count
 FROM events
 WHERE id = $1
 `
@@ -31,12 +51,13 @@ func (q *Queries) GetEvent(ctx context.Context, id uuid.UUID) (Event, error) {
 		&i.SourceUri,
 		&i.OccurredAt,
 		&i.ReceivedAt,
+		&i.DuplicateCount,
 	)
 	return i, err
 }
 
 const getEventBySourceExternal = `-- name: GetEventBySourceExternal :one
-SELECT id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at
+SELECT id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at, duplicate_count
 FROM events
 WHERE source_id = $1 AND external_id = $2
 `
@@ -59,27 +80,56 @@ func (q *Queries) GetEventBySourceExternal(ctx context.Context, arg GetEventBySo
 		&i.SourceUri,
 		&i.OccurredAt,
 		&i.ReceivedAt,
+		&i.DuplicateCount,
 	)
 	return i, err
 }
 
+const getUnexpiredGitHubRawEvent = `-- name: GetUnexpiredGitHubRawEvent :one
+SELECT body
+FROM github_raw_events
+WHERE event_id = $1 AND expires_at > now()
+`
+
+func (q *Queries) GetUnexpiredGitHubRawEvent(ctx context.Context, eventID uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getUnexpiredGitHubRawEvent, eventID)
+	var body []byte
+	err := row.Scan(&body)
+	return body, err
+}
+
+const incrementGitHubEventDuplicateCount = `-- name: IncrementGitHubEventDuplicateCount :one
+UPDATE events
+SET duplicate_count = duplicate_count + 1
+WHERE id = $1 AND duplicate_count IS NOT NULL
+RETURNING duplicate_count
+`
+
+func (q *Queries) IncrementGitHubEventDuplicateCount(ctx context.Context, id uuid.UUID) (pgtype.Int4, error) {
+	row := q.db.QueryRow(ctx, incrementGitHubEventDuplicateCount, id)
+	var duplicate_count pgtype.Int4
+	err := row.Scan(&duplicate_count)
+	return duplicate_count, err
+}
+
 const insertEvent = `-- name: InsertEvent :one
-INSERT INTO events(id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at)
-VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO events(id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at, duplicate_count)
+VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (source_id, external_id) DO NOTHING
-RETURNING id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at
+RETURNING id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at, duplicate_count
 `
 
 type InsertEventParams struct {
-	ID         uuid.UUID
-	SourceID   uuid.UUID
-	ExternalID string
-	Type       string
-	Subject    string
-	Payload    []byte
-	SourceUri  string
-	OccurredAt time.Time
-	ReceivedAt time.Time
+	ID             uuid.UUID
+	SourceID       uuid.UUID
+	ExternalID     string
+	Type           string
+	Subject        string
+	Payload        []byte
+	SourceUri      string
+	OccurredAt     time.Time
+	ReceivedAt     time.Time
+	DuplicateCount pgtype.Int4
 }
 
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event, error) {
@@ -93,6 +143,7 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		arg.SourceUri,
 		arg.OccurredAt,
 		arg.ReceivedAt,
+		arg.DuplicateCount,
 	)
 	var i Event
 	err := row.Scan(
@@ -105,12 +156,29 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		&i.SourceUri,
 		&i.OccurredAt,
 		&i.ReceivedAt,
+		&i.DuplicateCount,
 	)
 	return i, err
 }
 
+const insertGitHubRawEvent = `-- name: InsertGitHubRawEvent :exec
+INSERT INTO github_raw_events(event_id, body, expires_at)
+VALUES($1, $2, $3)
+`
+
+type InsertGitHubRawEventParams struct {
+	EventID   uuid.UUID
+	Body      []byte
+	ExpiresAt time.Time
+}
+
+func (q *Queries) InsertGitHubRawEvent(ctx context.Context, arg InsertGitHubRawEventParams) error {
+	_, err := q.db.Exec(ctx, insertGitHubRawEvent, arg.EventID, arg.Body, arg.ExpiresAt)
+	return err
+}
+
 const listEvents = `-- name: ListEvents :many
-SELECT id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at
+SELECT id, source_id, external_id, type, subject, payload, source_uri, occurred_at, received_at, duplicate_count
 FROM events
 WHERE ($1::uuid IS NULL OR source_id = $1::uuid)
   AND ($2::text IS NULL OR type = $2::text)
@@ -153,6 +221,7 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]Event
 			&i.SourceUri,
 			&i.OccurredAt,
 			&i.ReceivedAt,
+			&i.DuplicateCount,
 		); err != nil {
 			return nil, err
 		}

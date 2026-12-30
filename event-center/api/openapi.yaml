@@ -950,6 +950,34 @@ paths:
                 $ref: "#/components/schemas/Event"
         "404":
           $ref: "#/components/responses/Problem"
+  /api/v1/events/{id}/raw:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getEventRaw
+      tags: [events]
+      description: Download the exact GitHub webhook body for an event within the 30-day receive-based retention window. Requires administrator access; reads are audited without content.
+      responses:
+        "200":
+          description: Original GitHub webhook body as a non-cacheable attachment
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
   /api/v1/deliveries:
     get:
       operationId: listDeliveries
@@ -1602,7 +1630,7 @@ components:
           $ref: "#/components/schemas/JsonObject"
     Event:
       type: object
-      required: [id, source_id, external_id, type, payload, occurred_at, received_at, cloudevent]
+      required: [id, source_id, external_id, type, payload, occurred_at, received_at, cloudevent, duplicate_count]
       properties:
         id:
           type: string
@@ -1624,6 +1652,12 @@ components:
         received_at:
           type: string
           format: date-time
+        duplicate_count:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: |
+            Number of duplicate inbound GitHub webhook deliveries observed for this event since duplicate tracking began. New GitHub webhook events start at 0. Null means unknown for historical rows created before tracking; duplicate arrivals never refresh received_at or raw body expiry.
         cloudevent:
           $ref: "#/components/schemas/CloudEvent"
     EventList:

@@ -20,6 +20,7 @@ import (
 
 	"github.com/czllo/event-center/server/internal/auth"
 	gen "github.com/czllo/event-center/server/internal/httpapi/generated"
+	"github.com/czllo/event-center/server/internal/observability"
 )
 
 // Dependencies are the collaborators the HTTP layer needs. A nil Server builds health-only routes for unit tests.
@@ -52,7 +53,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	r.Use(authMiddleware())
 	r.Use(limiters.keyMiddleware())
 	r.Use(managementMiddleware(srv))
-	r.Use(hookBodyMiddleware(srv.cfg.BodyLimitBytes))
+	r.Use(hookBodyMiddleware(srv.cfg.BodyLimitBytes, srv.metrics))
 	r.Use(newRequestValidationMiddleware(srv.cfg))
 	registerRoutes(r, srv)
 	return r
@@ -124,7 +125,7 @@ func requestLogger(logger *zap.Logger) gin.HandlerFunc {
 }
 
 // hookBodyMiddleware reads the raw webhook body (bounded by the configured limit) so signatures can be verified.
-func hookBodyMiddleware(limit int64) gin.HandlerFunc {
+func hookBodyMiddleware(limit int64, metrics *observability.Metrics) gin.HandlerFunc {
 	if limit <= 0 {
 		limit = 1 << 20
 	}
@@ -135,11 +136,13 @@ func hookBodyMiddleware(limit int64) gin.HandlerFunc {
 		}
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
 		if err != nil {
+			metrics.RecordValidationFailure()
 			writeProblem(c, http.StatusBadRequest, "bad_request", "Bad Request", "could not read request body")
 			c.Abort()
 			return
 		}
 		if int64(len(body)) > limit {
+			metrics.RecordValidationFailure()
 			writeProblem(c, http.StatusRequestEntityTooLarge, "payload_too_large", "Payload Too Large", "webhook body exceeds limit")
 			c.Abort()
 			return
@@ -182,6 +185,7 @@ var scopeByRoute = map[string]string{
 	"DELETE /api/v1/subscriptions/:id":               "subscriptions:write",
 	"GET /api/v1/events":                             "events:read",
 	"GET /api/v1/events/:id":                         "events:read",
+	"GET /api/v1/events/:id/raw":                     "events:read",
 	"GET /api/v1/deliveries":                         "events:read",
 	"POST /api/v1/deliveries/claim":                  "deliveries:consume",
 	"GET /api/v1/deliveries/stream":                  "deliveries:consume",
