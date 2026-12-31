@@ -168,7 +168,42 @@ async function findSubscription(client: EventCenterClient, consumerId: string, s
   return items.find((s) => s?.consumer_id === consumerId && s?.source_id === sourceId);
 }
 
+function canonicalConditionValue(value: unknown): string | undefined {
+  if (typeof value === "string") return "s:" + JSON.stringify(value);
+  if (typeof value === "boolean") return "b:" + (value ? "1" : "0");
+  if (typeof value === "number") return Number.isSafeInteger(value) ? "n:" + String(value) : undefined;
+  return undefined;
+}
+
+function canonicalConditions(conditions: unknown): string | undefined {
+  if (conditions === undefined || conditions === null) return "[]";
+  if (!Array.isArray(conditions)) return undefined;
+  const keys = new Set<string>();
+  for (const condition of conditions) {
+    if (!condition || typeof condition !== "object" || Array.isArray(condition)) return undefined;
+    const record = condition as Record<string, unknown>;
+    const keysOf = Object.keys(record);
+    if (keysOf.length !== 3 || !keysOf.includes("field") || !keysOf.includes("operator") || !keysOf.includes("values")) return undefined;
+    if (typeof record.field !== "string" || record.operator !== "in" || !Array.isArray(record.values)) return undefined;
+    const values = new Set<string>();
+    for (const value of record.values) {
+      const canonical = canonicalConditionValue(value);
+      if (canonical === undefined) return undefined;
+      values.add(canonical);
+    }
+    keys.add(JSON.stringify([record.field, [...values].sort()]));
+  }
+  return "[" + [...keys].sort().join(",") + "]";
+}
+
+/** True when both condition lists impose the same restriction. Missing or empty lists impose none; value order and condition order do not matter, JSON type does. */
+export function sameSubscriptionConditions(left: unknown, right: unknown): boolean {
+  const canonical = canonicalConditions(left);
+  return canonical !== undefined && canonical === canonicalConditions(right);
+}
+
 function filterSatisfies(existingFilter: any, requestedFilter: Record<string, unknown>): boolean {
+  if (!sameSubscriptionConditions(existingFilter?.conditions, (requestedFilter as any)?.conditions)) return false;
   const requested = (requestedFilter as any)?.types;
   if (!Array.isArray(requested) || requested.length === 0) return true;
   const existing = existingFilter?.types;

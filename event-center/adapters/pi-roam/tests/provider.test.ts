@@ -502,3 +502,64 @@ test("EventCenterAvailability isolates plugin SSE hints, reuses consumer ids wit
     http.close();
   }
 });
+
+test("a consuming server rejects a subscription whose stored conditions differ from its requested filter", async () => {
+  const consumers: { id: string; name: string; status: string }[] = [];
+  const subscriptions: any[] = [];
+  const http = createServer(async (req, res) => {
+    const url = new URL(req.url!, "http://localhost");
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+    const send = (value: unknown, status = 200) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(value));
+    };
+    if (url.pathname === "/api/v1/deliveries/stream") {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform" });
+      res.write(": connected\n\n");
+      req.on("close", () => res.end());
+      return;
+    }
+    if (url.pathname === "/api/v1/consumers") {
+      if (req.method === "GET") return send({ items: consumers });
+      const consumer = { name: body.name, id: `c${consumers.length}`, status: "active" };
+      consumers.push(consumer);
+      return send(consumer, 201);
+    }
+    if (url.pathname === "/api/v1/subscriptions" && req.method === "GET") return send({ items: subscriptions });
+    if (url.pathname === "/api/v1/subscriptions" && req.method === "POST") {
+      // Simulate a server that accepts the write but drops conditions from the stored filter.
+      const { conditions: _conditions, ...storedFilter } = body.filter ?? {};
+      const row = { id: "sub-1", consumer_id: body.consumer_id, source_id: body.source_id, enabled: true, filter: storedFilter, scope_mode: "current" };
+      subscriptions.push(row);
+      return send(row, 201);
+    }
+    return send({ detail: "not found" }, 404);
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  const addr = http.address();
+  assert.ok(addr && typeof addr === "object");
+  let host: TestServer | undefined;
+  try {
+    host = await testServer({ plugins: [root], leaveOut: ["ssh"] }, ctx);
+    const page = await host.client(await owner(host, ctx), ctx);
+    const settings = await page.get(EventCenterSettings, {}, ctx);
+    await settings.save({ baseUrl: `http://127.0.0.1:${addr.port}` }, ctx);
+    await settings.setSecret({ slot: "token", value: "management-secret" }, ctx);
+    settings.release();
+    await host.host.root(async (c) => {
+      const provider = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try {
+        await assert.rejects(
+          provider.subscribe({ sourceId: "src-1", filter: { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", 1, "1", true] }] } }, c),
+          (err) => { assert.match(String(err), /subscription_filter_mismatch/); return true; },
+        );
+      } finally { provider.release(); }
+    }, ctx);
+  } finally {
+    await host?.close(ctx);
+    http.closeAllConnections();
+    http.close();
+  }
+});

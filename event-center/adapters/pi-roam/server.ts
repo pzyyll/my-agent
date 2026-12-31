@@ -2,7 +2,7 @@
 // auto-provisioned Event Center consumer per Pi session or server plugin, and an SSE-driven delivery loop (with
 // explicit EVENT_CENTER_TRANSPORT=long-poll compatibility) back to the session. Every delivery client passes the
 // consumer id and reuses the global key; no per-consumer key is created.
-import { type Admit, type Admission, allow, contribute, defineFacet, deny, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type Admit, type Admission, allow, contribute, defineFacet, deny, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
@@ -110,12 +110,13 @@ export default defineFacet((host) => {
       const consumer = await settings.ensureConsumer(ctx, session);
       const config = await settings.connection(ctx, github ? ["token", "github"] : ["token"]);
       if (!config.baseUrl || !config.admin) throw new Error("event-center: configure the Event Center URL and token in global settings first");
+      const client = new EventCenterClient({ baseUrl: config.baseUrl, apiKey: config.admin });
       const tools = createAgentTools({
-        client: new EventCenterClient({ baseUrl: config.baseUrl, apiKey: config.admin }),
+        client,
         registerGitHubWebhook: github ? githubRegistrar({ github: config.github, githubUrl: config.githubUrl }) : undefined,
         consumerId: consumer.consumerId,
       });
-      return { tools, consumerId: consumer.consumerId };
+      return { tools, client, consumerId: consumer.consumerId };
     };
     return {
       listSources: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? ""),
@@ -132,6 +133,22 @@ export default defineFacet((host) => {
       subscribe: async ({ source_id, filter }, ctx) => {
         const { tools, consumerId } = await sessionTools(ctx);
         return tools.events_subscribe({ consumer_id: consumerId, source_id, ...(filter === undefined ? {} : { filter }) });
+      },
+      setSubscriptionConditions: async ({ subscription_id, conditions }, ctx) => {
+        if (!Array.isArray(conditions)) throw invalid("args", "conditions must be an explicit array; pass [] to clear");
+        const { client, consumerId } = await sessionTools(ctx);
+        let current: any;
+        try {
+          current = await client.getSubscription(subscription_id);
+        } catch (error) {
+          if (error instanceof EventCenterError && error.status === 404) throw invalid("args", "subscription not found for this session");
+          throw error;
+        }
+        if (current?.consumer_id !== consumerId) throw invalid("args", "subscription not found for this session");
+        const existing = current.filter && typeof current.filter === "object" && !Array.isArray(current.filter) ? { ...(current.filter as Record<string, unknown>) } : {};
+        delete existing.conditions;
+        const filter = conditions.length > 0 ? { ...existing, conditions } : existing;
+        return client.patchSubscription(subscription_id, { filter });
       },
       unsubscribe: async ({ subscription_id }, ctx) => (await sessionTools(ctx)).tools.events_unsubscribe(subscription_id),
       pause: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_pause(source_id),

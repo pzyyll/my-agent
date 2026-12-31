@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { agentTool, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { builtInPlugin, ids, TEST_MODEL_PROVIDER, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { builtInPlugin, ids, owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
@@ -106,4 +106,190 @@ test("a session watches a repository with one instruction, automatic identity an
     for (const k of ["EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+
+const ENV_KEYS = ["EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_SESSION"];
+
+async function withSession(ecUrl: string, fn: (h: any, t: any) => Promise<void>) {
+  const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+  process.env.EVENT_CENTER_URL = ecUrl;
+  process.env.EVENT_CENTER_ADMIN_KEY = "ec_manage_test";
+  for (const k of ["EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_SESSION"]) delete process.env[k];
+  const folder = mkdtempSync(path.join(tmpdir(), "ec-conditions-"));
+  let t: any, h: any;
+  try {
+    t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] }, context);
+    const device = await t.host.root(async (root: any) => (await root.get(OneThing, { kind: ThisDevice.name })).thing.value, context);
+    h = await testHarness(t, { plugins: [ROOT, builtInPlugin("mentions")], location: { machine: device as never, folder: ids.folder(realpathSync(folder)) } }, context);
+    await fn(h, t);
+  } finally {
+    await h?.close(context).catch(() => {}); await t?.close(context).catch(() => {});
+    for (const k of ENV_KEYS) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+async function startConditionServer() {
+  const state = { consumers: [] as any[], subscriptions: [] as any[], requests: [] as { method: string; path: string; body: any }[], seq: 0 };
+  const server = createServer(async (req, res) => {
+    const u = new URL(req.url ?? "/", "http://127.0.0.1");
+    const send = (status: number, value: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
+    if (req.method === "GET" && u.pathname === "/api/v1/deliveries/stream") {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform" });
+      res.write(": connected\n\n");
+      req.on("close", () => res.end());
+      return;
+    }
+    const b = await body(req);
+    state.requests.push({ method: req.method ?? "GET", path: u.pathname, body: b });
+    if (req.method === "GET" && u.pathname === "/api/v1/consumers") return send(200, { items: state.consumers });
+    if (req.method === "POST" && u.pathname === "/api/v1/consumers") {
+      if (state.consumers.some((c) => c.name === b.name)) return send(409, { title: "Conflict" });
+      const c = { id: `consumer-${state.consumers.length + 1}`, name: b.name, status: "active" };
+      state.consumers.push(c);
+      return send(201, c);
+    }
+    if (req.method === "GET" && u.pathname === "/api/v1/subscriptions") {
+      const c = u.searchParams.get("consumer_id"), s = u.searchParams.get("source_id");
+      return send(200, { items: state.subscriptions.filter((x) => (!c || x.consumer_id === c) && (!s || x.source_id === s)) });
+    }
+    if (req.method === "POST" && u.pathname === "/api/v1/subscriptions") {
+      if (state.subscriptions.some((x) => x.consumer_id === b.consumer_id && x.source_id === b.source_id)) return send(409, { title: "Conflict" });
+      const row = { id: `sub-${++state.seq}`, consumer_id: b.consumer_id, source_id: b.source_id, enabled: true, filter: b.filter ?? {}, scope_mode: b.source_id === "src-legacy" ? "legacy_v2" : "current" };
+      state.subscriptions.push(row);
+      return send(201, row);
+    }
+    const match = /^\/api\/v1\/subscriptions\/([^/]+)$/.exec(u.pathname);
+    if (match) {
+      const row = state.subscriptions.find((x) => x.id === match[1]);
+      if (!row) return send(404, { title: "Not Found", detail: "subscription not found" });
+      if (req.method === "GET") return send(200, row);
+      if (req.method === "PATCH") {
+        if (b.filter !== undefined) row.filter = b.filter;
+        if (b.enabled !== undefined) row.enabled = b.enabled;
+        if (b.upgrade_scope === true) row.scope_mode = "current";
+        return send(200, row);
+      }
+    }
+    return send(404, { path: u.pathname });
+  });
+  const url = await listen(server);
+  return { server, url, state };
+}
+
+async function runScript(h: any, code: string) {
+  h.respond([fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }), fauxAssistantMessage([fauxText("Done.")])]);
+  const settled = await h.ask("Run this script.", context);
+  assert.equal(settled.status, "done");
+  const text = h.results().at(-1)!.text;
+  return JSON.parse(text.split("Output:\n")[1].trim());
+}
+
+test("set_subscription_conditions sets, replaces and explicitly clears conditions while preserving the filter and scope", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  try {
+    await withSession(ec.url, async (h) => {
+      const subscribeTool = agentTool(EventCenterToolsKind.name, "subscribe");
+      const setTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
+      const code = `
+        try {
+          const sub = await tools.${subscribeTool}({ source_id: "src-legacy", filter: { types: ["github.workflow_run.completed", "github.pull_request.*"], exclude_actors: ["dependabot[bot]"] } });
+          const first = await tools.${setTool}({ subscription_id: sub.id, conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }, { field: "attempt", operator: "in", values: [1, "1", true, "true"] }] });
+          const replaced = await tools.${setTool}({ subscription_id: sub.id, conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] });
+          const cleared = await tools.${setTool}({ subscription_id: sub.id, conditions: [] });
+          let missing = "unexpected";
+          try { await tools.${setTool}({ subscription_id: sub.id }); } catch (error) { missing = String(error); }
+          return { sub, first, replaced, cleared, missing };
+        } catch (error) { return { error: String(error) }; }
+      `;
+      const result = await runScript(h, code);
+      assert.ok(!result.error, result.error);
+      const types = ["github.workflow_run.completed", "github.pull_request.*"];
+      assert.deepEqual(result.sub.filter, { types, exclude_actors: ["dependabot[bot]"] });
+      assert.equal(result.sub.scope_mode, "legacy_v2");
+      assert.equal(result.first.id, result.sub.id);
+      assert.deepEqual(result.first.filter, {
+        types,
+        exclude_actors: ["dependabot[bot]"],
+        conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }, { field: "attempt", operator: "in", values: [1, "1", true, "true"] }],
+      });
+      assert.equal(result.first.scope_mode, "legacy_v2");
+      assert.deepEqual(result.replaced.filter, { types, exclude_actors: ["dependabot[bot]"], conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] });
+      assert.deepEqual(result.cleared.filter, { types, exclude_actors: ["dependabot[bot]"] });
+      assert.equal("conditions" in result.cleared.filter, false);
+      assert.equal(result.cleared.scope_mode, "legacy_v2");
+      assert.notEqual(result.missing, "unexpected");
+      const patches = ec.state.requests.filter((r) => r.method === "PATCH");
+      assert.equal(patches.length, 3);
+      assert.deepEqual(patches.map((r) => Object.keys(r.body)), [["filter"], ["filter"], ["filter"]]);
+      assert.deepEqual(patches[0]!.body.filter.conditions, [{ field: "conclusion", operator: "in", values: ["failure"] }, { field: "attempt", operator: "in", values: [1, "1", true, "true"] }]);
+      assert.deepEqual(patches[1]!.body.filter.conditions, [{ field: "conclusion", operator: "in", values: ["success"] }]);
+      assert.deepEqual(patches[2]!.body.filter, { types, exclude_actors: ["dependabot[bot]"] });
+      assert.equal(ec.state.subscriptions.length, 1);
+      assert.deepEqual(ec.state.subscriptions[0].filter, { types, exclude_actors: ["dependabot[bot]"] });
+      assert.equal(ec.state.subscriptions[0].scope_mode, "legacy_v2");
+      assert.equal(ec.state.subscriptions[0].enabled, true);
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("set_subscription_conditions rejects subscriptions outside the current session without writing", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  try {
+    ec.state.consumers.push({ id: "consumer-other", name: "pi-roam-other-session", status: "active" });
+    ec.state.subscriptions.push({
+      id: "sub-other", consumer_id: "consumer-other", source_id: "src-1", enabled: true,
+      filter: { types: ["github.issue.opened"], exclude_actors: ["bot"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] },
+      scope_mode: "current",
+    });
+    await withSession(ec.url, async (h) => {
+      const setTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
+      const code = `
+        const out = {};
+        try { await tools.${setTool}({ subscription_id: "sub-other", conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }); out.other = "unexpected"; } catch (error) { out.other = String(error); }
+        try { await tools.${setTool}({ subscription_id: "sub-missing", conditions: [] }); out.missing = "unexpected"; } catch (error) { out.missing = String(error); }
+        return out;
+      `;
+      const result = await runScript(h, code);
+      assert.notEqual(result.other, "unexpected");
+      assert.notEqual(result.missing, "unexpected");
+      assert.equal(ec.state.requests.filter((r) => r.method === "PATCH").length, 0);
+      assert.deepEqual(ec.state.subscriptions[0].filter, {
+        types: ["github.issue.opened"], exclude_actors: ["bot"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }],
+      });
+      assert.equal(ec.state.subscriptions[0].scope_mode, "current");
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("set_subscription_conditions is withheld together with subscribe when that switch is off", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  try {
+    await withSession(ec.url, async (h, t) => {
+      const subscribeTool = agentTool(EventCenterToolsKind.name, "subscribe");
+      const setTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
+      const first = await runScript(h, `
+        try { const sub = await tools.${subscribeTool}({ source_id: "src-1", filter: { types: ["github.workflow_run.completed"] } }); return { sub }; }
+        catch (error) { return { error: String(error) }; }
+      `);
+      assert.ok(!first.error, first.error);
+      const subId = first.sub.id;
+      const store = await thingsStore(t.host, context);
+      const boss = await owner(t, context);
+      const thing = await store.make({ kind: EventCenterToolsKind.name, name: "Event Center", workspace: h.workspace, input: { disabled: ["subscribe"] }, by: { kind: "person", person: boss.person } }, context);
+      await h.held(thing as never, (held: any) => held.thing === thing, context);
+      const off = await runScript(h, `
+        const out = {};
+        try { await tools.${subscribeTool}({ source_id: "src-off", filter: { types: ["github.issue.opened"] } }); out.subscribe = "unexpected"; } catch (error) { out.subscribe = String(error); }
+        try { await tools.${setTool}({ subscription_id: "${subId}", conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }); out.set = "unexpected"; } catch (error) { out.set = String(error); }
+        return out;
+      `);
+      assert.notEqual(off.subscribe, "unexpected");
+      assert.notEqual(off.set, "unexpected");
+      assert.equal(ec.state.requests.filter((r) => r.method === "PATCH").length, 0);
+      assert.equal(ec.state.subscriptions.find((s) => s.id === subId).filter.conditions, undefined);
+      assert.equal(ec.state.subscriptions.length, 1);
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
 });

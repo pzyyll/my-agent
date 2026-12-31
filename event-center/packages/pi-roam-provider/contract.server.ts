@@ -1,6 +1,6 @@
 // Server-only public contract. Calling plugin() here declares the upstream plugin's namespace for the shared object;
 // this package registers no facets or tools and contains no SDK, credentials, or implementation.
-import { arr, int, method, obj, oneOf, opt, plugin, str, unknown } from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, method, obj, oneOf, opt, plugin, str, union, unknown } from "@earendil-works/pi-roam/v1";
 
 const eventCenterPlugin = plugin("event.center");
 const id = str({ min: 1, max: 200 });
@@ -13,6 +13,17 @@ const delivery = obj({
     payload: unknown(), occurred_at: str(), received_at: str(),
   }),
 });
+const conditionValue = union([str({ min: 1, max: 256 }), bool(), int({ min: -9007199254740991, max: 9007199254740991 })]);
+const condition = obj({
+  field: str({ min: 1, max: 64 }),
+  operator: oneOf("in"),
+  values: arr(conditionValue, { min: 1, max: 32 }),
+});
+const filter = obj({
+  types: opt(arr(str())),
+  exclude_actors: opt(arr(str())),
+  conditions: opt(arr(condition, { max: 16 })),
+});
 
 /** One independent queue per Pi and consuming plugin. No SDK or Vault dependency in the public API. */
 export const EventCenterProvider = eventCenterPlugin.local("provider", {
@@ -22,7 +33,7 @@ export const EventCenterProvider = eventCenterPlugin.local("provider", {
     ensureConsumer: method(obj({}), obj({ consumerId: id })),
     subscribe: method(obj({
       sourceId: id,
-      filter: opt(obj({ types: opt(arr(str())), exclude_actors: opt(arr(str())) })),
+      filter: opt(filter),
     }), obj({ subscriptionId: id })),
     claim: method(obj({ limit: opt(int({ min: 1, max: 100 })), waitSeconds: opt(int({ min: 0, max: 60 })) }), obj({ items: arr(delivery) })),
     ack: method(obj(lease), obj({ status: oneOf("acknowledged") })),

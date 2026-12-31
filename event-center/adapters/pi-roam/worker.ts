@@ -1,17 +1,73 @@
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 // Event Center tools on a session's worker: native per-tool switches (main scope only). Each tool calls the server
 // admin broker through chord; the worker never sees the management API key or GitHub token.
-import { agentTool, arr, bool, int, obj, oneOf, opt, str, unknown } from "@earendil-works/pi-roam/v1";
+import { agentTool, arr, bool, forbidden, int, obj, oneOf, opt, str, unknown, until } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
-import { answered, defineTool, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
+import { againWhen, answered, defineTool, managedPart, switchesTools, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { MANAGE, switchOf } from "@earendil-works/pi-roam/v1/harness";
 import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from "./contract.ts";
 
 const DESCRIPTION = "Event Center: subscribe agents to external GitHub and webhook events and manage local subscriptions.";
 const INSTRUCTIONS =
   "Tools: watch_github_repository sets up a GitHub webhook and this session's subscription in one call; " +
-  "watch_github_releases adds a release watcher and subscribes this session. The Event Center consumer is " +
-  "provisioned automatically for this session; deliveries reuse the server's single Event Center API key with " +
-  "that consumer id. Every tool can be switched off in native settings.";
+  "watch_github_releases adds a release watcher and subscribes this session. set_subscription_conditions replaces " +
+  "the conditions of one subscription owned by this session (pass [] to clear) and shares the subscribe switch. " +
+  "The Event Center consumer is provisioned automatically for this session; deliveries reuse the server's single " +
+  "Event Center API key with that consumer id. Every tool can be switched off in native settings.";
+
+const CONDITIONS_TOOL = "set_subscription_conditions";
+
+// set_subscription_conditions changes the same subscription scope as subscribe, so the native subscribe switch covers
+// both tools. This mirrors Pi Roam's switchedTools with that one shared switch.
+function switchForTool(toolName: string): string {
+  return toolName === agentTool(EventCenterToolsKind.name, CONDITIONS_TOOL) ? "subscribe" : switchOf(toolName);
+}
+
+function withUseTick(ref: any, tick: string): any {
+  return ref?.granted?.has(tick) === true ? ref : undefined;
+}
+
+async function waitForSettled(held: any, context: any): Promise<void> {
+  try {
+    await until(held.ref.state, (now: any) => now.kind !== "loading", context);
+  } catch {
+    context.abortSignal?.throwIfAborted();
+  }
+}
+
+function guardedBySwitch(tool: any, held: any, inEffect: (thing: any) => boolean): any {
+  const name = switchForTool(tool.name);
+  return {
+    ...tool,
+    execute: async (args: any, api: any, context: any) => {
+      if (held.ref.state.value.kind === "loading") await waitForSettled(held, context);
+      if (!inEffect(held.thing)) throw forbidden(`${tool.name} comes from tool switches no longer in effect`);
+      const use = held.ref.state.value.kind === "live" ? withUseTick(held.ref, "use") : undefined;
+      if (use === undefined) throw forbidden(`${tool.name} is no longer given here`);
+      if (use.disabled.value.includes(name)) throw forbidden(`${tool.name} is switched off here`);
+      return tool.execute(args, api, context);
+    },
+  };
+}
+
+function switchedEventCenterTools(self: any, Kind: typeof EventCenterToolsKind, tools: readonly any[]): void {
+  let nearestNow: any;
+  const inEffect = (thing: any) => thing === nearestNow;
+  thingHarness(self, Kind, (things: readonly any[]) => {
+    const nearest = things.at(-1);
+    nearestNow = nearest?.thing;
+    const use = nearest === undefined ? undefined : withUseTick(nearest.ref, "use");
+    if (nearest === undefined || use === undefined) return {};
+    const off: readonly string[] = use.disabled.value;
+    return {
+      tools: tools
+        .filter((tool) => !off.includes(switchForTool(tool.name)))
+        .map((tool) => guardedBySwitch(tool, nearest, inEffect)),
+      ...managedPart(off),
+      again: againWhen([use.disabled], (now: readonly string[]) => [...new Set([...tools.map((tool) => switchForTool(tool.name)), MANAGE])].filter((name) => now.includes(name)).join(",")),
+    };
+  });
+}
 
 async function forward(method: string, args: Record<string, unknown>, context: any) {
   return answered(await chord(async (ctx: any) => {
@@ -83,6 +139,14 @@ export function eventCenterTools() {
       execute: async ({ source_id, filter }, _api, context) => forward("subscribe", { source_id, ...(filter === undefined ? {} : { filter }) }, context),
     }),
     defineTool({
+      name: agentTool(EventCenterToolsKind.name, "set_subscription_conditions"),
+      description: "Replaces the summary conditions of one subscription owned by this session. Pass an explicit conditions array of { field, operator: \"in\", values } objects; pass [] to clear conditions. Keeps event types, excluded actors and scope unchanged. Conditions apply to the whole subscription; a condition on a field missing from an event excludes it.",
+      parameters: obj({ subscription_id: str(), conditions: arr(unknown()) }),
+      structuredOutputSchema: unknown(),
+      scope: "main",
+      execute: async ({ subscription_id, conditions }, _api, context) => forward("setSubscriptionConditions", { subscription_id, conditions }, context),
+    }),
+    defineTool({
       name: agentTool(EventCenterToolsKind.name, "unsubscribe"),
       description: "Deletes a subscription by id.",
       parameters: obj({ subscription_id: str() }),
@@ -120,7 +184,7 @@ export function eventCenterTools() {
 
 
 export default defineFacet((_host, self) => {
-  switchedTools(self, EventCenterToolsKind, eventCenterTools());
+  switchedEventCenterTools(self, EventCenterToolsKind, eventCenterTools());
   switchesTools(self, EventCenterToolsKind, {
     description: DESCRIPTION,
     instructions: INSTRUCTIONS,

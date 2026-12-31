@@ -408,6 +408,62 @@ describe("Event Center rework", () => {
     expect(patchCalls).toBe(0);
   });
 
+  test("events_subscribe never silently reuses a subscription with different conditions and never rewrites it", async () => {
+    const failure = [{ field: "conclusion", operator: "in", values: ["failure"] }];
+    const types = ["github.workflow_run.completed", "github.pull_request.*"];
+    const cases: Array<{ existing: any; requested: any; reuse: boolean }> = [
+      { existing: { types }, requested: { types, conditions: failure }, reuse: false },
+      { existing: { types, conditions: failure }, requested: { types }, reuse: false },
+      { existing: { types, conditions: failure }, requested: { types, conditions: [] }, reuse: false },
+      { existing: { types, conditions: failure }, requested: { types, conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }, reuse: false },
+      { existing: { types, conditions: failure }, requested: { types, conditions: [{ field: "conclusion", operator: "in", values: ["failure", "cancelled"] }] }, reuse: false },
+      { existing: { types, conditions: [{ field: "conclusion", operator: "in", values: ["1"] }] }, requested: { types, conditions: [{ field: "conclusion", operator: "in", values: [1] }] }, reuse: false },
+      { existing: { types, conditions: [{ field: "conclusion", operator: "in", values: [true] }] }, requested: { types, conditions: [{ field: "conclusion", operator: "in", values: ["true"] }] }, reuse: false },
+      { existing: { types, conditions: failure }, requested: { types, conditions: failure }, reuse: true },
+      { existing: { types, conditions: [{ field: "conclusion", operator: "in", values: ["failure", "cancelled"] }] }, requested: { types, conditions: [{ field: "conclusion", operator: "in", values: ["cancelled", "failure"] }] }, reuse: true },
+      { existing: { types: [...types, "github.issue.opened"], exclude_actors: ["dependabot[bot]"], conditions: failure }, requested: { types, conditions: failure }, reuse: true },
+      { existing: { types, conditions: [] }, requested: { types }, reuse: true },
+    ];
+    for (const { existing, requested, reuse } of cases) {
+      const subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-1", enabled: true, filter: existing };
+      let createCalls = 0, patchCalls = 0;
+      const client: any = {
+        async listSubscriptions() { return { items: [subscription] }; },
+        async createSubscription() { createCalls++; throw new Error("must not create"); },
+        async patchSubscription() { patchCalls++; throw new Error("must not patch"); },
+      };
+      const tools = createAgentTools({ client, consumerId: "cons-1" });
+      const result: any = await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: requested });
+      expect(createCalls).toBe(0);
+      expect(patchCalls).toBe(0);
+      if (reuse) {
+        expect(result).toBe(subscription);
+      } else {
+        expect(result.subscription).toBe(subscription);
+        expect(result.pending_repair.reason).toContain("subscription_filter_mismatch");
+        expect(subscription.filter).toBe(existing);
+      }
+    }
+
+    // New subscriptions keep conditions and their typed values exactly as given.
+    const created: any[] = [];
+    const creatingClient: any = {
+      async listSubscriptions() { return { items: [] }; },
+      async createSubscription(body: any) { created.push(body); return { id: "sub-new", ...body }; },
+      async patchSubscription() { throw new Error("must not patch"); },
+    };
+    const filter = {
+      types: ["github.workflow_run.completed"],
+      exclude_actors: ["dependabot[bot]"],
+      conditions: [failure[0], { field: "attempt", operator: "in", values: [1, "1", true, "true"] }],
+    };
+    const createdResult: any = await createAgentTools({ client: creatingClient, consumerId: "cons-1" })
+      .events_subscribe({ consumer_id: "cons-1", source_id: "src-new", filter });
+    expect(created).toHaveLength(1);
+    expect(created[0].filter).toEqual(filter);
+    expect(createdResult.id).toBe("sub-new");
+  });
+
   test("register:true checks register_hook before createSource, so a watch-only grant performs zero writes", async () => {
     const calls: string[] = [];
     const client: any = {

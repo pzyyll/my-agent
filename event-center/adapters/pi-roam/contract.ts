@@ -47,6 +47,7 @@ export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
     createWebhook: method(obj({ name: str({ min: 1 }), verification_type: opt(oneOf("hmac_sha256", "bearer")) }), unknown()),
     listSubscriptions: method(obj({ query: opt(str()) }), unknown()),
     subscribe: method(obj({ source_id: str(), filter: opt(unknown()) }), unknown()),
+    setSubscriptionConditions: method(obj({ subscription_id: str(), conditions: arr(unknown()) }), unknown()),
     unsubscribe: method(obj({ subscription_id: str() }), unknown()),
     pause: method(obj({ source_id: str() }), unknown()),
     resume: method(obj({ source_id: str() }), unknown()),

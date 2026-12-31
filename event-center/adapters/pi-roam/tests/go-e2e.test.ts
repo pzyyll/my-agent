@@ -313,6 +313,38 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal(persistedSubs.items.length, 1);
     assert.deepEqual(persistedSubs.items[0].filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
 
+    // Real set + clear round trip: set conditions through the tool, confirm persistence in Go, then clear with explicit [].
+    const runCodemode = async (script: string) => {
+      h!.respond([
+        fauxAssistantMessage([fauxToolCall("codemode", { code: script })], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxText("Done.")]),
+      ]);
+      const result = await h!.ask("Update subscription conditions.", context);
+      assert.equal(result.status, "done");
+      const output = h!.results().at(-1)!;
+      const at = output.text.indexOf("Output:\n");
+      assert.ok(at >= 0, "codemode output present: " + output.text);
+      return JSON.parse(output.text.slice(at + "Output:\n".length).trim());
+    };
+    const conditionsTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
+    const failureCondition = [{ field: "conclusion", operator: "in", values: ["failure"] }];
+    const setConditions = await runCodemode(`try { return await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: ${JSON.stringify(failureCondition)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(!setConditions.error, "set_subscription_conditions succeeded: " + JSON.stringify(setConditions));
+    assert.deepEqual(setConditions.filter.conditions, failureCondition);
+    assert.deepEqual(setConditions.filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
+    const setPersisted = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.deepEqual(setPersisted.filter.conditions, failureCondition);
+    assert.deepEqual(setPersisted.filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
+    const cleared = await runCodemode(`try { return await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: [] }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(!cleared.error, "set_subscription_conditions cleared: " + JSON.stringify(cleared));
+    assert.equal("conditions" in cleared.filter, false);
+    assert.deepEqual(cleared.filter, { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] });
+    const clearedPersisted = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.equal("conditions" in clearedPersisted.filter, false);
+    assert.deepEqual(clearedPersisted.filter, { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] });
+    assert.equal(clearedPersisted.scope_mode, "current");
+    assert.equal(clearedPersisted.enabled, true);
+
     const boardSubscription = await t.host.root(async (root) => {
       const board = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
       try {

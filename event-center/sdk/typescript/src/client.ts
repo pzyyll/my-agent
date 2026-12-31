@@ -8,12 +8,14 @@ import {
   createSubscription as createSubscriptionOperation,
   deleteSubscription as deleteSubscriptionOperation,
   getSource as getSourceOperation,
+  getSubscription as getSubscriptionOperation,
   listConsumers as listConsumersOperation,
   listEvents as listEventsOperation,
   listSources as listSourcesOperation,
   listSubscriptions as listSubscriptionsOperation,
   nackDelivery,
   patchSource as patchSourceOperation,
+  patchSubscription as patchSubscriptionOperation,
   replayDelivery,
   rotateWebhookSecret as rotateWebhookSecretOperation,
   type ApiKeyCreated,
@@ -30,6 +32,7 @@ import {
   type ListSourcesData,
   type ListSubscriptionsData,
   type PatchSourceRequest,
+  type PatchSubscriptionRequest,
   type SourceList,
   type SourceWithWebhook,
   type Subscription,
@@ -235,6 +238,20 @@ export class EventCenterClient {
       createSubscriptionOperation({
         client: this.api,
         body: input as CreateSubscriptionRequest,
+      }),
+    );
+  }
+  getSubscription(id: string): Promise<Subscription> {
+    return this.finish<Subscription>(
+      getSubscriptionOperation({ client: this.api, path: { id } }),
+    );
+  }
+  patchSubscription(id: string, input: Record<string, unknown>): Promise<Subscription> {
+    return this.finish<Subscription>(
+      patchSubscriptionOperation({
+        client: this.api,
+        path: { id },
+        body: input as PatchSubscriptionRequest,
       }),
     );
   }
