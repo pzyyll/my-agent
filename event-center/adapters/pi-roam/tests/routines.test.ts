@@ -626,12 +626,13 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       assert.ok(ec.requests.slice(mark).every((r) => r.method === "GET"), "a failed detail mutates nothing");
     });
 
-    await t.test("grouped rules are exposed with sanitized conditions and never expose unknown filter fields", async () => {
+    await t.test("single-type event rules are exposed with sanitized conditions, fail closed when malformed, and never expose unknown filter fields", async () => {
       const { consumerA } = seedDetailFixtures();
       const rules = [
-        { types: ["github.issue.opened", "github.pull_request.*"] },
-        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
-        { types: ["github.pull_request.opened"] },
+        { type: "github.issue.opened" },
+        { type: "github.pull_request.*" },
+        { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+        { type: "github.pull_request.opened" },
       ];
       addSubscription({
         id: "sub-rules", consumer_id: consumerA, source_id: "src-gh", enabled: true,
@@ -648,7 +649,7 @@ test("Event Center routines: session authorization, safe reads, read-only checks
         filter: {
           rules: [
             {
-              types: ["github.issue.opened", "", 7, "x".repeat(300)],
+              type: "github.issue.opened",
               conditions: [
                 { field: "conclusion", operator: "in", values: ["failure", "1", 1, true, null, { nested: "condition-secret" }], token: "condition-secret" },
                 { field: "bad field", operator: "in", values: ["ok"] },
@@ -657,12 +658,24 @@ test("Event Center routines: session authorization, safe reads, read-only checks
               ],
               secret: "rule-secret",
             },
-            { types: ["github.release.published"], secret: "second-rule-secret" },
+            { type: "x".repeat(300), secret: "long-rule-secret" },
+            { types: ["old.multi.event"], secret: "old-multi-secret" },
+            { type: 7, conditions: "not-an-array" },
             "garbage",
           ],
           secret: "filter-secret",
         },
         scope_mode: "current", created_at: "2026-12-31T13:02:00Z",
+      });
+      addSubscription({
+        id: "sub-empty-rules", consumer_id: consumerA, source_id: "src-gh", enabled: true,
+        filter: { rules: [], exclude_actors: ["blocked"] },
+        scope_mode: "current", created_at: "2026-12-31T13:03:00Z",
+      });
+      addSubscription({
+        id: "sub-bad-rules", consumer_id: consumerA, source_id: "src-gh", enabled: true,
+        filter: { rules: { type: "github.issue.opened" }, secret: "filter-secret" },
+        scope_mode: "current", created_at: "2026-12-31T13:04:00Z",
       });
 
       const listed = await listOf(readerClient, sessionA);
@@ -671,9 +684,10 @@ test("Event Center routines: session authorization, safe reads, read-only checks
         subscriptionId: "sub-rules", sourceId: "src-gh", consumerId: consumerA, name: "pi-x-ide", repository: "acme/pi-x-ide",
         kind: "github", enabled: true, sourceStatus: "active", consumerStatus: "active",
         types: [], conditions: [], rules: [
-          { types: ["github.issue.opened", "github.pull_request.*"], conditions: [] },
-          { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
-          { types: ["github.pull_request.opened"], conditions: [] },
+          { type: "github.issue.opened", conditions: [] },
+          { type: "github.pull_request.*", conditions: [] },
+          { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+          { type: "github.pull_request.opened", conditions: [] },
         ],
         excludeActors: ["blocked"], scopeMode: "current", failed: false,
       });
@@ -686,12 +700,18 @@ test("Event Center routines: session authorization, safe reads, read-only checks
 
       const dirty = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-dirty" }, ctx));
       assert.deepEqual(dirty.routine.rules, [
-        { types: ["github.issue.opened"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "1", 1, true] }] },
-        { types: ["github.release.published"], conditions: [] },
-        { types: [], conditions: [] },
+        { type: "github.issue.opened", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "1", 1, true] }] },
+        { type: "", conditions: [] },
+        { type: "", conditions: [] },
+        { type: "", conditions: [] },
+        { type: "", conditions: [] },
       ]);
-      const serialized = JSON.stringify({ listed, detail, conditioned, dirty });
-      for (const leak of ["filter-secret", "rule-secret", "second-rule-secret", "condition-secret", "x".repeat(280)]) {
+      const emptyRules = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-empty-rules" }, ctx));
+      assert.deepEqual(emptyRules.routine.rules, [{ type: "", conditions: [] }]);
+      const badRules = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-bad-rules" }, ctx));
+      assert.deepEqual(badRules.routine.rules, [{ type: "", conditions: [] }]);
+      const serialized = JSON.stringify({ listed, detail, conditioned, dirty, emptyRules, badRules });
+      for (const leak of ["filter-secret", "rule-secret", "long-rule-secret", "old-multi-secret", "condition-secret", "x".repeat(280), "old.multi.event"]) {
         assert.equal(serialized.includes(leak), false, "routine never leaks " + leak);
       }
     });

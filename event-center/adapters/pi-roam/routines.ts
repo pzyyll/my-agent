@@ -16,9 +16,9 @@ export const RoutineCondition = obj({
 });
 export type RoutineCondition = Static<typeof RoutineCondition>;
 
-/** One OR group of a grouped subscription filter: any listed type with all listed conditions. */
+/** One event rule of a rules filter: one event type with all its summary conditions. */
 export const RoutineRule = obj({
-  types: arr(str()),
+  type: str(),
   conditions: arr(RoutineCondition),
 });
 export type RoutineRule = Static<typeof RoutineRule>;

@@ -205,25 +205,21 @@ export function sameSubscriptionConditions(left: unknown, right: unknown): boole
 function canonicalRules(rules: unknown): string | undefined {
   if (rules === undefined || rules === null) return "[]";
   if (!Array.isArray(rules)) return undefined;
-  const groups = new Set<string>();
+  const entries = new Set<string>();
   for (const rule of rules) {
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) return undefined;
     const record = rule as Record<string, unknown>;
-    if (Object.keys(record).some((key) => key !== "types" && key !== "conditions")) return undefined;
-    if (!Array.isArray(record.types)) return undefined;
-    const types = new Set<string>();
-    for (const type of record.types) {
-      if (typeof type !== "string" || type.length === 0) return undefined;
-      types.add(type);
-    }
+    if (Object.keys(record).some((key) => key !== "type" && key !== "conditions")) return undefined;
+    if (typeof record.type !== "string" || record.type.length === 0) return undefined;
     const conditions = canonicalConditions(record.conditions);
     if (conditions === undefined) return undefined;
-    groups.add(JSON.stringify([[...types].sort(), conditions]));
+    // Identical rules are the same restriction; rules sharing a type with different conditions stay distinct.
+    entries.add(JSON.stringify([record.type, conditions]));
   }
-  return "[" + [...groups].sort().join(",") + "]";
+  return "[" + [...entries].sort().join(",") + "]";
 }
 
-/** True when both grouped rule lists impose the same restriction. Group, type, condition and value order do not matter; JSON type does. */
+/** True when both event rule lists impose the same restriction. Rule, condition and value order do not matter; duplicate identical rules collapse, JSON type does not. */
 export function sameSubscriptionRules(left: unknown, right: unknown): boolean {
   const canonical = canonicalRules(left);
   return canonical !== undefined && canonical === canonicalRules(right);
@@ -260,7 +256,7 @@ function filterSatisfies(existingFilter: any, requestedFilter: Record<string, un
   const requestedHasRules = hasRulesFilter(requestedFilter);
   const existingHasRules = hasRulesFilter(existingFilter);
   if (requestedHasRules || existingHasRules) {
-    // Grouped rules are a distinct filter form: never reuse or rewrite a legacy filter, or the reverse.
+    // Event rules are a distinct filter form: never reuse or rewrite a legacy filter, or the reverse.
     if (!requestedHasRules || !existingHasRules) return false;
     if ((requestedFilter as any).types !== undefined || (requestedFilter as any).conditions !== undefined) return false;
     if (existingFilter.types !== undefined || existingFilter.conditions !== undefined) return false;

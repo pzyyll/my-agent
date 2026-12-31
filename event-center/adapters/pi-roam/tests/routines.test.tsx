@@ -912,33 +912,53 @@ test("unknown statuses and legacy or empty filters stay explicit", async (t) => 
   }
 });
 
-test("grouped rules show every group and condition in detail and never claim all events", async (t) => {
-  const grouped = routine({
+test("single-type event rules show every rule and condition in detail and never claim all events", async (t) => {
+  const withRules = routine({
     subscriptionId: "sub-rules",
-    name: "grouped-rules",
+    name: "event-rules",
     types: [],
     conditions: [],
     rules: [
-      { types: ["github.issue.opened", "github.pull_request.*"], conditions: [] },
-      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+      { type: "github.issue.opened", conditions: [] },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+      { type: "github.workflow_run.completed", conditions: [{ field: "attempt", operator: "in", values: [1, true] }] },
     ],
     excludeActors: ["blocked"],
     scopeMode: "current",
   });
-  const { page } = await openPanel({ snapshot: snapshot({ items: [grouped] }) });
+  const invalidRules = routine({
+    subscriptionId: "sub-invalid",
+    name: "invalid-rules",
+    types: [],
+    conditions: [],
+    rules: [{ type: "", conditions: [] }],
+    scopeMode: "current",
+  });
+  const { page } = await openPanel({ snapshot: snapshot({ items: [withRules, invalidRules] }) });
   t.after(() => page.close(context));
-  await see("grouped-rules");
-  await see("2 rule groups");
+  await see("event-rules");
+  await see("3 event rules");
+  await see("invalid-rules");
+  await see("1 event rule");
   notSee("All events in effective scope");
-  await page.user.click(page.screen.getByText("grouped-rules"));
+  await page.user.click(page.screen.getByText("event-rules"));
   await see("Subscription details");
-  await see("Rule group 1 of 2");
-  await see("Rule group 2 of 2");
+  await see("Event rule 1 of 3");
+  await see("Event rule 2 of 3");
+  await see("Event rule 3 of 3");
+  await see("Issue opened");
   await see("github.issue.opened");
-  await see("github.pull_request.*");
   await see("github.workflow_run.completed");
   await see("conclusion in failure, startup_failure, timed_out");
+  await see("attempt in 1, true");
   await see("blocked");
+  notSee("All events in effective scope");
+  assert.equal(/group/i.test(bodyText()), false, "no group wording remains");
+  assert.deepEqual(page.errors, []);
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await page.user.click(page.screen.getByText("invalid-rules"));
+  await see("Subscription details");
+  await see("No event type specified");
   notSee("All events in effective scope");
   assert.deepEqual(page.errors, []);
 });
@@ -983,29 +1003,29 @@ test("legacy conditions stay visible in detail, preview and technical details", 
   assert.deepEqual(page.errors, []);
 });
 
-test("technical details show grouped rules and Chinese labels cover rules and conditions", async (t) => {
-  const grouped = routine({
+test("technical details show single-type rules and Chinese labels cover event rules and conditions", async (t) => {
+  const withRules = routine({
     subscriptionId: "sub-rules",
-    name: "grouped-rules",
+    name: "event-rules",
     types: [],
     conditions: [],
     rules: [
       {
-        types: ["github.issue.opened"],
+        type: "github.issue.opened",
         conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }],
       },
     ],
   });
-  const { page } = await openPanel({ snapshot: snapshot({ items: [grouped] }), language: "zh-CN", withFacet: true });
+  const { page } = await openPanel({ snapshot: snapshot({ items: [withRules] }), language: "zh-CN", withFacet: true });
   t.after(() => page.close(context));
-  await see("1 组规则");
+  await see("1 条事件规则");
   notSee("有效范围内全部事件");
-  await page.user.click(page.screen.getByText("grouped-rules"));
+  await page.user.click(page.screen.getByText("event-rules"));
   await see("订阅详情");
-  await see("规则组 1 / 1");
-  await see("组内任一列出的类型命中且所有条件满足即可；任一组匹配即可。");
+  await see("事件规则 1 / 1");
+  await see("该事件类型命中且此规则中的所有条件都满足即可；任一条规则匹配即可。");
   await see("conclusion in failure");
   await page.user.click(page.screen.getByText("技术详情"));
-  await see('{"types":[],"rules":[{"types":["github.issue.opened"],"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}]}');
+  await see('{"types":[],"rules":[{"type":"github.issue.opened","conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}]}');
   assert.deepEqual(page.errors, []);
 });

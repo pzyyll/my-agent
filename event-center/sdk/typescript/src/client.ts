@@ -59,6 +59,7 @@ export type EventCenterOptions = { baseUrl: string; apiKey?: string; consumerId?
 type GeneratedResult = { data?: unknown; error?: unknown; response?: Response };
 
 const BEARER_SECURITY: ReadonlyArray<Auth> = [{ scheme: "bearer", type: "http" }];
+const SUBSCRIPTION_RULE_FORMAT = "single_type_v1";
 
 const HEADER_CASE: Record<string, string> = {
   authorization: "Authorization",
@@ -242,9 +243,13 @@ export class EventCenterClient {
     const filter = input?.filter;
     if (!filter || typeof filter !== "object" || Array.isArray(filter)) return;
     if ((filter as Record<string, unknown>).rules === undefined) return;
-    // Older servers ignore unknown filter keys and can widen a rules subscription to all events.
+    // Older servers ignore unknown filter keys and can widen a rules subscription to all events. A server that only
+    // reports the retired multi-type capability lacks the single-type format, so both signals are required.
     const health = await this.getHealthz();
-    if (health?.subscription_rules !== true) throw new SubscriptionRulesUnsupportedError(operation);
+    const ruleFormat = (health as { subscription_rule_format?: unknown } | undefined)?.subscription_rule_format;
+    if (health?.subscription_rules !== true || ruleFormat !== SUBSCRIPTION_RULE_FORMAT) {
+      throw new SubscriptionRulesUnsupportedError(operation);
+    }
   }
   async createSubscription(input: Record<string, unknown>): Promise<Subscription> {
     await this.requireSubscriptionRulesSupport("createSubscription", input);

@@ -345,16 +345,18 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal(clearedPersisted.scope_mode, "current");
     assert.equal(clearedPersisted.enabled, true);
 
-    // Real grouped-rules round trip: watch with an explicit filter never rewrites a differing subscription,
+    // Real single-type event-rules round trip: watch with an explicit filter never rewrites a differing subscription,
     // and set_subscription_rules replaces types/conditions in place while preserving exclusion, scope and enabled.
     const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
     const defaultTypes = ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"];
-    const groupedRules = [
-      { types: ["github.issue.opened", "github.pull_request.*"] },
-      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in" as const, values: ["failure", "startup_failure", "timed_out"] }] },
+    const eventRules = [
+      { type: "github.issue.opened" },
+      { type: "github.pull_request.*" },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in" as const, values: ["failure", "startup_failure", "timed_out"] }] },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in" as const, values: ["success"] }] },
     ];
-    const explicitGroupedFilter = { rules: groupedRules, exclude_actors: ["blocked"] };
-    const mismatch = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify({ rules: groupedRules })} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    const explicitRulesFilter = { rules: eventRules, exclude_actors: ["blocked"] };
+    const mismatch = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify({ rules: eventRules })} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
     assert.ok(!mismatch.error, "watch_github_repository explicit filter lookup succeeded: " + JSON.stringify(mismatch));
     assert.equal(mismatch.subscription.id, watch.subscription.id);
     assert.match(mismatch.pending_repair?.reason ?? "", /subscription_filter_mismatch/);
@@ -364,29 +366,34 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal("rules" in afterMismatch.filter, false);
 
     await api("PATCH", `/api/v1/subscriptions/${watch.subscription.id}`, { filter: { types: defaultTypes, exclude_actors: ["blocked"] } });
-    const setRules = await runCodemode(`try { return await tools.${rulesTool}({ subscription_id: "${watch.subscription.id}", rules: ${JSON.stringify(groupedRules)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    const setRules = await runCodemode(`try { return await tools.${rulesTool}({ subscription_id: "${watch.subscription.id}", rules: ${JSON.stringify(eventRules)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
     assert.ok(!setRules.error, "set_subscription_rules succeeded: " + JSON.stringify(setRules));
-    assert.deepEqual(setRules.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+    assert.deepEqual(setRules.filter, { exclude_actors: ["blocked"], rules: eventRules });
     assert.equal("types" in setRules.filter, false);
     assert.equal("conditions" in setRules.filter, false);
     assert.equal(setRules.scope_mode, "current");
     assert.equal(setRules.enabled, true);
     const rulesPersisted = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
-    assert.deepEqual(rulesPersisted.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+    assert.deepEqual(rulesPersisted.filter, { exclude_actors: ["blocked"], rules: eventRules });
     assert.equal(rulesPersisted.scope_mode, "current");
     assert.equal(rulesPersisted.enabled, true);
 
-    const oldToolRejected = await runCodemode(`try { return { ok: await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: [] }) }; } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
-    assert.ok(oldToolRejected.error, "set_subscription_conditions rejects grouped subscriptions");
-    const unchangedRules = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
-    assert.deepEqual(unchangedRules.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+    const retiredShape = await runCodemode(`try { return { ok: await tools.${rulesTool}({ subscription_id: "${watch.subscription.id}", rules: [{ types: ["github.issue.opened"] }] }) }; } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(retiredShape.error, "set_subscription_rules rejects the retired multi-type rule shape");
+    const afterRetiredShape = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.deepEqual(afterRetiredShape.filter, { exclude_actors: ["blocked"], rules: eventRules });
 
-    const reusedExplicit = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify(explicitGroupedFilter)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
-    assert.ok(!reusedExplicit.error, "watch_github_repository reuses a matching grouped subscription: " + JSON.stringify(reusedExplicit));
+    const oldToolRejected = await runCodemode(`try { return { ok: await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: [] }) }; } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(oldToolRejected.error, "set_subscription_conditions rejects subscriptions with event rules");
+    const unchangedRules = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.deepEqual(unchangedRules.filter, { exclude_actors: ["blocked"], rules: eventRules });
+
+    const reusedExplicit = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify(explicitRulesFilter)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(!reusedExplicit.error, "watch_github_repository reuses a matching event-rules subscription: " + JSON.stringify(reusedExplicit));
     assert.equal(reusedExplicit.subscription.id, watch.subscription.id);
     assert.equal(reusedExplicit.pending_repair, undefined);
     assert.equal(reusedExplicit.registration.id, 9001);
-    assert.deepEqual(reusedExplicit.subscription.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+    assert.deepEqual(reusedExplicit.subscription.filter, { exclude_actors: ["blocked"], rules: eventRules });
     assert.equal(gh.hookPosts, 1);
 
     const boardSubscription = await t.host.root(async (root) => {
@@ -443,19 +450,21 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     );
     console.log(`[explain-schedule]\n${explainPlan}`);
 
-    // Provider rules subscription round trip runs after the idle window so its setup cannot shift idle stats.
+    // Provider event-rules subscription round trip runs after the idle window so its setup cannot shift idle stats.
     const mailRulesId = await t.host.root(async (root) => {
       const mail = await root.get(EventCenterProvider, { plugin: "example.mail" });
       try {
-        const input = { sourceId: watch.source.id, filter: explicitGroupedFilter };
+        const input = { sourceId: watch.source.id, filter: explicitRulesFilter };
         const sub = await mail.subscribe(input, root);
         assert.deepEqual(await mail.subscribe(input, root), sub);
-        await assert.rejects(mail.subscribe({ sourceId: watch.source.id, filter: { rules: [{ types: ["github.issue.opened"] }], exclude_actors: ["blocked"] } }, root), /subscription_filter_mismatch/);
+        await assert.rejects(mail.subscribe({ sourceId: watch.source.id, filter: { rules: eventRules, exclude_actors: ["other"] } }, root), /subscription_filter_mismatch/);
+        const retiredRule = { types: ["github.issue.opened"] } as unknown as { type: string };
+        await assert.rejects(mail.subscribe({ sourceId: watch.source.id, filter: { rules: [retiredRule], exclude_actors: ["blocked"] } }, root));
         return sub.subscriptionId;
       } finally { mail.release(); }
     }, context);
     const mailPersisted = await api("GET", `/api/v1/subscriptions/${mailRulesId}`);
-    assert.deepEqual(mailPersisted.filter, explicitGroupedFilter);
+    assert.deepEqual(mailPersisted.filter, explicitRulesFilter);
     await api("DELETE", `/api/v1/subscriptions/${mailRulesId}`);
 
     // Open the session's main conversation BEFORE sending webhooks so the proxy proves commit happens strictly before ACK!

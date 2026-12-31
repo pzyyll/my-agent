@@ -564,10 +564,10 @@ test("a consuming server rejects a subscription whose stored conditions differ f
   }
 });
 
-test("a consuming server validates grouped rules, rejects dropped or different stored rules, and reuses equivalent rules", async () => {
+test("a consuming server validates single-type rules, rejects dropped, old-format or different stored rules, and reuses equivalent rules", async () => {
   const consumers: { id: string; name: string; status: string }[] = [];
   const subscriptions: any[] = [];
-  let health: any = { status: "ok", version: "test", subscription_rules: true };
+  let health: any = { status: "ok", version: "test", subscription_rules: true, subscription_rule_format: "single_type_v1" };
   let storedFilterFor: (requestedFilter: any) => any = (filter) => filter;
   const http = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://localhost");
@@ -611,8 +611,10 @@ test("a consuming server validates grouped rules, rejects dropped or different s
     await settings.setSecret({ slot: "token", value: "management-secret" }, ctx);
     settings.release();
     const rules = [
-      { types: ["github.issue.opened", "github.pull_request.*"] },
-      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "timed_out"] }] },
+      { type: "github.issue.opened" },
+      { type: "github.pull_request.*" },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "timed_out"] }] },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["startup_failure"] }, { field: "attempt", operator: "in", values: [1, "1", true, "true"] }] },
     ];
     const filter = { rules, exclude_actors: ["blocked"] };
     const subscribe = (sourceId: string, requestedFilter: any, accept?: (error: unknown) => boolean) => host!.host.root(async (c) => {
@@ -631,18 +633,27 @@ test("a consuming server validates grouped rules, rejects dropped or different s
     assert.match(old.error ?? "", /failed/);
     assert.equal(subscriptions.length, 0, "an old server receives no subscription write with rules");
 
-    health = { status: "ok", version: "test", subscription_rules: true };
+    health = { status: "ok", version: "retired", subscription_rules: true };
+    const oldFormat = await subscribe("src-retired", filter, () => true);
+    assert.match(oldFormat.error ?? "", /failed/);
+    assert.equal(subscriptions.length, 0, "a server without single_type_v1 receives no write");
+
+    health = { status: "ok", version: "test", subscription_rules: true, subscription_rule_format: "single_type_v1" };
+    const oldShape = await subscribe("src-shape", { rules: [{ types: ["github.issue.opened"] }], exclude_actors: ["blocked"] }, () => true);
+    assert.ok(oldShape.error, "retired multi-type rule shape is rejected by the provider contract");
+    assert.equal(subscriptions.length, 0);
+
     storedFilterFor = (requested) => { const { rules: _rules, ...rest } = requested; return rest; };
     const dropped = await subscribe("src-drop", filter, (error) => /subscription_filter_mismatch/.test(String(error)));
     assert.match(dropped.error ?? "", /subscription_filter_mismatch/);
     assert.equal(subscriptions.length, 1);
 
-    storedFilterFor = (requested) => ({ ...requested, rules: [requested.rules[0], { ...requested.rules[1], conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }] });
+    storedFilterFor = (requested) => ({ ...requested, rules: [...requested.rules.slice(0, -1), { ...requested.rules.at(-1), conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }] });
     const different = await subscribe("src-different", filter, (error) => /subscription_filter_mismatch/.test(String(error)));
     assert.match(different.error ?? "", /subscription_filter_mismatch/);
     assert.equal(subscriptions.length, 2);
 
-    storedFilterFor = (requested) => requested.rules ? requested : { ...requested, rules: [{ types: ["github.issue.opened"] }] };
+    storedFilterFor = (requested) => requested.rules ? requested : { ...requested, rules: [{ type: "github.issue.opened" }] };
     const legacyAsked = await subscribe("src-legacy-asked", { types: ["github.issue.opened"], exclude_actors: ["blocked"] }, (error) => /subscription_filter_mismatch/.test(String(error)));
     assert.match(legacyAsked.error ?? "", /subscription_filter_mismatch/);
 
@@ -652,8 +663,10 @@ test("a consuming server validates grouped rules, rejects dropped or different s
     const countAfterMatch = subscriptions.length;
     const reordered = {
       rules: [
-        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["timed_out", "failure"] }] },
-        { types: ["github.pull_request.*", "github.issue.opened"] },
+        { type: "github.workflow_run.completed", conditions: [{ field: "attempt", operator: "in", values: ["true", true, "1", 1] }, { field: "conclusion", operator: "in", values: ["startup_failure"] }] },
+        { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["timed_out", "failure"] }] },
+        { type: "github.pull_request.*", conditions: [] },
+        { type: "github.issue.opened" },
       ],
       exclude_actors: ["blocked"],
     };

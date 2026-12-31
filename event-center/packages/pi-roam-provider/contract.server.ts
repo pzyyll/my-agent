@@ -20,14 +20,14 @@ const condition = obj({
   values: arr(conditionValue, { min: 1, max: 32 }),
 });
 const rule = obj({
-  types: arr(str({ min: 1 }), { min: 1, max: 64 }),
+  type: str({ min: 1 }),
   conditions: opt(arr(condition, { max: 16 })),
 });
 const filter = obj({
   types: opt(arr(str())),
   exclude_actors: opt(arr(str())),
   conditions: opt(arr(condition, { max: 16 })),
-  rules: opt(arr(rule, { min: 1, max: 16 })),
+  rules: opt(arr(rule, { min: 1, max: 64 })),
 });
 
 /** One independent queue per Pi and consuming plugin. No SDK or Vault dependency in the public API. */

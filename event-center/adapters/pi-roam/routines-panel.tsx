@@ -1186,16 +1186,13 @@ function RuleRows({
 }) {
   return (
     <Fragment>
-      <InfoRow label={t("ruleGroup", index + 1, total)} description={t("ruleGroupHint")} value="" />
-      {rule.types.length > 0 ? (
-        rule.types.map((type, typeIndex) => (
-          <InfoRow
-            key={typeIndex}
-            label={friendlyType(type, t, routine.scopeMode)}
-            description={<span className={styles.mono}>{type}</span>}
-            value=""
-          />
-        ))
+      <InfoRow label={t("rule", index + 1, total)} description={t("ruleHint")} value="" />
+      {rule.type !== "" ? (
+        <InfoRow
+          label={friendlyType(rule.type, t, routine.scopeMode)}
+          description={<span className={styles.mono}>{rule.type}</span>}
+          value=""
+        />
       ) : (
         <InfoRow label={t("unconfiguredTypes")} value="" />
       )}
@@ -1695,7 +1692,7 @@ function friendlyType(type: string, t: RoutinesWords, scopeMode?: string): strin
 function typeSummary(routine: Routine, t: RoutinesWords): string {
   const types =
     routine.rules.length > 0
-      ? t("ruleGroupsSummary", routine.rules.length)
+      ? t("rulesSummary", routine.rules.length)
       : routine.types.length > 0
         ? routine.types.map((type) => friendlyType(type, t, routine.scopeMode)).join(" · ")
         : "";

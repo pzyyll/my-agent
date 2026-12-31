@@ -131,7 +131,11 @@ async function withSession(ecUrl: string, fn: (h: any, t: any) => Promise<void>)
 }
 
 async function startConditionServer() {
-  const state = { consumers: [] as any[], subscriptions: [] as any[], sources: [] as any[], requests: [] as { method: string; path: string; body: any }[], seq: 0 };
+  const state = {
+    consumers: [] as any[], subscriptions: [] as any[], sources: [] as any[],
+    requests: [] as { method: string; path: string; body: any }[], seq: 0,
+    health: { status: "ok", version: "test", subscription_rules: true, subscription_rule_format: "single_type_v1" } as any,
+  };
   const server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://127.0.0.1");
     const send = (status: number, value: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
@@ -143,7 +147,7 @@ async function startConditionServer() {
     }
     const b = await body(req);
     state.requests.push({ method: req.method ?? "GET", path: u.pathname, body: b });
-    if (req.method === "GET" && u.pathname === "/healthz") return send(200, { status: "ok", version: "test", subscription_rules: true });
+    if (req.method === "GET" && u.pathname === "/healthz") return send(200, state.health);
     if (req.method === "POST" && u.pathname === "/api/v1/sources") {
       if (state.sources.some((x) => x.source.kind === b.kind && x.source.provider === b.provider && x.source.external_id === b.external_id)) return send(409, { title: "Conflict" });
       const source = { id: `src-${++state.seq}`, name: b.name, kind: b.kind, provider: b.provider, external_id: b.external_id, status: "active", metadata: {} };
@@ -304,7 +308,7 @@ test("set_subscription_conditions is withheld together with subscribe when that 
         const out = {};
         try { await tools.${subscribeTool}({ source_id: "src-off", filter: { types: ["github.issue.opened"] } }); out.subscribe = "unexpected"; } catch (error) { out.subscribe = String(error); }
         try { await tools.${setTool}({ subscription_id: "${subId}", conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }); out.set = "unexpected"; } catch (error) { out.set = String(error); }
-        try { await tools.${rulesTool}({ subscription_id: "${subId}", rules: [{ types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }] }); out.rules = "unexpected"; } catch (error) { out.rules = String(error); }
+        try { await tools.${rulesTool}({ subscription_id: "${subId}", rules: [{ type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }] }); out.rules = "unexpected"; } catch (error) { out.rules = String(error); }
         return out;
       `);
       assert.notEqual(off.subscribe, "unexpected");
@@ -318,21 +322,22 @@ test("set_subscription_conditions is withheld together with subscribe when that 
   } finally { ec.server.closeAllConnections(); ec.server.close(); }
 });
 
-test("watch_github_repository passes an explicit grouped filter to the session subscription and never rewrites a different one", { timeout: 45000 }, async () => {
+test("watch_github_repository passes an explicit single-type rules filter to the session subscription and never rewrites a different one", { timeout: 45000 }, async () => {
   const ec = await startConditionServer();
   try {
     await withSession(ec.url, async (h) => {
       const watchTool = agentTool(EventCenterToolsKind.name, "watch_github_repository");
       const rules = [
-        { types: ["github.issue.opened", "github.pull_request.*"] },
-        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+        { type: "github.issue.opened" },
+        { type: "github.pull_request.*" },
+        { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
       ];
       const filter = { rules, exclude_actors: ["blocked"] };
       const code = `
         try {
           const first = await tools.${watchTool}({ repository: "acme/rules", register: false, filter: ${JSON.stringify(filter)} });
           const reused = await tools.${watchTool}({ repository: "acme/rules", register: false, filter: ${JSON.stringify(filter)} });
-          const different = await tools.${watchTool}({ repository: "acme/rules", register: false, filter: { rules: [{ types: ["github.issue.opened"] }] } });
+          const different = await tools.${watchTool}({ repository: "acme/rules", register: false, filter: { rules: [{ type: "github.issue.opened" }, { type: "github.issue.opened", conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }], exclude_actors: ["blocked"] } });
           const byDefault = await tools.${watchTool}({ repository: "acme/rules", register: false });
           return { first, reused, different, byDefault };
         } catch (error) { return { error: String(error) }; }
@@ -355,18 +360,19 @@ test("watch_github_repository passes an explicit grouped filter to the session s
   } finally { ec.server.closeAllConnections(); ec.server.close(); }
 });
 
-test("set_subscription_rules replaces types and conditions with grouped rules in place while preserving exclusions, scope and enabled", { timeout: 45000 }, async () => {
+test("set_subscription_rules replaces types and conditions with single-type event rules in place while preserving exclusions, scope and enabled", { timeout: 45000 }, async () => {
   const ec = await startConditionServer();
   try {
     await withSession(ec.url, async (h) => {
       const subscribeTool = agentTool(EventCenterToolsKind.name, "subscribe");
       const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
-      const recordTypes = ["github.issue.opened", "github.pull_request.*"];
       const firstRules = [
-        { types: recordTypes },
-        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", 1, "1", true] }] },
+        { type: "github.issue.opened" },
+        { type: "github.pull_request.*" },
+        { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", 1, "1", true] }] },
+        { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] },
       ];
-      const secondRules = [{ types: ["github.pull_request.*"], conditions: [{ field: "draft", operator: "in", values: [false] }] }];
+      const secondRules = [{ type: "github.pull_request.*", conditions: [{ field: "draft", operator: "in", values: [false] }] }];
       const code = `
         try {
           const sub = await tools.${subscribeTool}({ source_id: "src-legacy", filter: { types: ["github.workflow_run.completed", "github.pull_request.*"], exclude_actors: ["dependabot[bot]"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] } });
@@ -405,17 +411,77 @@ test("set_subscription_rules replaces types and conditions with grouped rules in
   } finally { ec.server.closeAllConnections(); ec.server.close(); }
 });
 
-test("set_subscription_conditions rejects grouped rule subscriptions without writing", { timeout: 45000 }, async () => {
+test("set_subscription_rules rejects retired multi-type or malformed rules without writing", { timeout: 45000 }, async () => {
   const ec = await startConditionServer();
-  const rules = [{ types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }];
-  ec.state.subscriptions.push({ id: "sub-grouped", consumer_id: "consumer-1", source_id: "src-1", enabled: true, filter: { rules, exclude_actors: ["bot"] }, scope_mode: "current" });
+  const original = { types: ["github.issue.opened"], exclude_actors: ["bot"] };
+  ec.state.subscriptions.push({ id: "sub-existing", consumer_id: "consumer-1", source_id: "src-1", enabled: true, filter: original, scope_mode: "current" });
+  try {
+    await withSession(ec.url, async (h) => {
+      const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
+      const bad = [
+        [{ types: ["github.issue.opened"] }],
+        [{ type: "github.issue.opened", types: ["github.issue.opened"] }],
+        [{ conditions: [] }],
+        [{ type: "" }],
+        [{ type: "github.issue.opened", conditions: "failure" }],
+        ["github.issue.opened"],
+        Array.from({ length: 65 }, (_, index) => ({ type: `github.event.${index}` })),
+      ];
+      const code = `
+        const out = [];
+        for (const rules of ${JSON.stringify(bad)}) {
+          try { await tools.${rulesTool}({ subscription_id: "sub-existing", rules }); out.push("unexpected"); } catch (error) { out.push(String(error)); }
+        }
+        return out;
+      `;
+      const result = await runScript(h, code);
+      assert.ok(Array.isArray(result), JSON.stringify(result));
+      assert.equal(result.length, bad.length);
+      for (const entry of result) assert.notEqual(entry, "unexpected");
+      assert.equal(ec.state.requests.filter((r) => r.method === "PATCH").length, 0);
+      assert.deepEqual(ec.state.subscriptions[0].filter, original);
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("set_subscription_rules refuses to write when the server lacks single_type_v1 format or subscription_rules support", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  const original = { types: ["github.issue.opened"], exclude_actors: ["bot"] };
+  ec.state.subscriptions.push({ id: "sub-existing", consumer_id: "consumer-1", source_id: "src-1", enabled: true, filter: original, scope_mode: "current" });
+  try {
+    await withSession(ec.url, async (h) => {
+      const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
+      const rules = [{ type: "github.pull_request.*", conditions: [{ field: "draft", operator: "in", values: [true] }] }];
+      const code = `try { await tools.${rulesTool}({ subscription_id: "sub-existing", rules: ${JSON.stringify(rules)} }); return { ok: true }; } catch (error) { return { error: String(error) }; }`;
+      for (const health of [
+        { status: "ok", version: "retired", subscription_rules: true },
+        { status: "ok", version: "test", subscription_rules: false, subscription_rule_format: "single_type_v1" },
+        { status: "ok", version: "old" },
+      ]) {
+        ec.state.health = health;
+        const before = ec.state.requests.length;
+        const result = await runScript(h, code);
+        assert.ok(result.error, "write refused for health " + JSON.stringify(health));
+        const since = ec.state.requests.slice(before);
+        assert.equal(since.filter((r) => r.method === "PATCH" || (r.method === "POST" && r.path.startsWith("/api/v1/subscriptions"))).length, 0, "refused write never patches or creates a subscription");
+        assert.equal(since.at(-1)?.path, "/healthz");
+        assert.deepEqual(ec.state.subscriptions[0].filter, original);
+      }
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("set_subscription_conditions rejects event rule subscriptions without writing", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  const rules = [{ type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }];
+  ec.state.subscriptions.push({ id: "sub-rules", consumer_id: "consumer-1", source_id: "src-1", enabled: true, filter: { rules, exclude_actors: ["bot"] }, scope_mode: "current" });
   try {
     await withSession(ec.url, async (h) => {
       const setTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
       const code = `
         const out = {};
-        try { await tools.${setTool}({ subscription_id: "sub-grouped", conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }); out.set = "unexpected"; } catch (error) { out.set = String(error); }
-        try { await tools.${setTool}({ subscription_id: "sub-grouped", conditions: [] }); out.clear = "unexpected"; } catch (error) { out.clear = String(error); }
+        try { await tools.${setTool}({ subscription_id: "sub-rules", conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }); out.set = "unexpected"; } catch (error) { out.set = String(error); }
+        try { await tools.${setTool}({ subscription_id: "sub-rules", conditions: [] }); out.clear = "unexpected"; } catch (error) { out.clear = String(error); }
         return out;
       `;
       const result = await runScript(h, code);
@@ -437,8 +503,8 @@ test("set_subscription_rules rejects subscriptions outside the current session w
       const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
       const code = `
         const out = {};
-        try { await tools.${rulesTool}({ subscription_id: "sub-other", rules: [{ types: ["github.pull_request.*"] }] }); out.other = "unexpected"; } catch (error) { out.other = String(error); }
-        try { await tools.${rulesTool}({ subscription_id: "sub-missing", rules: [{ types: ["github.pull_request.*"] }] }); out.missing = "unexpected"; } catch (error) { out.missing = String(error); }
+        try { await tools.${rulesTool}({ subscription_id: "sub-other", rules: [{ type: "github.pull_request.*" }] }); out.other = "unexpected"; } catch (error) { out.other = String(error); }
+        try { await tools.${rulesTool}({ subscription_id: "sub-missing", rules: [{ type: "github.pull_request.*" }] }); out.missing = "unexpected"; } catch (error) { out.missing = String(error); }
         return out;
       `;
       const result = await runScript(h, code);

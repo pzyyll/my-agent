@@ -136,6 +136,13 @@ export default defineFacet((host) => {
       if (filter === null || typeof filter !== "object" || Array.isArray(filter)) throw invalid("args", "filter must be an object");
       return filter as Record<string, unknown>;
     };
+    const ruleShape = (rule: unknown): boolean => {
+      if (!rule || typeof rule !== "object" || Array.isArray(rule)) return false;
+      const record = rule as Record<string, unknown>;
+      if (Object.keys(record).some((key) => key !== "type" && key !== "conditions")) return false;
+      if (typeof record.type !== "string" || record.type.length === 0) return false;
+      return record.conditions === undefined || (Array.isArray(record.conditions) && record.conditions.length <= 16);
+    };
     return {
       listSources: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? ""),
       watchGithubRepository: async (args, ctx) => {
@@ -158,14 +165,15 @@ export default defineFacet((host) => {
       setSubscriptionConditions: async ({ subscription_id, conditions }, ctx) => {
         if (!Array.isArray(conditions)) throw invalid("args", "conditions must be an explicit array; pass [] to clear");
         const { client, existing } = await ownedSubscription(ctx, subscription_id);
-        if (Object.prototype.hasOwnProperty.call(existing, "rules")) throw invalid("args", "subscription uses grouped rules; use set_subscription_rules");
+        if (Object.prototype.hasOwnProperty.call(existing, "rules")) throw invalid("args", "subscription uses event rules; use set_subscription_rules");
         delete existing.conditions;
         const filter = conditions.length > 0 ? { ...existing, conditions } : existing;
         return client.patchSubscription(subscription_id, { filter });
       },
       setSubscriptionRules: async ({ subscription_id, rules }, ctx) => {
-        if (!Array.isArray(rules)) throw invalid("args", "rules must be an explicit array; pass 1-16 rule groups");
-        if (rules.length === 0) throw invalid("args", "rules must contain at least one rule group");
+        if (!Array.isArray(rules)) throw invalid("args", "rules must be an explicit array; pass 1-64 event rules");
+        if (rules.length === 0 || rules.length > 64) throw invalid("args", "rules must contain 1-64 event rules");
+        if (!rules.every(ruleShape)) throw invalid("args", "each event rule needs a non-empty type and optional conditions array");
         const { client, existing } = await ownedSubscription(ctx, subscription_id);
         delete existing.types;
         delete existing.conditions;

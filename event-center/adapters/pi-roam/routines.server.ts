@@ -40,8 +40,7 @@ const SAFE_ERROR_CODES = new Set(["inbox_write_failed", "retry_later", "session_
 const REPOSITORY_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const REPOSITORY_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 /** Bounds of the stored filter contract; malformed or oversized upstream filter data is dropped, never shown. */
-const MAX_RULE_GROUPS = 16;
-const MAX_RULE_TYPES = 64;
+const MAX_RULES = 64;
 const MAX_TYPE_LENGTH = 256;
 const MAX_CONDITIONS = 16;
 const MAX_CONDITION_VALUES = 32;
@@ -230,23 +229,15 @@ function safeConditions(raw: unknown): RoutineCondition[] {
   return conditions;
 }
 
-function safeRuleTypes(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const types: string[] = [];
-  for (const item of raw) {
-    if (types.length >= MAX_RULE_TYPES) break;
-    if (typeof item === "string" && item.length >= 1 && [...item].length <= MAX_TYPE_LENGTH) types.push(item);
-  }
-  return types;
-}
-
 function safeRules(raw: unknown): RoutineRule[] {
   if (!Array.isArray(raw)) return [];
   const rules: RoutineRule[] = [];
   for (const item of raw) {
-    if (rules.length >= MAX_RULE_GROUPS) break;
-    const record = recordOf(item) ?? {};
-    rules.push({ types: safeRuleTypes(record.types), conditions: safeConditions(record.conditions) });
+    if (rules.length >= MAX_RULES) break;
+    const record = recordOf(item);
+    const type = record && typeof record.type === "string" && record.type.length >= 1 && [...record.type].length <= MAX_TYPE_LENGTH ? record.type : "";
+    // Each entry keeps its slot, so malformed or retired multi-type rules stay visible as invalid instead of widening.
+    rules.push({ type, conditions: safeConditions(record?.conditions) });
   }
   return rules;
 }
@@ -330,6 +321,11 @@ function routineOf(
     conditions?: unknown;
     rules?: unknown;
   };
+  const rules = safeRules(filter.rules);
+  // A stored rules filter that is empty or malformed fails closed on the server; show an invalid rule row rather than all events.
+  if (Object.prototype.hasOwnProperty.call(filter, "rules") && filter.rules !== undefined && rules.length === 0) {
+    rules.push({ type: "", conditions: [] });
+  }
   return {
     subscriptionId: subscription.id,
     sourceId: subscription.source_id,
@@ -342,7 +338,7 @@ function routineOf(
     consumerStatus,
     types: [...(filter.types ?? [])],
     conditions: safeConditions(filter.conditions),
-    rules: safeRules(filter.rules),
+    rules,
     excludeActors: [...(filter.exclude_actors ?? [])],
     scopeMode: subscription.scope_mode,
     ...(kind === "watcher" && intervalSeconds !== undefined ? { intervalSeconds } : {}),

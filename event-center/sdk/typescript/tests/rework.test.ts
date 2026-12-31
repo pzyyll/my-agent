@@ -464,10 +464,11 @@ describe("Event Center rework", () => {
     expect(createdResult.id).toBe("sub-new");
   });
 
-  test("watch_github_repository accepts an explicit filter without changing GitHub registration defaults or rewriting subscriptions", async () => {
+  test("watch_github_repository accepts an explicit single-type rules filter without changing GitHub registration defaults or rewriting subscriptions", async () => {
     const rules = [
-      { types: ["github.issue.opened", "github.pull_request.*"] },
-      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+      { type: "github.issue.opened" },
+      { type: "github.pull_request.*" },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
     ];
     const explicitFilter = { rules, exclude_actors: ["blocked"] };
     const source = { id: "src-rules", provider: "github", kind: "webhook", external_id: "acme/rules", status: "active", metadata: {} };
@@ -518,10 +519,12 @@ describe("Event Center rework", () => {
     expect(created.at(-1)).toEqual({});
   });
 
-  test("events_subscribe preserves grouped rules, reuses equivalent rules, and reports differences without rewriting", async () => {
+  test("events_subscribe preserves single-type rules, reuses equivalent rules including duplicate types and typed conditions, and reports differences without rewriting", async () => {
     const rules = [
-      { types: ["github.issue.opened", "github.pull_request.*"] },
-      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "timed_out"] }] },
+      { type: "github.issue.opened" },
+      { type: "github.pull_request.*" },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "timed_out"] }] },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["startup_failure"] }, { field: "attempt", operator: "in", values: [1, "1", true, "true"] }] },
     ];
     const filter = { rules, exclude_actors: ["blocked"] };
     const created: any[] = [];
@@ -537,23 +540,40 @@ describe("Event Center rework", () => {
     expect(result.id).toBe("sub-rules");
 
     const reordered = { rules: [
-      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["timed_out", "failure"] }] },
-      { types: ["github.pull_request.*", "github.issue.opened"] },
+      { type: "github.workflow_run.completed", conditions: [{ field: "attempt", operator: "in", values: ["true", true, "1", 1] }, { field: "conclusion", operator: "in", values: ["startup_failure"] }] },
+      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["timed_out", "failure"] }] },
+      { type: "github.pull_request.*", conditions: [] },
+      { type: "github.issue.opened" },
     ], exclude_actors: ["blocked"] };
-    const narrowedCondition = { ...rules[1], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] };
+    const duplicateRules = { ...filter, rules: [...rules, { type: "github.issue.opened" }] };
+    const narrowedCondition = { ...rules[2], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] };
+    const narrowedType = { ...rules[3], conditions: [{ field: "attempt", operator: "in", values: [1, "1", true] }] };
     const reuseCases: Array<{ existing: any; requested: any; reuse: boolean }> = [
       { existing: filter, requested: reordered, reuse: true },
+      { existing: filter, requested: duplicateRules, reuse: true },
       { existing: { rules, exclude_actors: ["blocked", "dependabot[bot]"] }, requested: filter, reuse: false },
       { existing: filter, requested: { rules }, reuse: false },
       { existing: filter, requested: { rules, exclude_actors: ["blocked", "blocked"] }, reuse: true },
       { existing: { rules, exclude_actors: ["blocked", "alice"] }, requested: { rules, exclude_actors: ["alice", "blocked"] }, reuse: true },
       { existing: { rules, exclude_actors: ["blocked", "alice"] }, requested: filter, reuse: false },
       { existing: filter, requested: { rules, exclude_actors: ["blocked", "other"] }, reuse: false },
-      { existing: filter, requested: { rules: [...rules, { types: ["github.release.published"] }], exclude_actors: ["blocked"] }, reuse: false },
-      { existing: filter, requested: { rules: [rules[0], narrowedCondition], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: filter, requested: { rules: [...rules, { type: "github.release.published" }], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: filter, requested: { rules: [...rules, { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["cancelled"] }] }], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: filter, requested: { rules: [rules[0], rules[1], rules[3], narrowedCondition], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: filter, requested: { rules: [rules[0], rules[1], rules[2], narrowedType], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: { rules: [{ type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: [1] }] }] }, requested: { rules: [{ type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["1"] }] }] }, reuse: false },
+      { existing: { rules: [{ type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: [true] }] }] }, requested: { rules: [{ type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["true"] }] }] }, reuse: false },
       { existing: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] }, requested: filter, reuse: false },
       { existing: filter, requested: { types: ["github.issue.opened"], exclude_actors: ["blocked"] }, reuse: false },
-      { existing: { types: ["github.pull_request.*"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }, requested: { rules: [{ types: ["github.pull_request.*"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }] }, reuse: false },
+      { existing: { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }, requested: { rules: [{ type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }] }, reuse: false },
+      { existing: filter, requested: { rules: [{ type: "github.issue.opened" }, { types: ["github.pull_request.*"] }, rules[2], rules[3]], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: { rules: [{ types: ["github.issue.opened"] }] }, requested: { rules: [{ types: ["github.issue.opened"] }] }, reuse: false },
+      { existing: { rules: [{ types: ["github.issue.opened"] }] }, requested: { rules: [{ type: "github.issue.opened" }] }, reuse: false },
+      { existing: { rules: [{ type: "github.issue.opened" }] }, requested: { rules: [{ type: "github.issue.opened", extra: true }] }, reuse: false },
+      { existing: { rules: [{ type: "github.issue.opened" }] }, requested: { rules: [{ conditions: [] }] }, reuse: false },
+      { existing: { rules: [{ type: "github.issue.opened" }] }, requested: { rules: [{ type: "" }] }, reuse: false },
+      { existing: { rules: [{ type: "github.issue.opened" }] }, requested: { rules: [{ type: "github.issue.opened", conditions: [{ field: "conclusion", operator: "equals", values: ["failure"] }] }] }, reuse: false },
+      { existing: { rules: [{ type: "github.issue.opened" }] }, requested: { rules: [{ type: "github.issue.opened", conditions: [] }] }, reuse: true },
     ];
     for (const { existing, requested, reuse } of reuseCases) {
       const subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-1", enabled: true, filter: existing };
