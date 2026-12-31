@@ -163,6 +163,7 @@ export function Modal({
   title,
   description,
   wide,
+  flushBody,
   children,
 }: {
   open: boolean;
@@ -170,6 +171,7 @@ export function Modal({
   title: string;
   description?: string;
   wide?: boolean;
+  flushBody?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -177,7 +179,7 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Backdrop className="ec-dialog-backdrop" />
         <Dialog.Popup className={`ec-dialog-popup ${wide ? "ec-dialog-popup-wide" : ""}`}>
-          <div className="p-5 border-b border-[var(--color-border)] flex items-start justify-between gap-3">
+          <div className="p-5 border-b border-[var(--color-border)] flex items-start justify-between gap-3 shrink-0">
             <div>
               <Dialog.Title className="text-base font-bold">{title}</Dialog.Title>
               {description && (
@@ -190,7 +192,11 @@ export function Modal({
               <X className="w-4 h-4" aria-hidden="true" />
             </Dialog.Close>
           </div>
-          <div className="p-5 overflow-y-auto flex-1">{children}</div>
+          {flushBody ? (
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
+          ) : (
+            <div className="p-5 overflow-y-auto flex-1">{children}</div>
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

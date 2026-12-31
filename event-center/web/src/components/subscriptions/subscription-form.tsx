@@ -1,4 +1,5 @@
 import type { Consumer, Source, Subscription } from "@event-center/sdk/generated";
+import { Eye } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { splitCSV } from "../../lib/format.ts";
 import {
@@ -100,15 +101,17 @@ export function SubscriptionForm({
 
   if (!resolvedSource) {
     return (
-      <div className="space-y-3.5">
-        <div role="status" className="ec-card p-3 text-xs text-[var(--color-muted)]">
-          {editing ? "正在加载实际订阅的 Source…" : "正在加载 Source…"}
+      <div className="flex flex-col flex-1 min-h-0">
+        <div className="flex-1 overflow-y-auto p-5">
+          <div role="status" className="ec-card p-3 text-xs text-[var(--color-muted)]">
+            {editing ? "正在加载实际订阅的 Source…" : "正在加载 Source…"}
+          </div>
         </div>
-        <div className="flex justify-end gap-2">
+        <footer className="px-5 py-3.5 bg-[var(--color-base-200)] border-t border-[var(--color-border)] shrink-0 flex justify-end gap-2">
           <button type="button" className="ec-btn" onClick={onCancel}>
             取消
           </button>
-        </div>
+        </footer>
       </div>
     );
   }
@@ -252,48 +255,48 @@ export function SubscriptionForm({
   };
 
   return (
-    <form className="space-y-3.5" onSubmit={(e) => void handleSubmit(e)}>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="text-xs font-bold block mb-1" htmlFor="sub-con">
-            Consumer
-          </label>
-          <select
-            id="sub-con"
-            className="ec-select"
-            value={activeConsumerId}
-            disabled={editing}
-            onChange={(e) => setConsumerId(e.target.value)}
-          >
-            {consumers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+    <form className="flex flex-col flex-1 min-h-0" onSubmit={(e) => void handleSubmit(e)}>
+      <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="text-xs font-bold block mb-1.5" htmlFor="sub-con">
+              Consumer
+            </label>
+            <select
+              id="sub-con"
+              className="ec-select"
+              value={activeConsumerId}
+              disabled={editing}
+              onChange={(e) => setConsumerId(e.target.value)}
+            >
+              {consumers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-xs font-bold block mb-1.5" htmlFor="sub-src">
+              Source
+            </label>
+            <select
+              id="sub-src"
+              className="ec-select"
+              value={activeSourceId}
+              disabled={editing}
+              onChange={(e) => handleSourceChange(e.target.value)}
+            >
+              {sources.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.kind === "webhook" && s.provider === "github" ? `${s.name} (GitHub)` : s.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
-        <div>
-          <label className="text-xs font-bold block mb-1" htmlFor="sub-src">
-            Source
-          </label>
-          <select
-            id="sub-src"
-            className="ec-select"
-            value={activeSourceId}
-            disabled={editing}
-            onChange={(e) => handleSourceChange(e.target.value)}
-          >
-            {sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
 
-      {isGitHubWebhook ? (
-        <>
+        {isGitHubWebhook ? (
           <GitHubFilterEditor
             draft={githubDraft}
             onChange={handleDraftChange}
@@ -301,66 +304,78 @@ export function SubscriptionForm({
             upgradeConfirmed={upgradeConfirmed}
             onUpgradeChange={handleUpgradeChange}
           />
-          {onPreview && (
-            <div className="space-y-2">
-              <button
-                type="button"
-                className="ec-btn ec-btn-sm"
-                disabled={previewLoading || saving}
-                onClick={() => void handlePreview()}
-              >
-                {previewLoading ? "正在预览…" : "预览匹配"}
-              </button>
-              {(previewLoading || previewResult !== null || previewError !== null) && (
-                <SubscriptionPreviewPanel
-                  result={previewResult}
-                  loading={previewLoading}
-                  error={previewError}
-                  onDismissError={() => setPreviewError(null)}
-                />
-              )}
-            </div>
-          )}
-        </>
-      ) : (
+        ) : (
+          <div>
+            <label className="text-xs font-bold block mb-1.5" htmlFor="sub-types">
+              事件类型白名单（逗号分隔，留空匹配全部）
+            </label>
+            <input
+              id="sub-types"
+              className="ec-input font-mono-code text-xs"
+              value={genericTypesRaw}
+              onChange={(e) => {
+                setGenericTypesRaw(e.target.value);
+                setFormError(null);
+              }}
+            />
+          </div>
+        )}
+
         <div>
-          <label className="text-xs font-bold block mb-1" htmlFor="sub-types">
-            事件类型白名单（逗号分隔，留空匹配全部）
+          <label className="text-xs font-bold block mb-1.5" htmlFor="sub-ex">
+            排除作者（逗号分隔）
           </label>
           <input
-            id="sub-types"
+            id="sub-ex"
             className="ec-input font-mono-code text-xs"
-            value={genericTypesRaw}
-            onChange={(e) => {
-              setGenericTypesRaw(e.target.value);
-              setFormError(null);
-            }}
+            placeholder="dependabot[bot], renovate[bot]"
+            value={excludeRaw}
+            onChange={(e) => handleExcludeChange(e.target.value)}
           />
         </div>
-      )}
 
-      <div>
-        <label className="text-xs font-bold block mb-1" htmlFor="sub-ex">
-          排除作者（逗号分隔）
-        </label>
-        <input
-          id="sub-ex"
-          className="ec-input font-mono-code text-xs"
-          value={excludeRaw}
-          onChange={(e) => handleExcludeChange(e.target.value)}
-        />
+        {isGitHubWebhook && onPreview && (previewLoading || previewResult !== null || previewError !== null) && (
+          <SubscriptionPreviewPanel
+            result={previewResult}
+            loading={previewLoading}
+            error={previewError}
+            onDismissError={() => setPreviewError(null)}
+          />
+        )}
+
+        <ProblemAlert error={formError} onDismiss={() => setFormError(null)} />
       </div>
 
-      <ProblemAlert error={formError} onDismiss={() => setFormError(null)} />
-
-      <div className="flex justify-end gap-2 pt-2">
-        <button type="button" className="ec-btn" onClick={onCancel}>
-          取消
-        </button>
-        <button type="submit" className="ec-btn ec-btn-primary" disabled={saving}>
-          {editing ? "保存修改" : "创建订阅"}
-        </button>
-      </div>
+      <footer className="px-5 py-3.5 bg-[var(--color-base-200)] border-t border-[var(--color-border)] shrink-0 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {isGitHubWebhook && onPreview && (
+            <button
+              type="button"
+              className="ec-btn"
+              disabled={previewLoading || saving}
+              onClick={() => void handlePreview()}
+            >
+              <Eye className="w-4 h-4" aria-hidden="true" />
+              <span>{previewLoading ? "正在预览…" : "预览匹配"}</span>
+            </button>
+          )}
+          {isGitHubWebhook && (
+            <span aria-label="筛选摘要" className="text-xs font-semibold text-[var(--color-muted)] tabular-nums">
+              {githubDraft.mode === "all"
+                ? `将保存：全部事件${githubDraft.types[0] === "*" ? "（*）" : "（types: []）"}`
+                : `将保存 ${githubDraft.types.length} 条规则`}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 ml-auto">
+          <button type="button" className="ec-btn" onClick={onCancel}>
+            取消
+          </button>
+          <button type="submit" className="ec-btn ec-btn-primary" disabled={saving}>
+            {editing ? "保存修改" : "创建订阅"}
+          </button>
+        </div>
+      </footer>
     </form>
   );
 }

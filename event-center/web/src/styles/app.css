@@ -562,7 +562,8 @@ body {
   .ec-dialog-popup-wide {
     width: min(95vw, 44rem);
   }
-  .ec-check {
+  .ec-check,
+  .ec-radio {
     width: 1rem;
     height: 1rem;
     accent-color: var(--color-primary);

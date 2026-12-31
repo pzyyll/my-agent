@@ -260,13 +260,14 @@ export function SubscriptionsPage() {
         description={
           formTarget?.mode === "edit"
             ? "保存只更新筛选；旧作用域升级需要显式确认，且不会自动回放历史事件。"
-            : undefined
+            : "绑定 Consumer 与 Source，并按事件类型与动作过滤投递规则"
         }
         wide
+        flushBody
       >
         {formTarget?.mode === "edit" ? (
           editSourceQuery.isError ? (
-            <div className="space-y-3">
+            <div className="p-5 space-y-3">
               <ProblemAlert error={editSourceQuery.error} />
               <div className="flex justify-end gap-2">
                 <button type="button" className="ec-btn" onClick={() => setFormTarget(null)}>
@@ -275,8 +276,10 @@ export function SubscriptionsPage() {
               </div>
             </div>
           ) : !editSourceQuery.data?.source ? (
-            <div role="status" className="ec-card p-4 text-xs text-[var(--color-muted)]">
-              正在按 ID 加载实际订阅的 Source…
+            <div className="p-5">
+              <div role="status" className="ec-card p-4 text-xs text-[var(--color-muted)]">
+                正在按 ID 加载实际订阅的 Source…
+              </div>
             </div>
           ) : (
             <SubscriptionForm

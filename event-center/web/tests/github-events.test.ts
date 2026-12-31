@@ -471,6 +471,49 @@ describe("GitHub subscription editor UI", () => {
     expect(html).toContain('value="dependabot[bot]"');
     expect(html).toContain("保存修改");
   });
+
+  test("master-detail picker renders search input, all 13 categories with counts, and push action-less guidance", () => {
+    const html = renderToStaticMarkup(
+      createElement(GitHubFilterEditor, {
+        draft: defaultGitHubDraft(),
+        onChange: () => {},
+        scopeMode: "current",
+        upgradeConfirmed: false,
+        onUpgradeChange: () => {},
+      }),
+    );
+    expect(html).toContain('placeholder="筛选事件类型，如 pull_request"');
+    const tabMatches = html.match(/role="tab"/g) ?? [];
+    expect(tabMatches.length).toBe(13);
+    expect(html).toContain("1/17");
+    expect(html).toContain("全部");
+    expect(html).toContain("0/1");
+    expect(html).toContain("此事件类型无子动作（action）");
+    expect(html).toContain("已选 2 条规则");
+  });
+
+  test("sticky modal footer groups preview, rule summary, cancel and submit actions", () => {
+    const html = renderToStaticMarkup(
+      createElement(SubscriptionForm, {
+        mode: "create",
+        consumers: [consumer],
+        sources: [githubSource],
+        initialConsumerId: "con-1",
+        initialSourceId: "src-gh",
+        onCancel: () => {},
+        onSave: async () => {},
+        onPreview: async () => emptyPreview,
+      }),
+    );
+    const footerMatch = html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/);
+    expect(footerMatch).not.toBeNull();
+    const footer = footerMatch?.[1] ?? "";
+    expect(footer).toContain("预览匹配");
+    expect(footer).toContain("将保存 2 条规则");
+    expect(footer).toContain("取消");
+    expect(footer).toContain("创建订阅");
+    expect(html).toContain("GitHub (GitHub)");
+  });
 });
 
 describe("edit source resolution safeguards", () => {
