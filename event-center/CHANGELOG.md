@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.1.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.0.0...event-center-v1.1.0) (2026-12-31)
+
+
+### Features
+
+* **event-center:** add native Routines pane and verify against widget reference ([8c2b59f](https://github.com/pzyyll/my-agent/commit/8c2b59faed8604b935406032868770b4d1261e8a))
+* **event-center:** browse subscriptions across readable sessions ([8b43dc4](https://github.com/pzyyll/my-agent/commit/8b43dc4e9e79f477d95b2fefe4d5af953359adc3))
+* **event-center:** delete revoked API keys ([733040a](https://github.com/pzyyll/my-agent/commit/733040adfb7cdefcb794235ba392e26f15b0f679))
+* **event-center:** display version in auth layout header ([4057823](https://github.com/pzyyll/my-agent/commit/4057823b0719b9de695d4e2f2ffc4ba7315fc771))
+* **event-center:** edit and preview typed subscription conditions ([859d4de](https://github.com/pzyyll/my-agent/commit/859d4decb25c3bc780b92ef0387a489318773cf0))
+* **event-center:** expose authorized session routines and live stream health ([ee6476a](https://github.com/pzyyll/my-agent/commit/ee6476a95c198cb3363c69fd53a5dfb27ab6908f))
+* **event-center:** let sessions manage conditions on their own subscriptions ([16406c4](https://github.com/pzyyll/my-agent/commit/16406c4d959fb4af502807535a041c5d7f81b6e7))
+* **event-center:** match typed summary conditions in dispatch, preview and replay ([4a71977](https://github.com/pzyyll/my-agent/commit/4a71977b0751fd2edbc904daeadb6c9360b46dd2))
+* **event-center:** report consumer transport state transitions ([191a686](https://github.com/pzyyll/my-agent/commit/191a68645cf73250f096815fe1ec2859f2fd197c))
+* **event-center:** subscribe new GitHub watches to workflow conclusions ([a0769ba](https://github.com/pzyyll/my-agent/commit/a0769ba89fd8b74339d4d9fd9d6f8674d25e1740))
+
+
+### Bug Fixes
+
+* **event-center:** show deliveries:consume as a normal scope ([2f32c86](https://github.com/pzyyll/my-agent/commit/2f32c86c78cf4c38a10a07ae5598fa9af347df3c))
+* **event-center:** use icon-only theme toggle in app header ([023a482](https://github.com/pzyyll/my-agent/commit/023a4824fd2d9d0215e5b46161f6389b510feb49))
+
 ## [1.0.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.8.0...event-center-v1.0.0) (2026-12-31)
 
 
