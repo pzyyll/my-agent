@@ -83,3 +83,22 @@ func (s *Store) RevokeAPIKey(ctx context.Context, id uuid.UUID) error {
 	}
 	return nil
 }
+
+// DeleteRevokedAPIKey removes a revoked key. An active key returns ErrConflict.
+func (s *Store) DeleteRevokedAPIKey(ctx context.Context, id uuid.UUID) error {
+	rows, err := s.queries.DeleteRevokedAPIKey(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rows > 0 {
+		return nil
+	}
+	exists, err := s.queries.APIKeyExists(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("%w: api key", ErrNotFound)
+	}
+	return fmt.Errorf("%w: revoke the api key before deleting it", ErrConflict)
+}

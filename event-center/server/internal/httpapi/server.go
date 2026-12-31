@@ -206,4 +206,6 @@ func strPtr(v string) *string {
 
 func isNotFound(err error) bool { return errors.Is(err, store.ErrNotFound) }
 
+func isConflict(err error) bool { return errors.Is(err, store.ErrConflict) }
+
 func pathID(v gen.PathId) (uuid.UUID, error) { return uuid.UUID(v), nil }

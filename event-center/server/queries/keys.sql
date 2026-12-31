@@ -16,3 +16,6 @@ UPDATE api_keys SET revoked_at = now() WHERE id = sqlc.arg('id') AND revoked_at 
 
 -- name: APIKeyExists :one
 SELECT EXISTS(SELECT 1 FROM api_keys WHERE id = sqlc.arg('id'));
+
+-- name: DeleteRevokedAPIKey :execrows
+DELETE FROM api_keys WHERE id = sqlc.arg('id') AND revoked_at IS NOT NULL;

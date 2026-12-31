@@ -1,4 +1,4 @@
-import { createApiKey, listApiKeys, revokeApiKey } from "@event-center/sdk/generated";
+import { createApiKey, deleteApiKey, listApiKeys, revokeApiKey } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Plus } from "lucide-react";
 import { useState } from "react";
@@ -134,7 +134,7 @@ export function ApiKeysPage() {
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(ALL_SCOPES.filter((s) => s !== GLOBAL_CONSUME_SCOPE));
   const [createdKey, setCreatedKey] = useState<string | null>(null);
-  const [revokeId, setRevokeId] = useState<string | null>(null);
+  const [pendingKey, setPendingKey] = useState<{ id: string; action: "revoke" | "delete" } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [createError, setCreateError] = useState<unknown>(null);
 
@@ -175,6 +175,17 @@ export function ApiKeysPage() {
       unwrap(await revokeApiKey({ path: { id } }));
       await qc.invalidateQueries({ queryKey: ["api-keys"] });
       toast.push("API Key 已撤销", "warning");
+    } catch (err) {
+      setError(err);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setError(null);
+    try {
+      unwrap(await deleteApiKey({ path: { id } }));
+      await qc.invalidateQueries({ queryKey: ["api-keys"] });
+      toast.push("API Key 已删除", "warning");
     } catch (err) {
       setError(err);
     }
@@ -224,14 +235,25 @@ export function ApiKeysPage() {
                     <td data-label="最近使用" className="text-xs font-mono-code text-[var(--color-muted)]">{formatTime(k.last_used_at)}</td>
                     <td data-label="状态"><StatusBadge status={k.revoked ? "revoked" : "active"} /></td>
                     <td data-label="操作" className="text-right">
-                      <button
-                        type="button"
-                        className={`ec-btn ec-btn-sm ${k.revoked ? "" : "ec-btn-error"}`}
-                        disabled={k.revoked}
-                        onClick={() => setRevokeId(k.id)}
-                      >
-                        撤销
-                      </button>
+                      {k.revoked ? (
+                        <button
+                          type="button"
+                          className="ec-btn ec-btn-sm ec-btn-error"
+                          aria-label={`删除 ${k.name}`}
+                          onClick={() => setPendingKey({ id: k.id, action: "delete" })}
+                        >
+                          删除
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ec-btn ec-btn-sm ec-btn-error"
+                          aria-label={`撤销 ${k.name}`}
+                          onClick={() => setPendingKey({ id: k.id, action: "revoke" })}
+                        >
+                          撤销
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -261,14 +283,18 @@ export function ApiKeysPage() {
       </Modal>
 
       <ConfirmDialog
-        open={revokeId !== null}
-        onOpenChange={(open) => { if (!open) setRevokeId(null); }}
-        title="撤销 API Key"
-        message="撤销后该 API Key 将立即失效且不可恢复。确认继续吗？"
-        confirmLabel="确认撤销"
+        open={pendingKey !== null}
+        onOpenChange={(open) => { if (!open) setPendingKey(null); }}
+        title={pendingKey?.action === "delete" ? "删除 API Key" : "撤销 API Key"}
+        message={pendingKey?.action === "delete"
+          ? "删除后该 API Key 记录将从列表中移除，且不可恢复。确认继续吗？"
+          : "撤销后该 API Key 将立即失效。撤销后可以再将其完整删除。确认继续吗？"}
+        confirmLabel={pendingKey?.action === "delete" ? "确认删除" : "确认撤销"}
         destructive
         onConfirm={() => {
-          if (revokeId) void handleRevoke(revokeId);
+          if (!pendingKey) return;
+          if (pendingKey.action === "delete") void handleDelete(pendingKey.id);
+          else void handleRevoke(pendingKey.id);
         }}
       />
 

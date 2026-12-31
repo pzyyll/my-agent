@@ -612,6 +612,46 @@ func TestScopeOnlyKeyClaimsMultipleConsumers(t *testing.T) {
 	}
 }
 
+func TestDeleteRevokedAPIKey(t *testing.T) {
+	id, _ := issueAPIKey(t, "delete-me-"+uuid.NewString()[:8], "events:read")
+	resp, _ := call(t, http.MethodDelete, "/api/v1/keys/"+id+"/permanent", adminToken, nil, nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("delete active key = %d, want 409", resp.StatusCode)
+	}
+	resp, _ = call(t, http.MethodDelete, "/api/v1/keys/"+id, adminToken, nil, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("revoke key = %d, want 204", resp.StatusCode)
+	}
+	if !apiKeyListed(t, id) {
+		t.Fatal("revoked key disappeared from the list")
+	}
+	resp, _ = call(t, http.MethodDelete, "/api/v1/keys/"+id+"/permanent", adminToken, nil, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete revoked key = %d, want 204", resp.StatusCode)
+	}
+	if apiKeyListed(t, id) {
+		t.Fatal("deleted key is still listed")
+	}
+	resp, _ = call(t, http.MethodDelete, "/api/v1/keys/"+id+"/permanent", adminToken, nil, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("delete missing key = %d, want 404", resp.StatusCode)
+	}
+}
+
+func apiKeyListed(t *testing.T, id string) bool {
+	t.Helper()
+	resp, data := call(t, http.MethodGet, "/api/v1/keys?limit=100", adminToken, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list keys: %d", resp.StatusCode)
+	}
+	for _, item := range decode(t, data)["items"].([]any) {
+		if item.(map[string]any)["id"] == id {
+			return true
+		}
+	}
+	return false
+}
+
 func TestM4GitHubReleaseWatcher(t *testing.T) {
 	published := func(s string) *string { return &s }
 	ghReleases = []map[string]any{

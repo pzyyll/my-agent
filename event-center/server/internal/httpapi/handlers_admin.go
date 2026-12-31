@@ -86,6 +86,26 @@ func (s *Server) RevokeApiKey(ctx context.Context, req gen.RevokeApiKeyRequestOb
 	return gen.RevokeApiKey204Response{}, nil
 }
 
+// DeleteApiKey implements DELETE /api/v1/keys/{id}/permanent.
+func (s *Server) DeleteApiKey(ctx context.Context, req gen.DeleteApiKeyRequestObject) (gen.DeleteApiKeyResponseObject, error) {
+	id, err := pathID(req.Id)
+	if err != nil {
+		p := newProblem(404, "", "Not Found", "api key not found")
+		return gen.DeleteApiKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+	}
+	if err := s.store.DeleteRevokedAPIKey(ctx, id); err != nil {
+		if isNotFound(err) {
+			p := newProblem(404, "", "Not Found", "api key not found")
+			return gen.DeleteApiKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+		}
+		if isConflict(err) {
+			return gen.DeleteApiKey409ApplicationProblemPlusJSONResponse(newProblem(409, "conflict", "Conflict", "revoke the api key before deleting it")), nil
+		}
+		return nil, err
+	}
+	return gen.DeleteApiKey204Response{}, nil
+}
+
 // ListAuditLogs implements GET /api/v1/audit-logs.
 func (s *Server) ListAuditLogs(ctx context.Context, req gen.ListAuditLogsRequestObject) (gen.ListAuditLogsResponseObject, error) {
 	limit := 50

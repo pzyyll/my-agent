@@ -50,6 +50,18 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (tim
 	return created_at, err
 }
 
+const deleteRevokedAPIKey = `-- name: DeleteRevokedAPIKey :execrows
+DELETE FROM api_keys WHERE id = $1 AND revoked_at IS NOT NULL
+`
+
+func (q *Queries) DeleteRevokedAPIKey(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRevokedAPIKey, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findAPIKeyByHash = `-- name: FindAPIKeyByHash :one
 SELECT id, name, prefix, key_hash, scopes, revoked_at, created_at
 FROM api_keys

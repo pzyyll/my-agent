@@ -63,6 +63,27 @@ describe("scope-only API keys", () => {
     expect(html).toContain("任意启用中的 Consumer");
     expect(html).toContain("consumer_id");
     expect(html).toContain("关闭提示");
+    expect(html).toContain("撤销 automation-agent");
+    expect(html).not.toContain("删除 automation-agent");
+  });
+
+  test("shows delete only after an API key is revoked", () => {
+    const key: ApiKeySummary = {
+      id: "key-revoked",
+      name: "retired-agent",
+      prefix: "ec_live_rev",
+      scopes: ["events:read"],
+      revoked: true,
+      revoked_at: "2026-12-31T01:00:00Z",
+      created_at: "2026-12-31T00:00:00Z",
+      last_used_at: null,
+    };
+    const html = renderWithProviders(seededClient("api-keys", { items: [key] }), createElement(ApiKeysPage));
+
+    expect(html).toContain("retired-agent");
+    expect(html).toContain("删除 retired-agent");
+    expect(html).not.toContain("撤销 retired-agent");
+    expect(html).not.toContain("disabled");
   });
 
   test("warns when deliveries:consume is selected in the create form", () => {

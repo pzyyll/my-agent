@@ -39,7 +39,7 @@ The GitHub release watcher polls repositories and emits `github.release.publishe
 
 Create keys in **API Keys** or with `POST /api/v1/keys`. Supply a name and a nonempty list of scopes. Save the returned secret immediately. The server only shows it once.
 
-A key with `deliveries:consume` can access **any active consumer**. The consumer ID selects a queue. It is not an access restriction. Share a key only within one trust boundary. Deleting a consumer does not revoke any keys.
+A key with `deliveries:consume` can access **any active consumer**. The consumer ID selects a queue. It is not an access restriction. Share a key only within one trust boundary. Deleting a consumer does not revoke any keys. Revoke a key before deleting its record. `DELETE /api/v1/keys/{id}` revokes it, and `DELETE /api/v1/keys/{id}/permanent` removes a revoked key.
 
 - Send `consumer_id` in the query for `GET /api/v1/deliveries/stream`.
 - Send `consumer_id` in the JSON body for `POST /api/v1/deliveries/claim`.

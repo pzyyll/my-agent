@@ -46,7 +46,7 @@ A River periodic job deletes acknowledged deliveries older than `EVENT_CENTER_AC
 - Monitor `/readyz`, container health and the `event-center` logs (JSON lines with request id, method, path pattern, status and latency; no headers or bodies).
 - Alert on repeated `dead_letter` deliveries and on webhook 4xx/5xx responses.
 - Rotate a webhook signing secret with `POST /api/v1/sources/{id}/webhook/rotate-secret`, then update the external sender.
-- Revoke a leaked API key with `DELETE /api/v1/keys/{id}`; revocation is immediate.
+- Revoke a leaked API key with `DELETE /api/v1/keys/{id}`; revocation is immediate. Permanently remove a revoked key with `DELETE /api/v1/keys/{id}/permanent`. An active key returns 409.
 
 ## Application rate limits
 

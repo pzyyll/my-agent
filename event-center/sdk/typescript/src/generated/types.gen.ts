@@ -1716,6 +1716,37 @@ export type RevokeApiKeyResponses = {
 
 export type RevokeApiKeyResponse = RevokeApiKeyResponses[keyof RevokeApiKeyResponses];
 
+export type DeleteApiKeyData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/keys/{id}/permanent';
+};
+
+export type DeleteApiKeyErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+};
+
+export type DeleteApiKeyError = DeleteApiKeyErrors[keyof DeleteApiKeyErrors];
+
+export type DeleteApiKeyResponses = {
+    /**
+     * API key deleted
+     */
+    204: void;
+};
+
+export type DeleteApiKeyResponse = DeleteApiKeyResponses[keyof DeleteApiKeyResponses];
+
 export type ListSubscriptionsData = {
     body?: never;
     path?: never;
