@@ -34,13 +34,23 @@ function valuePlaceholder(kind: ConditionValueKind): string {
   }
 }
 
+export type ConditionEditorProps = {
+  conditions: readonly ConditionDraft[];
+  onChange: (conditions: ConditionDraft[]) => void;
+  heading?: string;
+  idPrefix?: string;
+  labelPrefix?: string;
+  testIdPrefix?: string;
+};
+
 export function ConditionEditor({
   conditions,
   onChange,
-}: {
-  conditions: readonly ConditionDraft[];
-  onChange: (conditions: ConditionDraft[]) => void;
-}) {
+  heading = "事件条件（可选，所有 Source 通用）",
+  idPrefix = "condition",
+  labelPrefix = "条件",
+  testIdPrefix = "condition",
+}: ConditionEditorProps) {
   const hasConclusion = conditions.some((condition) => condition.field.trim() === "conclusion");
   const canApplyFailure = canApplyFailureConditionShortcut(conditions);
   return (
@@ -50,7 +60,7 @@ export function ConditionEditor({
     >
       <div className="px-4 py-2.5 bg-[var(--color-base-200)] border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold">事件条件（可选，所有 Source 通用）</span>
+          <span className="text-xs font-bold">{heading}</span>
           <span className="ec-badge ec-badge-soft font-mono-code !bg-[var(--color-base-100)] tabular-nums">
             {conditions.length}/{MAX_CONDITIONS}
           </span>
@@ -59,6 +69,7 @@ export function ConditionEditor({
           <button
             type="button"
             className="ec-btn ec-btn-sm"
+            data-testid={`${testIdPrefix}-failure-shortcut`}
             disabled={!canApplyFailure}
             onClick={() => onChange(applyFailureConditionShortcut(conditions))}
           >
@@ -67,6 +78,7 @@ export function ConditionEditor({
           <button
             type="button"
             className="ec-btn ec-btn-sm"
+            data-testid={`${testIdPrefix}-add-condition`}
             disabled={conditions.length >= MAX_CONDITIONS}
             onClick={() => onChange(addConditionRow(conditions))}
           >
@@ -99,17 +111,18 @@ export function ConditionEditor({
           {conditions.map((condition, ci) => (
             <li
               key={ci}
+              data-testid={`${testIdPrefix}-condition-${ci}`}
               className="rounded border border-[var(--color-border)] bg-[var(--color-base-200)]/40 p-2.5 space-y-2"
             >
               <div className="flex flex-wrap items-end gap-2">
                 <div className="flex-1 min-w-[12rem]">
-                  <label className="text-[11px] font-bold block mb-1" htmlFor={`condition-field-${ci}`}>
+                  <label className="text-[11px] font-bold block mb-1" htmlFor={`${idPrefix}-field-${ci}`}>
                     字段（summary 顶层键）
                   </label>
                   <input
-                    id={`condition-field-${ci}`}
+                    id={`${idPrefix}-field-${ci}`}
                     className="ec-input font-mono-code text-xs"
-                    aria-label={`条件 ${ci + 1} 字段`}
+                    aria-label={`${labelPrefix} ${ci + 1} 字段`}
                     placeholder="conclusion"
                     value={condition.field}
                     onChange={(e) => onChange(updateConditionField(conditions, ci, e.target.value))}
@@ -119,7 +132,8 @@ export function ConditionEditor({
                 <button
                   type="button"
                   className="ec-btn ec-btn-ghost ec-btn-sm"
-                  aria-label={`删除条件 ${ci + 1}`}
+                  data-testid={`${testIdPrefix}-remove-condition-${ci}`}
+                  aria-label={`删除${labelPrefix} ${ci + 1}`}
                   onClick={() => onChange(removeConditionRow(conditions, ci))}
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -134,8 +148,9 @@ export function ConditionEditor({
                 {condition.values.map((value, vi) => (
                   <div key={vi} className="flex flex-wrap items-center gap-2">
                     <select
+                      id={`${idPrefix}-value-kind-${ci}-${vi}`}
                       className="ec-input !w-auto text-xs"
-                      aria-label={`条件 ${ci + 1} 值 ${vi + 1} 类型`}
+                      aria-label={`${labelPrefix} ${ci + 1} 值 ${vi + 1} 类型`}
                       value={value.kind}
                       onChange={(e) =>
                         onChange(updateConditionValueKind(conditions, ci, vi, e.target.value as ConditionValueKind))
@@ -149,8 +164,9 @@ export function ConditionEditor({
                       {value.kind === "invalid" ? <option value="invalid">不支持的值</option> : null}
                     </select>
                     <input
+                      id={`${idPrefix}-value-${ci}-${vi}`}
                       className="ec-input font-mono-code text-xs flex-1 min-w-[10rem]"
-                      aria-label={`条件 ${ci + 1} 值 ${vi + 1}`}
+                      aria-label={`${labelPrefix} ${ci + 1} 值 ${vi + 1}`}
                       placeholder={valuePlaceholder(value.kind)}
                       value={value.raw}
                       onChange={(e) => onChange(updateConditionValueRaw(conditions, ci, vi, e.target.value))}
@@ -158,7 +174,8 @@ export function ConditionEditor({
                     <button
                       type="button"
                       className="ec-btn ec-btn-ghost ec-btn-sm"
-                      aria-label={`移除条件 ${ci + 1} 的第 ${vi + 1} 个值`}
+                      data-testid={`${testIdPrefix}-remove-condition-value-${ci}-${vi}`}
+                      aria-label={`移除${labelPrefix} ${ci + 1} 的第 ${vi + 1} 个值`}
                       onClick={() => onChange(removeConditionValue(conditions, ci, vi))}
                     >
                       移除
@@ -168,6 +185,7 @@ export function ConditionEditor({
                 <button
                   type="button"
                   className="ec-btn ec-btn-sm"
+                  data-testid={`${testIdPrefix}-add-condition-value-${ci}`}
                   disabled={condition.values.length >= MAX_CONDITION_VALUES}
                   onClick={() => onChange(addConditionValue(conditions, ci))}
                 >

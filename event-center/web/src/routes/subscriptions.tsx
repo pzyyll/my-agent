@@ -13,6 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { SubscriptionFilterSummary } from "../components/subscriptions/subscription-filter-summary.tsx";
 import { SubscriptionForm, type SaveSubscriptionPayload } from "../components/subscriptions/subscription-form.tsx";
 import {
   ConfirmDialog,
@@ -24,6 +25,48 @@ import {
 } from "../components/ui/primitives.tsx";
 import { unwrap } from "../lib/api.ts";
 import type { PreviewRequestBody, SubscriptionPreview } from "../lib/github-event-selection.ts";
+import { assertSubscriptionRulesSupported, type HealthFetcher } from "../lib/subscription-rules.ts";
+
+type CreateSubscriptionPayload = Extract<SaveSubscriptionPayload, { kind: "create" }>;
+type PatchSubscriptionPayload = Extract<SaveSubscriptionPayload, { kind: "patch" }>;
+
+export type SubscriptionRouteDeps = {
+  fetchHealthz?: HealthFetcher;
+  createSubscription?: (input: { body: CreateSubscriptionPayload["body"] }) => Promise<unknown>;
+  patchSubscription?: (input: { path: { id: string }; body: PatchSubscriptionPayload["body"] }) => Promise<unknown>;
+  previewSubscription?: (input: { body: PreviewRequestBody }) => Promise<unknown>;
+};
+
+export async function submitSubscriptionSave(
+  payload: SaveSubscriptionPayload,
+  deps: SubscriptionRouteDeps = {},
+): Promise<void> {
+  await assertSubscriptionRulesSupported(payload.body.filter, deps.fetchHealthz);
+  if (payload.kind === "create") {
+    const result = deps.createSubscription
+      ? await deps.createSubscription({ body: payload.body })
+      : await createSubscription({ body: payload.body });
+    unwrap(result as { data?: unknown; error?: unknown; response?: Response });
+  } else {
+    const result = deps.patchSubscription
+      ? await deps.patchSubscription({ path: { id: payload.id }, body: payload.body })
+      : await patchSubscription({ path: { id: payload.id }, body: payload.body });
+    unwrap(result as { data?: unknown; error?: unknown; response?: Response });
+  }
+}
+
+export async function submitSubscriptionPreview(
+  body: PreviewRequestBody,
+  deps: SubscriptionRouteDeps = {},
+): Promise<SubscriptionPreview> {
+  await assertSubscriptionRulesSupported(body.filter, deps.fetchHealthz);
+  const result = deps.previewSubscription
+    ? await deps.previewSubscription({ body })
+    : await previewSubscription({ body });
+  return unwrap<SubscriptionPreview>(
+    result as { data?: SubscriptionPreview; error?: unknown; response?: Response },
+  );
+}
 
 export function SubscriptionsPage() {
   const qc = useQueryClient();
@@ -89,20 +132,15 @@ export function SubscriptionsPage() {
   };
 
   const handleSave = async (payload: SaveSubscriptionPayload) => {
-    if (payload.kind === "create") {
-      unwrap(await createSubscription({ body: payload.body }));
-      toast.push("订阅已创建", "success");
-    } else {
-      unwrap(await patchSubscription({ path: { id: payload.id }, body: payload.body }));
-      toast.push("订阅已更新", "success");
-    }
+    await submitSubscriptionSave(payload);
+    toast.push(payload.kind === "create" ? "订阅已创建" : "订阅已更新", "success");
     setFormTarget(null);
     await qc.invalidateQueries({ queryKey: ["subscriptions"] });
     await qc.invalidateQueries({ queryKey: ["overview"] });
   };
 
   const handlePreview = async (body: PreviewRequestBody): Promise<SubscriptionPreview> => {
-    return unwrap<SubscriptionPreview>(await previewSubscription({ body }));
+    return submitSubscriptionPreview(body);
   };
 
   const handleToggle = async (id: string, enabled: boolean) => {
@@ -175,7 +213,7 @@ export function SubscriptionsPage() {
               <tr>
                 <th>Consumer</th>
                 <th>Source</th>
-                <th>事件类型白名单</th>
+                <th>筛选规则</th>
                 <th>排除作者</th>
                 <th>启用</th>
                 <th className="text-right">操作</th>
@@ -191,24 +229,8 @@ export function SubscriptionsPage() {
                     <td data-label="Source" className="font-semibold text-xs">
                       {sourceMap.get(sub.source_id) ?? sub.source_id}
                     </td>
-                    <td data-label="事件类型">
-                      <div className="flex flex-wrap gap-1">
-                        {sub.scope_mode && sub.scope_mode !== "current" && (
-                          <span
-                            className="ec-badge ec-badge-outline-warning font-mono-code"
-                            title="旧版兼容作用域：仅精确匹配，通配符不生效"
-                          >
-                            {sub.scope_mode}
-                          </span>
-                        )}
-                        {sub.filter.types?.length ? (
-                          sub.filter.types.map((t) => (
-                            <span key={t} className="ec-badge ec-badge-soft font-mono-code">{t}</span>
-                          ))
-                        ) : (
-                          <span className="text-xs text-[var(--color-muted)]">全部类型</span>
-                        )}
-                      </div>
+                    <td data-label="筛选规则">
+                      <SubscriptionFilterSummary filter={sub.filter} scopeMode={sub.scope_mode} />
                     </td>
                     <td data-label="排除作者">
                       <div className="flex flex-wrap gap-1">

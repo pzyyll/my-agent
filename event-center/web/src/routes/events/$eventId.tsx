@@ -26,6 +26,7 @@ import {
 } from "../../components/events/event-replay.tsx";
 import { ProblemAlert, useToast } from "../../components/ui/primitives.tsx";
 import { unwrap } from "../../lib/api.ts";
+import { assertSubscriptionRulesSupported } from "../../lib/subscription-rules.ts";
 import { formatTime } from "../../lib/format.ts";
 import type { SubscriptionPreview } from "../../lib/github-event-selection.ts";
 import {
@@ -142,6 +143,7 @@ export function EventDetailPage() {
         eventId: ev.id,
         subscription: sub,
       });
+      await assertSubscriptionRulesSupported(body.filter);
       const result = unwrap<SubscriptionPreview>(await previewSubscription({ body }));
       if (seq === previewSeq.current) setPreviewResult(result);
     } catch (err) {

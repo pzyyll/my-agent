@@ -1,4 +1,5 @@
-import type { SubscriptionFilterLike, SubscriptionPreview } from "./github-event-selection.ts";
+import type { SubscriptionCondition } from "@event-center/sdk/generated";
+import type { SubscriptionFilterLike, SubscriptionPreview, SubscriptionRule } from "./github-event-selection.ts";
 import { ApiProblemError, errorMessage } from "./api.ts";
 
 // ---- Observed history presentation ----
@@ -168,7 +169,7 @@ export function pendingReplayConfirmForEvent<T extends { eventId: string }>(
 
 export type ReplayPreviewRequestBody = {
   source_id: string;
-  filter: { types?: string[]; exclude_actors?: string[] };
+  filter: { types?: string[]; exclude_actors?: string[]; conditions?: SubscriptionCondition[]; rules?: SubscriptionRule[] };
   subscription_id: string;
   event_id: string;
 };
@@ -184,6 +185,30 @@ export function buildReplayPreviewRequest(params: {
   }
   if (params.subscription.filter.exclude_actors !== undefined) {
     filter.exclude_actors = [...params.subscription.filter.exclude_actors];
+  }
+  const rawConditions = params.subscription.filter.conditions;
+  if (Array.isArray(rawConditions)) {
+    filter.conditions = (rawConditions as SubscriptionCondition[]).map((condition) => ({
+      ...condition,
+      values: Array.isArray(condition?.values) ? [...condition.values] : [],
+    }));
+  }
+  const rawRules = params.subscription.filter.rules;
+  if (Array.isArray(rawRules)) {
+    filter.rules = rawRules.map((entry) => {
+      if (typeof entry !== "object" || entry === null) return { types: [] };
+      const rule = entry as { types?: unknown; conditions?: unknown };
+      const copied: SubscriptionRule = {
+        types: Array.isArray(rule.types) ? [...(rule.types as string[])] : [],
+      };
+      if (Array.isArray(rule.conditions)) {
+        copied.conditions = (rule.conditions as SubscriptionCondition[]).map((condition) => ({
+          ...condition,
+          values: Array.isArray(condition?.values) ? [...condition.values] : [],
+        }));
+      }
+      return copied;
+    });
   }
   return {
     source_id: params.sourceId,

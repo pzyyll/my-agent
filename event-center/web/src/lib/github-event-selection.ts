@@ -1,4 +1,5 @@
-import type { SubscriptionCondition } from "@event-center/sdk/generated";
+import type { SubscriptionCondition, SubscriptionRule } from "@event-center/sdk/generated";
+export type { SubscriptionRule };
 
 export type GitHubScopeMode = "legacy_v1" | "legacy_v2" | "current";
 
@@ -6,6 +7,7 @@ export type SubscriptionFilterLike = {
   types?: string[];
   exclude_actors?: string[];
   conditions?: unknown;
+  rules?: unknown;
 };
 
 type ConditionValue = SubscriptionCondition["values"][number];
@@ -14,8 +16,11 @@ export type ConditionFilter = {
   types?: string[];
   exclude_actors?: string[];
   conditions?: SubscriptionCondition[];
+  rules?: SubscriptionRule[];
 };
 
+export const MAX_RULE_GROUPS = 16;
+export const MAX_RULE_TYPES = 64;
 export const MAX_CONDITIONS = 16;
 export const MAX_CONDITION_VALUES = 32;
 export const MAX_CONDITION_FIELD_LENGTH = 64;
@@ -33,10 +38,14 @@ export type ConditionDraft = {
   values: ConditionValueDraft[];
 };
 
-export type GitHubFilterDraft = {
-  mode: "all" | "selected";
+export type GitHubRuleDraft = {
   types: string[];
+  conditions: ConditionDraft[];
 };
+
+export type GitHubFilterDraft =
+  | { mode: "all" | "selected"; types: string[] }
+  | { mode: "rules"; types: string[]; rules: GitHubRuleDraft[] };
 
 export type PreviewRequestBody = {
   source_id: string;
@@ -224,10 +233,17 @@ function cleanTokens(types: readonly string[] | undefined): string[] {
   return types.map((t) => t.trim()).filter(Boolean);
 }
 
+export function hasSubscriptionRules(filter: SubscriptionFilterLike | null | undefined): boolean {
+  return filter != null && filter.rules !== undefined;
+}
+
 export function draftFromGitHubFilter(
   filter: SubscriptionFilterLike | null | undefined,
   scopeMode: GitHubScopeMode = "current",
 ): GitHubFilterDraft {
+  if (hasSubscriptionRules(filter)) {
+    return { mode: "rules", types: [], rules: draftFromSubscriptionRules(filter) };
+  }
   const types = cleanTokens(filter?.types);
   if (types.length === 0) return { mode: "all", types: [] };
   // In the current scope "*" is equivalent to all events. In legacy scopes "*" is an inert exact token.
@@ -237,7 +253,11 @@ export function draftFromGitHubFilter(
   return { mode: "selected", types };
 }
 
-export function setSelectionMode(draft: GitHubFilterDraft, mode: GitHubFilterDraft["mode"]): GitHubFilterDraft {
+export function setSelectionMode(
+  draft: GitHubFilterDraft,
+  mode: "all" | "selected",
+): GitHubFilterDraft {
+  if (draft.mode === "rules") return draft;
   if (draft.mode === mode) return draft;
   return { mode, types: [] };
 }
@@ -268,7 +288,12 @@ export function validateGitHubTypeToken(raw: string): string | null {
 
 export function serializeGitHubDraft(
   draft: GitHubFilterDraft,
-): { ok: true; types: string[] } | { ok: false; error: string } {
+): { ok: true; types: string[] } | { ok: true; rules: SubscriptionRule[] } | { ok: false; error: string } {
+  if (draft.mode === "rules") {
+    const serialized = serializeGitHubRules(draft.rules);
+    if (!serialized.ok) return serialized;
+    return { ok: true, rules: serialized.rules };
+  }
   if (draft.mode === "all") {
     return { ok: true, types: [...draft.types] };
   }
@@ -326,6 +351,93 @@ export function addCustomTypes(
     if (!next.includes(token)) next.push(token);
   }
   return { ok: true, draft: { mode: "selected", types: next } };
+}
+
+function toggleTokenInTypes(types: readonly string[], token: string): string[] {
+  if (types.includes(token)) return types.filter((t) => t !== token);
+  return [...types, token];
+}
+
+export function newRuleDraft(): GitHubRuleDraft {
+  return { types: [], conditions: [] };
+}
+
+export function addRuleGroup(rules: readonly GitHubRuleDraft[]): GitHubRuleDraft[] {
+  return [...rules, newRuleDraft()];
+}
+
+export function removeRuleGroup(rules: readonly GitHubRuleDraft[], index: number): GitHubRuleDraft[] {
+  return rules.filter((_, i) => i !== index);
+}
+
+export function updateRuleTypes(
+  rules: readonly GitHubRuleDraft[],
+  index: number,
+  types: readonly string[],
+): GitHubRuleDraft[] {
+  return rules.map((rule, i) => (i === index ? { ...rule, types: [...types] } : rule));
+}
+
+export function updateRuleConditions(
+  rules: readonly GitHubRuleDraft[],
+  index: number,
+  conditions: readonly ConditionDraft[],
+): GitHubRuleDraft[] {
+  return rules.map((rule, i) => (i === index ? { ...rule, conditions: [...conditions] } : rule));
+}
+
+export function toggleRuleExactType(
+  rules: readonly GitHubRuleDraft[],
+  index: number,
+  token: string,
+): GitHubRuleDraft[] {
+  const trimmed = token.trim();
+  if (!trimmed) return [...rules];
+  return rules.map((rule, i) =>
+    i === index ? { ...rule, types: toggleTokenInTypes(rule.types, trimmed) } : rule,
+  );
+}
+
+export function toggleRuleGroupWildcard(
+  rules: readonly GitHubRuleDraft[],
+  index: number,
+  event: string,
+): GitHubRuleDraft[] {
+  if (!isValidGroupWildcard(event)) return [...rules];
+  return toggleRuleExactType(rules, index, groupWildcardToken(event));
+}
+
+export function removeRuleType(
+  rules: readonly GitHubRuleDraft[],
+  index: number,
+  token: string,
+): GitHubRuleDraft[] {
+  return rules.map((rule, i) =>
+    i === index ? { ...rule, types: rule.types.filter((t) => t !== token) } : rule,
+  );
+}
+
+export function addCustomRuleTypes(
+  rules: readonly GitHubRuleDraft[],
+  index: number,
+  rawInput: string,
+): { ok: true; rules: GitHubRuleDraft[] } | { ok: false; error: string } {
+  const rule = rules[index];
+  if (!rule) return { ok: false, error: "找不到指定的规则分组" };
+  const tokens = rawInput
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return { ok: false, error: "请输入事件类型" };
+  for (const token of tokens) {
+    const error = validateGitHubTypeToken(token);
+    if (error) return { ok: false, error };
+  }
+  const next = [...rule.types];
+  for (const token of tokens) {
+    if (!next.includes(token)) next.push(token);
+  }
+  return { ok: true, rules: updateRuleTypes(rules, index, next) };
 }
 
 export function isCatalogToken(token: string): boolean {
@@ -425,6 +537,27 @@ export function draftFromSubscriptionConditions(filter: SubscriptionFilterLike |
       field: typeof record.field === "string" ? record.field : "",
       values: Array.isArray(record.values) ? record.values.map(valueDraftFromStored) : [],
     };
+  });
+}
+
+export function draftFromSubscriptionRules(
+  filter: SubscriptionFilterLike | null | undefined,
+): GitHubRuleDraft[] {
+  const raw = filter?.rules;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry) => {
+    if (typeof entry !== "object" || entry === null) return { types: [], conditions: [] };
+    const record = entry as { types?: unknown; conditions?: unknown };
+    const types = Array.isArray(record.types)
+      ? record.types.map((token) => (typeof token === "string" ? token : ""))
+      : [];
+    const conditions =
+      record.conditions === undefined
+        ? []
+        : Array.isArray(record.conditions)
+          ? draftFromSubscriptionConditions({ conditions: record.conditions })
+          : [{ field: "", values: [] }];
+    return { types, conditions };
   });
 }
 
@@ -561,19 +694,102 @@ export function serializeConditions(
   return { ok: true, conditions: serialized };
 }
 
+export function serializeGitHubRules(
+  rules: readonly GitHubRuleDraft[],
+): { ok: true; rules: SubscriptionRule[] } | { ok: false; error: string } {
+  if (rules.length < 1) {
+    return { ok: false, error: "分组规则至少需要 1 组；不会被保存为全量匹配" };
+  }
+  if (rules.length > MAX_RULE_GROUPS) {
+    return { ok: false, error: `最多允许 ${MAX_RULE_GROUPS} 组筛选规则` };
+  }
+  const serialized: SubscriptionRule[] = [];
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i]!;
+    const label = `第 ${i + 1} 组`;
+    if (rule.types.length < 1) {
+      return { ok: false, error: `${label}至少需要 1 个事件类型` };
+    }
+    if (rule.types.length > MAX_RULE_TYPES) {
+      return { ok: false, error: `${label}最多允许 ${MAX_RULE_TYPES} 个事件类型` };
+    }
+    const types: string[] = [];
+    for (const raw of rule.types) {
+      const token = typeof raw === "string" ? raw.trim() : "";
+      if (!token) return { ok: false, error: `${label}包含空的事件类型` };
+      const error = validateGitHubTypeToken(token);
+      if (error) return { ok: false, error: `${label}：${error}` };
+      types.push(token);
+    }
+    const conditions = serializeConditions(rule.conditions);
+    if (!conditions.ok) return { ok: false, error: `${label}：${conditions.error}` };
+    serialized.push({
+      types,
+      ...(conditions.conditions.length > 0 ? { conditions: conditions.conditions } : {}),
+    });
+  }
+  return { ok: true, rules: serialized };
+}
+
+export function serializeGenericRules(
+  rules: readonly GitHubRuleDraft[],
+): { ok: true; rules: SubscriptionRule[] } | { ok: false; error: string } {
+  if (rules.length < 1) {
+    return { ok: false, error: "分组规则至少需要 1 组；不会被保存为全量匹配" };
+  }
+  if (rules.length > MAX_RULE_GROUPS) {
+    return { ok: false, error: `最多允许 ${MAX_RULE_GROUPS} 组筛选规则` };
+  }
+  const serialized: SubscriptionRule[] = [];
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i]!;
+    const label = `第 ${i + 1} 组`;
+    if (rule.types.length < 1) {
+      return { ok: false, error: `${label}至少需要 1 个事件类型` };
+    }
+    if (rule.types.length > MAX_RULE_TYPES) {
+      return { ok: false, error: `${label}最多允许 ${MAX_RULE_TYPES} 个事件类型` };
+    }
+    const types: string[] = [];
+    for (const raw of rule.types) {
+      const token = typeof raw === "string" ? raw.trim() : "";
+      if (!token) return { ok: false, error: `${label}包含空的事件类型` };
+      types.push(token);
+    }
+    const conditions = serializeConditions(rule.conditions);
+    if (!conditions.ok) return { ok: false, error: `${label}：${conditions.error}` };
+    serialized.push({
+      types,
+      ...(conditions.conditions.length > 0 ? { conditions: conditions.conditions } : {}),
+    });
+  }
+  return { ok: true, rules: serialized };
+}
+
 function serializeFilter(
   draft: GitHubFilterDraft,
   excludeActors: readonly string[],
   conditions: readonly ConditionDraft[] = [],
-): {
-  ok: true;
-  filter: { types: string[]; exclude_actors?: string[]; conditions?: SubscriptionCondition[] };
-} | { ok: false; error: string } {
+): { ok: true; filter: ConditionFilter } | { ok: false; error: string } {
+  const actors = normalizeActors(excludeActors);
+  if (draft.mode === "rules") {
+    const serializedRules = serializeGitHubRules(draft.rules);
+    if (!serializedRules.ok) return serializedRules;
+    return {
+      ok: true,
+      filter: {
+        rules: serializedRules.rules,
+        ...(actors.length > 0 ? { exclude_actors: actors } : {}),
+      },
+    };
+  }
   const serialized = serializeGitHubDraft(draft);
   if (!serialized.ok) return serialized;
+  if (!("types" in serialized)) {
+    return { ok: false, error: "分组规则不能写成顶层事件类型" };
+  }
   const serializedConditions = serializeConditions(conditions);
   if (!serializedConditions.ok) return serializedConditions;
-  const actors = normalizeActors(excludeActors);
   return {
     ok: true,
     filter: {
@@ -588,10 +804,7 @@ export function buildGitHubFilter(
   draft: GitHubFilterDraft,
   excludeActors: readonly string[],
   conditions: readonly ConditionDraft[] = [],
-): {
-  ok: true;
-  filter: { types: string[]; exclude_actors?: string[]; conditions?: SubscriptionCondition[] };
-} | { ok: false; error: string } {
+): { ok: true; filter: ConditionFilter } | { ok: false; error: string } {
   return serializeFilter(draft, excludeActors, conditions);
 }
 
@@ -605,7 +818,7 @@ export function buildGitHubPatchBody(params: {
   | {
       ok: true;
       body: {
-        filter: { types: string[]; exclude_actors?: string[]; conditions?: SubscriptionCondition[] };
+        filter: ConditionFilter;
         upgrade_scope?: true;
       };
     }
@@ -644,6 +857,85 @@ export function buildGitHubPreviewRequest(params: {
       ...(upgrade ? { upgrade_scope: true as const } : {}),
     },
   };
+}
+
+function cloneConditionDrafts(conditions: readonly ConditionDraft[]): ConditionDraft[] {
+  return conditions.map((condition) => ({
+    field: condition.field,
+    values: condition.values.map((value) => ({ ...value })),
+  }));
+}
+
+export function convertDraftToRules(
+  draft: GitHubFilterDraft,
+  conditions: readonly ConditionDraft[],
+): { ok: true; draft: GitHubFilterDraft } | { ok: false; error: string } {
+  if (draft.mode === "rules") return { ok: true, draft };
+  if (draft.mode === "all") {
+    return {
+      ok: false,
+      error: "全部事件不能直接转换为分组规则；请先显式选择事件类型，避免把全部事件误当成某一组而放宽或收窄匹配。",
+    };
+  }
+  return {
+    ok: true,
+    draft: {
+      mode: "rules",
+      types: [],
+      rules: [{ types: [...draft.types], conditions: cloneConditionDrafts(conditions) }],
+    },
+  };
+}
+
+export function collapseRulesToSingleDraft(
+  rules: readonly GitHubRuleDraft[],
+): { ok: true; draft: GitHubFilterDraft; conditions: ConditionDraft[] } | { ok: false; error: string } {
+  if (rules.length === 0) {
+    return { ok: false, error: "分组规则至少需要 1 组，无法转换为统一规则" };
+  }
+  if (rules.length === 1) {
+    const only = rules[0]!;
+    return {
+      ok: true,
+      draft: { mode: "selected", types: [...only.types] },
+      conditions: cloneConditionDrafts(only.conditions),
+    };
+  }
+  const hasGroupConditions = rules.some((rule) => rule.conditions.length > 0);
+  if (hasGroupConditions) {
+    return {
+      ok: false,
+      error: "多个分组带有组内条件；转回统一规则会丢失组内条件并放宽匹配，已阻止。请保留分组规则，或先移除组内条件。",
+    };
+  }
+  const types: string[] = [];
+  for (const rule of rules) {
+    for (const token of rule.types) {
+      if (!types.includes(token)) types.push(token);
+    }
+  }
+  return { ok: true, draft: { mode: "selected", types }, conditions: [] };
+}
+
+function formatConditionValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+export function formatConditionSummary(condition: {
+  field?: unknown;
+  operator?: unknown;
+  values?: unknown;
+}): string {
+  const field = typeof condition.field === "string" ? condition.field : String(condition.field ?? "");
+  const operator = typeof condition.operator === "string" ? condition.operator : "in";
+  const values = Array.isArray(condition.values) ? condition.values.map(formatConditionValue) : [];
+  return `${field} ${operator} ${values.join(", ")}`;
 }
 
 export const CONDITION_PREVIEW_REASON_LABEL = "事件摘要字段不满足条件";

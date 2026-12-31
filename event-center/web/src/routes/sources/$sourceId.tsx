@@ -15,6 +15,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, Pause, Play, RefreshCw, RotateCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { SourceEventsHistory } from "../../components/events/event-history.tsx";
+import { SubscriptionFilterSummary } from "../../components/subscriptions/subscription-filter-summary.tsx";
 import {
   ConfirmDialog,
   CopyButton,
@@ -316,10 +317,8 @@ export function SourceDetailPage() {
                     <div key={sub.id} className="flex flex-wrap items-center justify-between gap-3 p-3 ec-card-soft text-xs">
                       <div>
                         <div className="font-mono-code font-bold">consumer: {sub.consumer_id}</div>
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {(sub.filter.types ?? []).map((t) => (
-                            <span key={t} className="ec-badge ec-badge-soft font-mono-code">{t}</span>
-                          ))}
+                        <div className="mt-1">
+                          <SubscriptionFilterSummary filter={sub.filter} scopeMode={sub.scope_mode} />
                         </div>
                       </div>
                       <span className={`ec-badge ${sub.enabled ? "ec-badge-success" : "ec-badge-soft"}`}>

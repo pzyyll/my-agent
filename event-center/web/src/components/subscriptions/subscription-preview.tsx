@@ -22,7 +22,7 @@ export function SubscriptionPreviewPanel({
   onDismissError?: () => void;
 }) {
   return (
-    <section aria-label="订阅预览" className="ec-card p-3 space-y-2">
+    <section aria-label="订阅预览" data-testid="subscription-preview" className="ec-card p-3 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-xs font-bold">匹配预览（样本）</h4>
         {loading && <span className="text-xs text-[var(--color-muted)]">正在预览…</span>}
@@ -41,7 +41,7 @@ export function SubscriptionPreviewPanel({
       {result && (
         <div className="space-y-2">
           <div className="text-xs font-bold">模拟匹配结果（非投递状态）</div>
-          <div className="text-xs font-bold">
+          <div className="text-xs font-bold" data-testid="preview-summary">
             样本数 {result.sample_size} · 命中 {result.matched_count}
           </div>
           {result.items.length === 0 ? (
@@ -53,6 +53,8 @@ export function SubscriptionPreviewPanel({
                 {result.items.map((item) => (
                   <li
                     key={item.event_id}
+                    data-testid="preview-item"
+                    data-matched={item.matched ? "true" : "false"}
                     className="rounded border border-[var(--color-border)] px-2 py-1.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center gap-2">

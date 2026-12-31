@@ -6,18 +6,26 @@ import {
   buildGitHubFilter,
   buildGitHubPatchBody,
   buildGitHubPreviewRequest,
+  collapseRulesToSingleDraft,
+  convertDraftToRules,
   defaultGitHubDraft,
   draftFromGitHubFilter,
   draftFromSubscriptionConditions,
+  draftFromSubscriptionRules,
+  hasSubscriptionRules,
   serializeConditions,
+  serializeGenericRules,
   type ConditionDraft,
   type GitHubFilterDraft,
+  type GitHubRuleDraft,
   type GitHubScopeMode,
   type PreviewRequestBody,
   type SubscriptionPreview,
+  type SubscriptionRule,
 } from "../../lib/github-event-selection.ts";
 import { ProblemAlert, Select } from "../ui/primitives.tsx";
 import { ConditionEditor } from "./condition-editor.tsx";
+import { GenericRuleGroupsEditor } from "./generic-rule-groups-editor.tsx";
 import { GitHubFilterEditor } from "./github-filter-editor.tsx";
 import { SubscriptionPreviewPanel } from "./subscription-preview.tsx";
 
@@ -25,19 +33,32 @@ export type SubscriptionFilterBody = {
   types?: string[];
   exclude_actors?: string[];
   conditions?: SubscriptionCondition[];
+  rules?: SubscriptionRule[];
 };
 
 export function buildSubscriptionFilterFromForm(params: {
   types: readonly string[];
   excludeActors: readonly string[];
   conditions?: readonly ConditionDraft[];
+  rules?: readonly GitHubRuleDraft[] | null;
 }):
   | { ok: true; filter: SubscriptionFilterBody }
   | { ok: false; error: string } {
+  const actors = params.excludeActors.map((actor) => actor.trim()).filter(Boolean);
+  if (params.rules !== undefined && params.rules !== null) {
+    const serializedRules = serializeGenericRules(params.rules);
+    if (!serializedRules.ok) return serializedRules;
+    return {
+      ok: true,
+      filter: {
+        rules: serializedRules.rules,
+        ...(actors.length > 0 ? { exclude_actors: actors } : {}),
+      },
+    };
+  }
   const serialized = serializeConditions(params.conditions ?? []);
   if (!serialized.ok) return serialized;
   const types = params.types.map((type) => type.trim()).filter(Boolean);
-  const actors = params.excludeActors.map((actor) => actor.trim()).filter(Boolean);
   return {
     ok: true,
     filter: {
@@ -141,7 +162,14 @@ export function SubscriptionForm({
     editing ? (subscription.filter.exclude_actors ?? []).join(", ") : "dependabot[bot]",
   );
   const [conditions, setConditions] = useState<ConditionDraft[]>(() =>
-    editing ? draftFromSubscriptionConditions(subscription.filter) : [],
+    editing && !hasSubscriptionRules(subscription.filter)
+      ? draftFromSubscriptionConditions(subscription.filter)
+      : [],
+  );
+  const [genericRules, setGenericRules] = useState<GitHubRuleDraft[] | null>(() =>
+    editing && hasSubscriptionRules(subscription.filter)
+      ? draftFromSubscriptionRules(subscription.filter)
+      : null,
   );
   const [formError, setFormError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -222,6 +250,44 @@ export function SubscriptionForm({
 
   const handleConditionsChange = (next: ConditionDraft[]) => {
     setConditions(next);
+    setFormError(null);
+    resetPreview();
+  };
+
+  const genericRulesMode = genericRules !== null;
+  const genericSingleTypes = splitCSV(genericTypesRaw);
+  const genericCollapse = genericRulesMode && genericRules ? collapseRulesToSingleDraft(genericRules) : null;
+  const canSwitchGenericToGrouped = !genericRulesMode && genericSingleTypes.length > 0;
+
+  const handleGenericTypesRawChange = (next: string) => {
+    setGenericTypesRaw(next);
+    setFormError(null);
+    resetPreview();
+  };
+
+  const handleGenericRulesChange = (next: GitHubRuleDraft[]) => {
+    setGenericRules(next);
+    setFormError(null);
+    resetPreview();
+  };
+
+  const handleSwitchGenericToGrouped = () => {
+    if (genericRulesMode || genericSingleTypes.length === 0) return;
+    const converted = convertDraftToRules({ mode: "selected", types: genericSingleTypes }, conditions);
+    if (!converted.ok || converted.draft.mode !== "rules") return;
+    setConditions([]);
+    setGenericRules(converted.draft.rules);
+    setFormError(null);
+    resetPreview();
+  };
+
+  const handleSwitchGenericToSingle = () => {
+    if (!genericRules) return;
+    const collapsed = collapseRulesToSingleDraft(genericRules);
+    if (!collapsed.ok) return;
+    setGenericTypesRaw(collapsed.draft.mode === "selected" ? collapsed.draft.types.join(", ") : "");
+    setConditions(collapsed.conditions);
+    setGenericRules(null);
     setFormError(null);
     resetPreview();
   };
@@ -307,6 +373,7 @@ export function SubscriptionForm({
         types: splitCSV(genericTypesRaw),
         excludeActors: exclude,
         conditions,
+        ...(genericRules !== null ? { rules: genericRules } : {}),
       });
       if (!built.ok) {
         setFormError(new Error(built.error));
@@ -385,21 +452,73 @@ export function SubscriptionForm({
             scopeMode={scopeMode}
             upgradeConfirmed={upgradeConfirmed}
             onUpgradeChange={handleUpgradeChange}
+            conditions={conditions}
+            onConditionsChange={handleConditionsChange}
           />
         ) : (
-          <div>
-            <label className="text-xs font-bold block mb-1.5" htmlFor="sub-types">
-              事件类型白名单（逗号分隔，留空匹配全部）
-            </label>
-            <input
-              id="sub-types"
-              className="ec-input font-mono-code text-xs"
-              value={genericTypesRaw}
-              onChange={(e) => {
-                setGenericTypesRaw(e.target.value);
-                setFormError(null);
-              }}
-            />
+          <div className="space-y-3">
+            <fieldset className="rounded-[var(--radius-box)] border border-[var(--color-border)] bg-[var(--color-base-100)] px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 m-0">
+              <legend className="sr-only">规则模式</legend>
+              <span className="text-xs font-bold text-[var(--color-muted)]" aria-hidden="true">
+                规则模式
+              </span>
+              <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                <input
+                  type="radio"
+                  name="generic-rule-mode"
+                  id="generic-rule-mode-single"
+                  className="ec-radio"
+                  value="single"
+                  checked={!genericRulesMode}
+                  disabled={genericRulesMode && genericCollapse !== null && !genericCollapse.ok}
+                  onChange={handleSwitchGenericToSingle}
+                />
+                <span>统一规则</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                <input
+                  type="radio"
+                  name="generic-rule-mode"
+                  id="generic-rule-mode-grouped"
+                  className="ec-radio"
+                  value="grouped"
+                  checked={genericRulesMode}
+                  disabled={!genericRulesMode && !canSwitchGenericToGrouped}
+                  onChange={handleSwitchGenericToGrouped}
+                />
+                <span>分组规则（组间 OR，组内条件 AND）</span>
+              </label>
+              {!genericRulesMode && !canSwitchGenericToGrouped && (
+                <p role="note" data-testid="generic-rules-from-all-blocked" className="text-xs m-0 basis-full text-[var(--color-muted)]">
+                  空类型匹配全部事件，不能直接切换为分组规则；请先填写至少一个事件类型。
+                </p>
+              )}
+              {genericRulesMode && genericCollapse && !genericCollapse.ok && (
+                <p
+                  role="note"
+                  data-testid="generic-rule-collapse-blocked"
+                  className="text-xs m-0 basis-full"
+                  style={{ color: "light-dark(var(--color-warning-content), var(--color-warning))" }}
+                >
+                  {genericCollapse.error}
+                </p>
+              )}
+            </fieldset>
+            {genericRulesMode && genericRules ? (
+              <GenericRuleGroupsEditor rules={genericRules} onChange={handleGenericRulesChange} />
+            ) : (
+              <div>
+                <label className="text-xs font-bold block mb-1.5" htmlFor="sub-types">
+                  事件类型白名单（逗号分隔，留空匹配全部）
+                </label>
+                <input
+                  id="sub-types"
+                  className="ec-input font-mono-code text-xs"
+                  value={genericTypesRaw}
+                  onChange={(e) => handleGenericTypesRawChange(e.target.value)}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -416,7 +535,9 @@ export function SubscriptionForm({
           />
         </div>
 
-        <ConditionEditor conditions={conditions} onChange={handleConditionsChange} />
+        {!((isGitHubWebhook && githubDraft.mode === "rules") || (!isGitHubWebhook && genericRulesMode)) && (
+          <ConditionEditor conditions={conditions} onChange={handleConditionsChange} />
+        )}
 
         {isGitHubWebhook && onPreview && (previewLoading || previewResult !== null || previewError !== null) && (
           <SubscriptionPreviewPanel
@@ -436,6 +557,7 @@ export function SubscriptionForm({
             <button
               type="button"
               className="ec-btn"
+              data-testid="preview-subscription"
               disabled={previewLoading || saving}
               onClick={() => void handlePreview()}
             >
@@ -444,18 +566,24 @@ export function SubscriptionForm({
             </button>
           )}
           {isGitHubWebhook && (
-            <span aria-label="筛选摘要" className="text-xs font-semibold text-[var(--color-muted)] tabular-nums">
-              {githubDraft.mode === "all"
-                ? `将保存：全部事件${githubDraft.types[0] === "*" ? "（*）" : "（types: []）"}`
-                : `将保存 ${githubDraft.types.length} 条规则`}
+            <span
+              aria-label="筛选摘要"
+              data-testid="filter-summary"
+              className="text-xs font-semibold text-[var(--color-muted)] tabular-nums"
+            >
+              {githubDraft.mode === "rules"
+                ? `将保存 ${githubDraft.rules.length} 组分组规则`
+                : githubDraft.mode === "all"
+                  ? `将保存：全部事件${githubDraft.types[0] === "*" ? "（*）" : "（types: []）"}`
+                  : `将保存 ${githubDraft.types.length} 条规则`}
             </span>
           )}
         </div>
         <div className="flex items-center gap-2 ml-auto">
-          <button type="button" className="ec-btn" onClick={onCancel}>
+          <button type="button" className="ec-btn" data-testid="cancel-subscription" onClick={onCancel}>
             取消
           </button>
-          <button type="submit" className="ec-btn ec-btn-primary" disabled={saving}>
+          <button type="submit" className="ec-btn ec-btn-primary" data-testid="save-subscription" disabled={saving}>
             {editing ? "保存修改" : "创建订阅"}
           </button>
         </div>
