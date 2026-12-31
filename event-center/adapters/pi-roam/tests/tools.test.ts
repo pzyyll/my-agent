@@ -132,10 +132,19 @@ async function withSession(ecUrl: string, fn: (h: any, t: any) => Promise<void>)
 
 async function startConditionServer() {
   const state = {
-    consumers: [] as any[], subscriptions: [] as any[], sources: [] as any[],
-    requests: [] as { method: string; path: string; body: any }[], seq: 0,
+    consumers: [] as any[], subscriptions: [] as any[], sources: [] as any[], events: [] as any[],
+    requests: [] as { method: string; path: string; query: string; auth: string | undefined; body: any }[], seq: 0,
     health: { status: "ok", version: "test", subscription_rules: true, subscription_rule_format: "single_type_v1" } as any,
   };
+  const page = <T>(items: T[], url: URL): { items: T[]; next_cursor?: string } => {
+    const rawLimit = Number(url.searchParams.get("limit") ?? "50");
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.trunc(rawLimit))) : 50;
+    const rawCursor = url.searchParams.get("cursor");
+    const start = rawCursor ? Number(rawCursor) : 0;
+    const slice = items.slice(start, start + limit);
+    return start + limit < items.length ? { items: slice, next_cursor: String(start + limit) } : { items: slice };
+  };
+  const now = "2026-12-31T08:00:00Z";
   const server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://127.0.0.1");
     const send = (status: number, value: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
@@ -146,16 +155,20 @@ async function startConditionServer() {
       return;
     }
     const b = await body(req);
-    state.requests.push({ method: req.method ?? "GET", path: u.pathname, body: b });
+    state.requests.push({ method: req.method ?? "GET", path: u.pathname, query: u.search, auth: req.headers.authorization, body: b });
     if (req.method === "GET" && u.pathname === "/healthz") return send(200, state.health);
     if (req.method === "POST" && u.pathname === "/api/v1/sources") {
       if (state.sources.some((x) => x.source.kind === b.kind && x.source.provider === b.provider && x.source.external_id === b.external_id)) return send(409, { title: "Conflict" });
-      const source = { id: `src-${++state.seq}`, name: b.name, kind: b.kind, provider: b.provider, external_id: b.external_id, status: "active", metadata: {} };
+      const source = { id: `src-${++state.seq}`, name: b.name, kind: b.kind, provider: b.provider, external_id: b.external_id, status: "active", metadata: {}, created_at: now, updated_at: now };
       const row = { source, webhook: { source_id: source.id, url: `https://events.test/hooks/${source.id}`, verification_type: "hmac_sha256" }, webhook_secret: "once_secret" };
       state.sources.push(row);
       return send(201, row);
     }
-    if (req.method === "GET" && u.pathname === "/api/v1/sources") return send(200, { items: state.sources });
+    if (req.method === "GET" && u.pathname === "/api/v1/sources") return send(200, page(state.sources.map(({ source, webhook }) => ({ source, webhook })), u));
+    if (req.method === "GET" && u.pathname === "/api/v1/events") {
+      const source = u.searchParams.get("source_id"), type = u.searchParams.get("type");
+      return send(200, page(state.events.filter((e) => (!source || e.source_id === source) && (!type || e.type === type)), u));
+    }
     const sourceMatch = /^\/api\/v1\/sources\/([^/]+)$/.exec(u.pathname);
     if (sourceMatch) {
       const row = state.sources.find((x) => x.source.id === sourceMatch[1]);
@@ -176,11 +189,11 @@ async function startConditionServer() {
     }
     if (req.method === "GET" && u.pathname === "/api/v1/subscriptions") {
       const c = u.searchParams.get("consumer_id"), s = u.searchParams.get("source_id");
-      return send(200, { items: state.subscriptions.filter((x) => (!c || x.consumer_id === c) && (!s || x.source_id === s)) });
+      return send(200, page(state.subscriptions.filter((x) => (!c || x.consumer_id === c) && (!s || x.source_id === s)), u));
     }
     if (req.method === "POST" && u.pathname === "/api/v1/subscriptions") {
       if (state.subscriptions.some((x) => x.consumer_id === b.consumer_id && x.source_id === b.source_id)) return send(409, { title: "Conflict" });
-      const row = { id: `sub-${++state.seq}`, consumer_id: b.consumer_id, source_id: b.source_id, enabled: true, filter: b.filter ?? {}, scope_mode: b.source_id === "src-legacy" ? "legacy_v2" : "current" };
+      const row = { id: `sub-${++state.seq}`, consumer_id: b.consumer_id, source_id: b.source_id, enabled: true, filter: b.filter ?? {}, scope_mode: b.source_id === "src-legacy" ? "legacy_v2" : "current", created_at: now, updated_at: now };
       state.subscriptions.push(row);
       return send(201, row);
     }
@@ -194,6 +207,12 @@ async function startConditionServer() {
         if (b.enabled !== undefined) row.enabled = b.enabled;
         if (b.upgrade_scope === true) row.scope_mode = "current";
         return send(200, row);
+      }
+      if (req.method === "DELETE") {
+        state.subscriptions.splice(state.subscriptions.indexOf(row), 1);
+        res.writeHead(204);
+        res.end();
+        return;
       }
     }
     return send(404, { path: u.pathname });
@@ -537,6 +556,108 @@ test("watch_github_repository and subscribe reject non-object explicit filters w
       assert.equal(ec.state.subscriptions.length, 0);
       assert.equal(ec.state.consumers.length, 0);
       assert.equal(ec.state.requests.length, 0);
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("unsubscribe deletes only the calling session's subscription and refuses foreign or missing ids before DELETE", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  ec.state.consumers.push({ id: "consumer-other", name: "pi-roam-other-session", status: "active" });
+  ec.state.subscriptions.push({
+    id: "sub-other", consumer_id: "consumer-other", source_id: "src-1", enabled: true,
+    filter: { types: ["github.issue.opened"], exclude_actors: ["bot"] }, scope_mode: "current",
+    created_at: "2026-12-31T08:00:00Z", updated_at: "2026-12-31T08:00:00Z",
+  });
+  try {
+    await withSession(ec.url, async (h) => {
+      const subscribeTool = agentTool(EventCenterToolsKind.name, "subscribe");
+      const unsubscribeTool = agentTool(EventCenterToolsKind.name, "unsubscribe");
+      const code = `
+        const out = {};
+        try { await tools.${unsubscribeTool}({ subscription_id: "sub-other" }); out.foreign = "unexpected"; } catch (error) { out.foreign = String(error); }
+        try { await tools.${unsubscribeTool}({ subscription_id: "sub-missing" }); out.missing = "unexpected"; } catch (error) { out.missing = String(error); }
+        const own = await tools.${subscribeTool}({ source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+        out.ownId = own.id;
+        out.own = await tools.${unsubscribeTool}({ subscription_id: own.id });
+        return out;
+      `;
+      const result = await runScript(h, code);
+      assert.notEqual(result.foreign, "unexpected");
+      assert.notEqual(result.missing, "unexpected");
+      assert.deepEqual(result.own, { unsubscribed: result.ownId });
+      const deletes = ec.state.requests.filter((r) => r.method === "DELETE");
+      assert.equal(deletes.length, 1);
+      assert.equal(deletes[0]!.path, `/api/v1/subscriptions/${result.ownId}`);
+      assert.equal(deletes[0]!.auth, "Bearer ec_manage_test");
+      assert.deepEqual(ec.state.subscriptions.map((row) => row.id), ["sub-other"]);
+      assert.deepEqual(ec.state.subscriptions[0].filter, { types: ["github.issue.opened"], exclude_actors: ["bot"] });
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("list_sources, list_subscriptions and history return opt-in pages and follow next_cursor through query", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  const now = "2026-12-31T08:00:00Z";
+  for (const id of ["a", "b", "c"]) {
+    ec.state.sources.push({
+      source: { id: `src-${id}`, name: `Source ${id}`, kind: "webhook", provider: "generic", status: "active", metadata: {}, created_at: now, updated_at: now },
+      webhook: { source_id: `src-${id}`, url: `https://events.test/hooks/${id}`, verification_type: "hmac_sha256" },
+    });
+    ec.state.subscriptions.push({
+      id: `sub-${id}`, consumer_id: "consumer-other", source_id: `src-${id}`, enabled: true,
+      filter: { types: ["github.issue.opened"] }, scope_mode: "current", created_at: now, updated_at: now,
+    });
+    ec.state.events.push({
+      id: `evt-${id}`, source_id: `src-${id}`, external_id: `ext-${id}`, type: "github.issue.opened", subject: id,
+      payload: { number: 1 }, occurred_at: now, received_at: now, duplicate_count: 0,
+      cloudevent: { specversion: "1.0", id: `ce-${id}`, source: "https://events.test", type: "github.issue.opened", time: now, datacontenttype: "application/json", data: { number: 1 } },
+    });
+  }
+  try {
+    await withSession(ec.url, async (h) => {
+      const listSources = agentTool(EventCenterToolsKind.name, "list_sources");
+      const listSubscriptions = agentTool(EventCenterToolsKind.name, "list_subscriptions");
+      const history = agentTool(EventCenterToolsKind.name, "history");
+      const code = `
+        const follow = async (call) => {
+          const first = await call({ page: true, query: "limit=2" });
+          const second = await call({ page: true, query: "limit=2&cursor=" + encodeURIComponent(first.next_cursor) });
+          const omitted = await call({ query: "limit=2" });
+          const explicitFalse = await call({ page: false, query: "limit=2" });
+          const all = await call({});
+          return { first, second, omitted, explicitFalse, all };
+        };
+        try {
+          return {
+            sources: await follow((args) => tools.${listSources}(args)),
+            subscriptions: await follow((args) => tools.${listSubscriptions}(args)),
+            history: await follow((args) => tools.${history}(args)),
+          };
+        } catch (error) { return { error: String(error) }; }
+      `;
+      const result = await runScript(h, code);
+      assert.ok(!result.error, result.error);
+      const check = (group: any, ids: (items: any[]) => string[], expected: string[]) => {
+        assert.ok(group.first && !Array.isArray(group.first), "page: true returns a page object");
+        assert.deepEqual(ids(group.first.items), expected.slice(0, 2));
+        assert.equal(group.first.next_cursor, "2");
+        assert.ok(group.second && !Array.isArray(group.second), "the second page is a page object");
+        assert.deepEqual(ids(group.second.items), expected.slice(2));
+        assert.equal("next_cursor" in group.second, false);
+        for (const plain of [group.omitted, group.explicitFalse]) {
+          assert.ok(Array.isArray(plain), "omitted and false page modes return arrays");
+          assert.deepEqual(ids(plain), expected.slice(0, 2));
+        }
+        assert.ok(Array.isArray(group.all));
+        assert.deepEqual(ids(group.all), expected);
+      };
+      check(result.sources, (items) => items.map((item) => item.source.id), ["src-a", "src-b", "src-c"]);
+      check(result.subscriptions, (items) => items.map((item) => item.id), ["sub-a", "sub-b", "sub-c"]);
+      check(result.history, (items) => items.map((item) => item.id), ["evt-a", "evt-b", "evt-c"]);
+      assert.ok(ec.state.requests.every((request) => request.auth === "Bearer ec_manage_test"));
+      for (const endpoint of ["/api/v1/sources", "/api/v1/subscriptions", "/api/v1/events"]) {
+        assert.ok(ec.state.requests.some((request) => request.path === endpoint && request.query.includes("cursor=2")), endpoint + " follows the cursor through query");
+      }
     });
   } finally { ec.server.closeAllConnections(); ec.server.close(); }
 });

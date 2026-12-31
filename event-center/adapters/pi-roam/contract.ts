@@ -29,7 +29,7 @@ export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
   hostAddress: () => Server(),
   admission: obj({}),
   methods: {
-    listSources: method(obj({ query: opt(str()) }), unknown()),
+    listSources: method(obj({ query: opt(str()), page: opt(bool()) }), unknown()),
     watchGithubRepository: method(obj({
       repository: str({ min: 1 }),
       name: opt(str()),
@@ -46,14 +46,14 @@ export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
       consumer_id: opt(str()),
     }), unknown()),
     createWebhook: method(obj({ name: str({ min: 1 }), verification_type: opt(oneOf("hmac_sha256", "bearer")) }), unknown()),
-    listSubscriptions: method(obj({ query: opt(str()) }), unknown()),
+    listSubscriptions: method(obj({ query: opt(str()), page: opt(bool()) }), unknown()),
     subscribe: method(obj({ source_id: str(), filter: opt(unknown()) }), unknown()),
     setSubscriptionConditions: method(obj({ subscription_id: str(), conditions: arr(unknown()) }), unknown()),
     setSubscriptionRules: method(obj({ subscription_id: str(), rules: arr(unknown()) }), unknown()),
     unsubscribe: method(obj({ subscription_id: str() }), unknown()),
     pause: method(obj({ source_id: str() }), unknown()),
     resume: method(obj({ source_id: str() }), unknown()),
-    history: method(obj({ query: opt(str()) }), unknown()),
+    history: method(obj({ query: opt(str()), page: opt(bool()) }), unknown()),
   },
 });
 

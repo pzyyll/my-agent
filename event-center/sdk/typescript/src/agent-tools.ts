@@ -355,6 +355,8 @@ export function redactCreatedSource<T extends Record<string, unknown>>(created: 
 }
 
 export type AgentToolsOptions = { client: EventCenterClient; registerGitHubWebhook?: GitHubRegistrar; pending?: PendingRepair[]; consumerId?: string; authorize?: Authorize };
+export type AgentToolPage<T> = { items: T[]; next_cursor?: string };
+export type AgentToolListOptions = { page?: boolean };
 
 export function createAgentTools(options: AgentToolsOptions) {
   const { client } = options;
@@ -376,11 +378,22 @@ export function createAgentTools(options: AgentToolsOptions) {
     pending.push(repair);
     return repair;
   };
+  function listTool<T>(operation: "list_sources" | "list_subscriptions" | "history", load: (query: string) => Promise<{ items?: T[]; next_cursor?: string | null }>) {
+    function list(query?: string, options?: { page?: false }): Promise<T[]>;
+    function list(query: string, options: { page: true }): Promise<AgentToolPage<T>>;
+    function list(query: string, options: AgentToolListOptions): Promise<T[] | AgentToolPage<T>>;
+    async function list(query = "", options: AgentToolListOptions = {}) {
+      await authorize({ operation, repository: "*" });
+      const response = await load(query);
+      const items = response.items ?? [];
+      const { next_cursor } = response;
+      if (options.page !== true) return items;
+      return { items, ...(next_cursor ? { next_cursor } : {}) };
+    }
+    return list;
+  }
   return {
-    async events_list_sources(query = "") {
-      await authorize({ operation: "list_sources", repository: "*" });
-      return (await client.listSources(query)).items ?? [];
-    },
+    events_list_sources: listTool("list_sources", (query) => client.listSources(query)),
     async events_watch_github_repository(input: { repository: string; name?: string; register?: boolean; consumer_id?: string; registerEvents?: string[]; filter?: Record<string, unknown> }) {
       await authorize({ operation: "watch_github_repository", repository: input.repository });
       // Authorization for a GitHub write is checked before any source creation/lookup: a watch-only grant cannot
@@ -485,10 +498,7 @@ export function createAgentTools(options: AgentToolsOptions) {
       const created = await client.createSource({ name: input.name, kind: "webhook", provider: "generic", config: { verification_type: input.verification_type ?? "hmac_sha256" } });
       return redactCreatedSource(created);
     },
-    async events_list_subscriptions(query = "") {
-      await authorize({ operation: "list_subscriptions", repository: "*" });
-      return (await client.listSubscriptions(query)).items ?? [];
-    },
+    events_list_subscriptions: listTool("list_subscriptions", (query) => client.listSubscriptions(query)),
     async events_subscribe(input: Record<string, unknown>) {
       await authorize({ operation: "subscribe", repository: "*" });
       const explicitFilter = input.filter === undefined ? undefined : explicitFilterObject(input.filter);
@@ -513,10 +523,7 @@ export function createAgentTools(options: AgentToolsOptions) {
       await authorize({ operation: "resume", repository: "*" });
       return (await client.patchSource(sourceId, { status: "active" })).source;
     },
-    async events_history(query = "") {
-      await authorize({ operation: "history", repository: "*" });
-      return (await client.listEvents(query)).items ?? [];
-    },
+    events_history: listTool("history", (query) => client.listEvents(query)),
     pendingRepairs() { return pending.slice(); },
   };
 }

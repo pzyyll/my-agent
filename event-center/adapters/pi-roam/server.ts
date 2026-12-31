@@ -119,7 +119,7 @@ export default defineFacet((host) => {
       return { tools, client, consumerId: consumer.consumerId };
     };
     const ownedSubscription = async (ctx: Parameters<typeof settings.ensureConsumer>[0], subscription_id: string) => {
-      const { client, consumerId } = await sessionTools(ctx);
+      const { tools, client, consumerId } = await sessionTools(ctx);
       let current: any;
       try {
         current = await client.getSubscription(subscription_id);
@@ -129,7 +129,7 @@ export default defineFacet((host) => {
       }
       if (current?.consumer_id !== consumerId) throw invalid("args", "subscription not found for this session");
       const existing = current.filter && typeof current.filter === "object" && !Array.isArray(current.filter) ? { ...(current.filter as Record<string, unknown>) } : {};
-      return { client, existing };
+      return { tools, client, existing };
     };
     const filterObject = (filter: unknown): Record<string, unknown> | undefined => {
       if (filter === undefined) return undefined;
@@ -144,7 +144,7 @@ export default defineFacet((host) => {
       return record.conditions === undefined || (Array.isArray(record.conditions) && record.conditions.length <= 16);
     };
     return {
-      listSources: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? ""),
+      listSources: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? "", { page: page === true }),
       watchGithubRepository: async (args, ctx) => {
         const { filter, ...rest } = args;
         const explicitFilter = filterObject(filter);
@@ -156,7 +156,7 @@ export default defineFacet((host) => {
         return tools.events_watch_github_releases({ ...args, consumer_id: consumerId });
       },
       createWebhook: async (args, ctx) => (await sessionTools(ctx)).tools.events_create_webhook(args),
-      listSubscriptions: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_subscriptions(query ?? ""),
+      listSubscriptions: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_list_subscriptions(query ?? "", { page: page === true }),
       subscribe: async ({ source_id, filter }, ctx) => {
         const explicitFilter = filterObject(filter);
         const { tools, consumerId } = await sessionTools(ctx);
@@ -180,10 +180,13 @@ export default defineFacet((host) => {
         existing.rules = rules;
         return client.patchSubscription(subscription_id, { filter: existing });
       },
-      unsubscribe: async ({ subscription_id }, ctx) => (await sessionTools(ctx)).tools.events_unsubscribe(subscription_id),
+      unsubscribe: async ({ subscription_id }, ctx) => {
+        const { tools } = await ownedSubscription(ctx, subscription_id);
+        return tools.events_unsubscribe(subscription_id);
+      },
       pause: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_pause(source_id),
       resume: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_resume(source_id),
-      history: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_history(query ?? ""),
+      history: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_history(query ?? "", { page: page === true }),
     };
   }, { admit: admitWorker });
 

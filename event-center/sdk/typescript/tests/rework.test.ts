@@ -657,4 +657,79 @@ describe("Event Center rework", () => {
     expect(calls).not.toContain("github.register");
   });
 
+  test("list tools return opt-in pages with next_cursor, keep default arrays, and authorize every page call", async () => {
+    const calls: Array<{ method: string; query: string }> = [];
+    const client: any = {
+      async listSources(query: string) {
+        calls.push({ method: "listSources", query });
+        return query.includes("cursor=") ? { items: [{ source: { id: "src-2" } }] } : { items: [{ source: { id: "src-1" } }], next_cursor: "next-s" };
+      },
+      async listSubscriptions(query: string) {
+        calls.push({ method: "listSubscriptions", query });
+        return query.includes("cursor=") ? { items: [{ id: "sub-2" }] } : { items: [{ id: "sub-1" }], next_cursor: "next-sub" };
+      },
+      async listEvents(query: string) {
+        calls.push({ method: "listEvents", query });
+        return query.includes("cursor=") ? { items: [{ id: "evt-2" }] } : { items: [{ id: "evt-1" }], next_cursor: "next-evt" };
+      },
+    };
+    const authorized: string[] = [];
+    const tools = createAgentTools({ client, authorize: async (request) => { authorized.push(`${request.operation}:${request.repository}`); } });
+    const firstSources = await tools.events_list_sources("limit=1", { page: true });
+    const nextSources = await tools.events_list_sources("limit=1&cursor=next-s", { page: true });
+    expect(firstSources).toEqual({ items: [{ source: { id: "src-1" } }], next_cursor: "next-s" });
+    expect(nextSources).toEqual({ items: [{ source: { id: "src-2" } }] });
+    expect("next_cursor" in (nextSources as any)).toBe(false);
+    expect(await tools.events_list_sources("limit=1")).toEqual([{ source: { id: "src-1" } }]);
+    expect(await tools.events_list_sources("limit=1", { page: false })).toEqual([{ source: { id: "src-1" } }]);
+
+    const firstSubscriptions = await tools.events_list_subscriptions("limit=1", { page: true });
+    const nextSubscriptions = await tools.events_list_subscriptions("limit=1&cursor=next-sub", { page: true });
+    expect(firstSubscriptions).toEqual({ items: [{ id: "sub-1" }], next_cursor: "next-sub" });
+    expect(nextSubscriptions).toEqual({ items: [{ id: "sub-2" }] });
+    expect("next_cursor" in (nextSubscriptions as any)).toBe(false);
+    expect(await tools.events_list_subscriptions("limit=1")).toEqual([{ id: "sub-1" }]);
+    expect(await tools.events_list_subscriptions("limit=1", { page: false })).toEqual([{ id: "sub-1" }]);
+
+    const firstHistory = await tools.events_history("limit=1", { page: true });
+    const nextHistory = await tools.events_history("limit=1&cursor=next-evt", { page: true });
+    expect(firstHistory).toEqual({ items: [{ id: "evt-1" }], next_cursor: "next-evt" });
+    expect(nextHistory).toEqual({ items: [{ id: "evt-2" }] });
+    expect("next_cursor" in (nextHistory as any)).toBe(false);
+    expect(await tools.events_history("limit=1")).toEqual([{ id: "evt-1" }]);
+    expect(await tools.events_history("limit=1", { page: false })).toEqual([{ id: "evt-1" }]);
+
+    expect(calls).toEqual([
+      { method: "listSources", query: "limit=1" },
+      { method: "listSources", query: "limit=1&cursor=next-s" },
+      { method: "listSources", query: "limit=1" },
+      { method: "listSources", query: "limit=1" },
+      { method: "listSubscriptions", query: "limit=1" },
+      { method: "listSubscriptions", query: "limit=1&cursor=next-sub" },
+      { method: "listSubscriptions", query: "limit=1" },
+      { method: "listSubscriptions", query: "limit=1" },
+      { method: "listEvents", query: "limit=1" },
+      { method: "listEvents", query: "limit=1&cursor=next-evt" },
+      { method: "listEvents", query: "limit=1" },
+      { method: "listEvents", query: "limit=1" },
+    ]);
+    expect(authorized).toEqual([
+      "list_sources:*", "list_sources:*", "list_sources:*", "list_sources:*",
+      "list_subscriptions:*", "list_subscriptions:*", "list_subscriptions:*", "list_subscriptions:*",
+      "history:*", "history:*", "history:*", "history:*",
+    ]);
+
+    const deniedCalls: string[] = [];
+    const deniedClient: any = {
+      async listSources() { deniedCalls.push("listSources"); return { items: [] }; },
+      async listSubscriptions() { deniedCalls.push("listSubscriptions"); return { items: [] }; },
+      async listEvents() { deniedCalls.push("listEvents"); return { items: [] }; },
+    };
+    const denied = createAgentTools({ client: deniedClient, authorize: async (request) => { throw new Error("not approved: " + request.operation); } });
+    await expect(denied.events_list_sources("limit=1", { page: true })).rejects.toThrow(/list_sources.*not approved/);
+    await expect(denied.events_list_subscriptions("limit=1", { page: true })).rejects.toThrow(/list_subscriptions.*not approved/);
+    await expect(denied.events_history("limit=1", { page: true })).rejects.toThrow(/history.*not approved/);
+    expect(deniedCalls).toEqual([]);
+  });
+
 });
