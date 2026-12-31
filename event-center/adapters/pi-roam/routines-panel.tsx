@@ -1,11 +1,13 @@
 // Session Routines panel: the current session's Event Center subscriptions, transport health, delivery history,
 // source checks and per-subscription controls. The view only shows states the server reported; writes update the
 // confirmed state after the server accepts them, and unknown states stay explicitly unknown.
-import { Button, IconButton, Switch } from "@earendil-works/elanor-react";
+import { Button, ButtonLink, IconButton, Switch } from "@earendil-works/elanor-react";
+import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { PlainAccess } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import {
   ArrowBackIcon,
+  ChatBubbleIcon,
   CheckIcon,
   ChevronRightIcon,
   CloudSyncIcon,
@@ -18,7 +20,9 @@ import {
   WarningIcon,
   useAction,
   useHeld,
+  useLinks,
   useMessages,
+  useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { messages, type RoutinesWords } from "./messages.ts";
@@ -28,6 +32,7 @@ import {
   type RoutineCheck,
   type RoutineDelivery,
   type RoutineDetail,
+  type RoutineDirectory,
   type RoutineSnapshot,
   type RoutineStream,
 } from "./routines.ts";
@@ -37,6 +42,7 @@ type Tone = "ok" | "warn" | "bad" | "muted";
 
 type View =
   | { readonly kind: "list" }
+  | { readonly kind: "directory" }
   | { readonly kind: "detail"; readonly subscriptionId: string }
   | { readonly kind: "tech"; readonly subscriptionId: string }
   | { readonly kind: "log"; readonly subscriptionId: string; readonly deliveryId: string }
@@ -49,6 +55,7 @@ type WriteResult = "done" | "failed" | "busy";
 /** What the view needs from the session-scoped remote. Each call answers with the server's confirmed state or throws. */
 export type RoutinesSource = {
   list(): Promise<RoutineSnapshot>;
+  directory(): Promise<RoutineDirectory>;
   detail(subscriptionId: string): Promise<RoutineDetail>;
   check(subscriptionId: string): Promise<RoutineCheck>;
   setEnabled(subscriptionId: string, enabled: boolean): Promise<unknown>;
@@ -58,6 +65,7 @@ export type RoutinesSource = {
 /** Props of the props-driven view (used by the side part and by an offline browser preview). */
 export type RoutinesViewProps = {
   readonly source: RoutinesSource;
+  readonly currentSession: SessionId;
   readonly initialSnapshot?: RoutineSnapshot;
   /** Live transport state from the held remote; overrides snapshot.stream while present. */
   readonly liveStream?: RoutineStream;
@@ -80,7 +88,7 @@ export function RoutinesPanel({ session }: SidePartProps<undefined>) {
   if (hold.kind === "failed") {
     return <StaticPanel t={t} message={t("loadFailed")} alert />;
   }
-  return <RoutinesSession key={session} routines={hold.held.plain} liveStream={hold.held.data.stream} />;
+  return <RoutinesSession key={session} session={session} routines={hold.held.plain} liveStream={hold.held.data.stream} />;
 }
 
 function StaticPanel({
@@ -122,9 +130,11 @@ function unwrap<T>(result: { readonly kind: "done"; readonly value: T } | { read
 }
 
 function RoutinesSession({
+  session,
   routines,
   liveStream,
 }: {
+  readonly session: SessionId;
   readonly routines: PlainAccess<typeof EventCenterRoutines>;
   readonly liveStream: RoutineStream;
 }) {
@@ -135,6 +145,7 @@ function RoutinesSession({
   const source = useMemo<RoutinesSource>(
     () => ({
       list: async () => unwrap(await latest.current.overlap((ctx) => routines.list({}, ctx))),
+      directory: async () => unwrap(await latest.current.overlap((ctx) => routines.directory({}, ctx))),
       detail: async (subscriptionId) =>
         unwrap(await latest.current.overlap((ctx) => routines.detail({ subscriptionId }, ctx))),
       check: async (subscriptionId) =>
@@ -146,11 +157,11 @@ function RoutinesSession({
     }),
     [routines],
   );
-  return <RoutinesView source={source} liveStream={liveStream} t={t} locale={locale} />;
+  return <RoutinesView source={source} currentSession={session} liveStream={liveStream} t={t} locale={locale} />;
 }
 
 /** The props-driven Routines view: list, detail, check, deliveries, technical IDs and removal confirmation. */
-export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultWords, locale }: RoutinesViewProps) {
+export function RoutinesView({ source, currentSession, initialSnapshot, liveStream, t = defaultWords, locale }: RoutinesViewProps) {
   const [snapshot, setSnapshot] = useState<RoutineSnapshot | undefined>(initialSnapshot);
   const [initialLoading, setInitialLoading] = useState(initialSnapshot === undefined);
   const [initialFailed, setInitialFailed] = useState(false);
@@ -158,6 +169,9 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [view, setView] = useState<View>({ kind: "list" });
+  const [directory, setDirectory] = useState<RoutineDirectory | undefined>();
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directoryFailed, setDirectoryFailed] = useState(false);
   const [detail, setDetail] = useState<RoutineDetail | undefined>();
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
@@ -175,6 +189,9 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
   viewRef.current = view;
   const detailRef = useRef(detail);
   detailRef.current = detail;
+  const directoryRef = useRef(directory);
+  directoryRef.current = directory;
+  const directorySeq = useRef(0);
   const detailSeq = useRef(0);
   const viewSeq = useRef(0);
   const checkSeq = useRef(0);
@@ -257,6 +274,14 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
     const seq = viewSeq.current;
     const current = viewRef.current;
     try {
+      if (current.kind === "directory") {
+        const next = await source.directory();
+        if (!alive.current || viewSeq.current !== seq) return;
+        setDirectory(next);
+        setDirectoryFailed(false);
+        setStamp({ kind: "refreshed", time: clockNow(locale) });
+        return;
+      }
       const started = writeVersion.current;
       const list = await source.list();
       if (!alive.current) return;
@@ -284,10 +309,33 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
       setStamp({ kind: "refreshed", time: clockNow(locale) });
     } catch {
       if (!alive.current) return;
-      if (viewSeq.current === seq) setRefreshFailed(true);
+      if (viewSeq.current === seq) {
+        if (current.kind === "directory" && directoryRef.current === undefined) setDirectoryFailed(true);
+        else setRefreshFailed(true);
+      }
     } finally {
       refreshingRef.current = false;
       if (alive.current) setRefreshing(false);
+    }
+  };
+
+  const openDirectory = async () => {
+    const seq = ++directorySeq.current;
+    navigate({ kind: "directory" });
+    setDirectory(undefined);
+    setDirectoryFailed(false);
+    setDirectoryLoading(true);
+    setRefreshFailed(false);
+    setStamp(undefined);
+    try {
+      const next = await source.directory();
+      if (!alive.current || directorySeq.current !== seq) return;
+      setDirectory(next);
+    } catch {
+      if (!alive.current || directorySeq.current !== seq) return;
+      setDirectoryFailed(true);
+    } finally {
+      if (alive.current && directorySeq.current === seq) setDirectoryLoading(false);
     }
   };
 
@@ -318,6 +366,9 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
   };
 
   const backToList = () => {
+    directorySeq.current++;
+    setDirectoryLoading(false);
+    setDirectoryFailed(false);
     detailSeq.current++;
     checkSeq.current++;
     checkPendingRef.current = false;
@@ -440,7 +491,9 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
   const title =
     view.kind === "list"
       ? t("routinesTitle")
-      : view.kind === "detail"
+      : view.kind === "directory"
+        ? t("directoryTitle")
+        : view.kind === "detail"
         ? t("detailTitle")
         : view.kind === "tech"
           ? t("technicalTitle")
@@ -451,7 +504,7 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
   const onBack =
     view.kind === "list"
       ? undefined
-      : view.kind === "detail"
+      : view.kind === "directory" || view.kind === "detail"
         ? backToList
         : () => backToDetail(view.subscriptionId);
 
@@ -487,8 +540,38 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
         pendingIds={pendingIds}
         onOpen={openDetail}
         onToggle={changeEnabled}
+        onOpenDirectory={() => void openDirectory()}
       />
     );
+  } else if (view.kind === "directory") {
+    if (directory !== undefined) {
+      content = (
+        <DirectoryView
+          directory={directory}
+          currentSession={currentSession}
+          t={t}
+          locale={locale}
+          onCurrent={backToList}
+        />
+      );
+    } else if (directoryLoading || !directoryFailed) {
+      content = (
+        <div className={styles.note} role="status">
+          {t("loading")}
+        </div>
+      );
+    } else {
+      content = (
+        <>
+          <div className={styles.alert} role="alert">
+            {t("directoryLoadFailed")}
+          </div>
+          <Group>
+            <ActionButton label={t("retry")} icon={<RefreshIcon aria-hidden="true" />} onClick={() => void openDirectory()} />
+          </Group>
+        </>
+      );
+    }
   } else if (view.kind === "detail") {
     const routine = detail?.routine ?? snapshot?.items.find((item) => item.subscriptionId === view.subscriptionId);
     if (!detail && detailLoading) {
@@ -560,7 +643,15 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
     );
   }
 
-  const canRefresh = !initialLoading && !refreshing && (snapshot !== undefined || initialFailed);
+  const inDirectory = view.kind === "directory";
+  const canRefresh = inDirectory
+    ? !directoryLoading && !refreshing
+    : !initialLoading && !refreshing && (snapshot !== undefined || initialFailed);
+  const onRefresh = inDirectory
+    ? () => void refreshAll()
+    : snapshot === undefined && initialFailed
+      ? retryInitial
+      : () => void refreshAll();
   return (
     <div className={styles.root} data-routines-panel="">
       <div className={styles.panel}>
@@ -568,7 +659,7 @@ export function RoutinesView({ source, initialSnapshot, liveStream, t = defaultW
           title={title}
           t={t}
           back={onBack}
-          onRefresh={snapshot === undefined && initialFailed ? retryInitial : () => void refreshAll()}
+          onRefresh={onRefresh}
           refreshDisabled={!canRefresh}
           status={showsStream ? streamInfo(stream, t) : undefined}
         />
@@ -611,6 +702,7 @@ function ListView({
   pendingIds,
   onOpen,
   onToggle,
+  onOpenDirectory,
 }: {
   readonly snapshot: RoutineSnapshot | undefined;
   readonly stream: RoutineStream;
@@ -619,6 +711,7 @@ function ListView({
   readonly pendingIds: ReadonlySet<string>;
   readonly onOpen: (subscriptionId: string) => void | Promise<void>;
   readonly onToggle: (subscriptionId: string, enabled: boolean) => Promise<WriteResult>;
+  readonly onOpenDirectory: () => void;
 }) {
   if (!snapshot) return null;
   if (!snapshot.configured) {
@@ -632,17 +725,21 @@ function ListView({
   }
   if (snapshot.items.length === 0) {
     return (
-      <div className={styles.empty}>
-        <CloudSyncIcon aria-hidden="true" />
-        <b>{t("emptyTitle")}</b>
-        <p>{t("emptyBody")}</p>
-      </div>
+      <>
+        <DirectoryShortcut t={t} onOpen={onOpenDirectory} />
+        <div className={`${styles.empty} ${styles.emptyWithShortcut}`}>
+          <CloudSyncIcon aria-hidden="true" />
+          <b>{t("emptyTitle")}</b>
+          <p>{t("emptyBody")}</p>
+        </div>
+      </>
     );
   }
   const enabled = snapshot.items.filter((routine) => routine.enabled).length;
   const failed = snapshot.items.filter((routine) => routine.failed);
   return (
     <>
+      <DirectoryShortcut t={t} onOpen={onOpenDirectory} />
       {stream === "reconnecting" ? <div className={styles.note}>{t("streamReconnectingNote")}</div> : null}
       {stream === "disconnected" ? (
         <div className={styles.alert} role="alert">
@@ -686,6 +783,138 @@ function ListView({
         </Group>
       ) : null}
       <div className={styles.note}>{t("listSwitchNote")}</div>
+    </>
+  );
+}
+
+function DirectoryShortcut({ t, onOpen }: { readonly t: RoutinesWords; readonly onOpen: () => void }) {
+  return (
+    <div className={styles.directoryShortcut}>
+      <Button
+        type="button"
+        className={styles.directoryEntry}
+        hierarchy="secondary"
+        density="compact"
+        iconStart={<ChatBubbleIcon aria-hidden="true" />}
+        iconEnd={<ChevronRightIcon aria-hidden="true" />}
+        onClick={onOpen}
+      >
+        {t("directoryEntry")}
+        <span className={styles.spacer} />
+      </Button>
+    </div>
+  );
+}
+
+function DirectoryView({
+  directory,
+  currentSession,
+  t,
+  locale,
+  onCurrent,
+}: {
+  readonly directory: RoutineDirectory;
+  readonly currentSession: SessionId;
+  readonly t: RoutinesWords;
+  readonly locale?: string;
+  readonly onCurrent: () => void;
+}) {
+  const sessions = useMemo(() => directory.items.map((item) => item.session), [directory.items]);
+  const names = useTargetNames({ workspaces: sessions });
+  const links = useLinks();
+
+  if (!directory.configured) {
+    return (
+      <div className={styles.empty}>
+        <CloudSyncIcon aria-hidden="true" />
+        <b>{t("setupTitle")}</b>
+        <p>{t("setupBody")}</p>
+      </div>
+    );
+  }
+  if (directory.items.length === 0) {
+    return (
+      <div className={styles.empty}>
+        <CloudSyncIcon aria-hidden="true" />
+        <b>{t("directoryEmptyTitle")}</b>
+        <p>{t("directoryEmptyBody")}</p>
+      </div>
+    );
+  }
+
+  const named = directory.items.flatMap((item) => {
+    const info = names.workspaces.get(item.session);
+    return info ? [{ ...item, name: info.name }] : [];
+  });
+  if (named.length === 0 && names.loading) {
+    return (
+      <div className={styles.note} role="status">
+        {t("loading")}
+      </div>
+    );
+  }
+  if (named.length === 0) {
+    return (
+      <div className={styles.note} role="status">
+        {t("directoryUnavailable")}
+      </div>
+    );
+  }
+  named.sort((a, b) => {
+    if (a.session === currentSession) return -1;
+    if (b.session === currentSession) return 1;
+    return a.name.localeCompare(b.name, locale);
+  });
+  return (
+    <>
+      <div className={styles.summary}>
+        <b>{t("directorySummary", named.length)}</b>
+      </div>
+      <div className={styles.list}>
+        {named.map((item) => {
+          const content = (
+            <span className={styles.body}>
+              <span className={styles.directoryName}>
+                <span className={styles.bodyTitle}>{item.name}</span>
+                {item.session === currentSession ? (
+                  <span className={styles.currentTag}>{t("directoryCurrent")}</span>
+                ) : null}
+              </span>
+              <small className={styles.small}>
+                {t("directoryCounts", item.total, item.enabled, item.paused)}
+              </small>
+            </span>
+          );
+          return (
+            <div className={styles.item} key={item.session}>
+              {item.session === currentSession ? (
+                <Button
+                  type="button"
+                  className={styles.directoryRow}
+                  hierarchy="tertiary"
+                  density="compact"
+                  iconStart={<ChatBubbleIcon aria-hidden="true" />}
+                  iconEnd={<ChevronRightIcon aria-hidden="true" />}
+                  onClick={onCurrent}
+                >
+                  {content}
+                </Button>
+              ) : (
+                <ButtonLink
+                  className={styles.directoryRow}
+                  href={links.href({ kind: "workspace", workspace: item.session })}
+                  hierarchy="tertiary"
+                  density="compact"
+                  iconStart={<ChatBubbleIcon aria-hidden="true" />}
+                  iconEnd={<ChevronRightIcon aria-hidden="true" />}
+                >
+                  {content}
+                </ButtonLink>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </>
   );
 }

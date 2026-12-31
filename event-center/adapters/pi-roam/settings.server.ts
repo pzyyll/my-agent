@@ -221,15 +221,19 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
     provisioning.set(cacheKey, work);
     try { return await work; } finally { provisioning.delete(cacheKey); }
   }
-  async function listConsumers(ctx: Context) {
+  async function listSessionConsumers(ctx: Context) {
     const config = await connection(ctx, ["token"]);
-    if (!config.baseUrl || !config.admin) return [];
-    const out: { session: string; consumerId: string; baseUrl: string; apiKey: string }[] = [];
+    if (!config.baseUrl || !config.admin) return { configured: false as const, baseUrl: "", apiKey: "", items: [] };
+    const items: { session: string; consumerId: string }[] = [];
     for (const row of await (await ctx.get(SessionStore, {})).list({}, ctx)) {
       if (row.session.startsWith(PROVIDER_PREFIX) || row.baseUrl !== config.baseUrl || !row.consumerId) continue;
-      out.push({ session: row.session, consumerId: row.consumerId, baseUrl: row.baseUrl, apiKey: config.admin });
+      items.push({ session: row.session, consumerId: row.consumerId });
     }
-    return out;
+    return { configured: true as const, baseUrl: config.baseUrl, apiKey: config.admin, items };
+  }
+  async function listConsumers(ctx: Context) {
+    const listing = await listSessionConsumers(ctx);
+    return listing.items.map((item) => ({ ...item, baseUrl: listing.baseUrl, apiKey: listing.apiKey }));
   }
   host.serve(EventCenterSettings, (_params, _principal, _admitted, self) => {
     const store = self.get(Store, {});
@@ -287,5 +291,5 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       : undefined;
     return { configured: true as const, ...(consumer ? { consumer } : {}) };
   }
-  return { connection, ensureConsumer, pluginConsumer, listConsumers, lookupSessionConsumer, trackConsumer, consumerState, followConsumer };
+  return { connection, ensureConsumer, pluginConsumer, listSessionConsumers, listConsumers, lookupSessionConsumer, trackConsumer, consumerState, followConsumer };
 }

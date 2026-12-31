@@ -27,7 +27,7 @@ import {
   type Subscription,
 } from "@event-center/sdk";
 import { githubRegistrar } from "./github.server.ts";
-import { EventCenterRoutines, type Routine, type RoutineCheck, type RoutineDelivery, type RoutineDetail, type RoutineSnapshot } from "./routines.ts";
+import { EventCenterRoutines, type Routine, type RoutineDirectory, type RoutineCheck, type RoutineDelivery, type RoutineDetail, type RoutineSnapshot } from "./routines.ts";
 import type { SettingsService } from "./settings.server.ts";
 
 const ALLOW: Admission<Record<string, never>> = allow({});
@@ -57,16 +57,20 @@ const admitReader: Admit<typeof EventCenterRoutines, PiRoamPrincipal> = ({ sessi
   }
 };
 
-async function editor(ctx: Ctx<PiRoamPrincipal>, session: string, principal: PiRoamPrincipal): Promise<boolean> {
+async function hasSessionTick(ctx: Ctx<PiRoamPrincipal>, session: string, principal: PiRoamPrincipal, tick: "read" | "configure"): Promise<boolean> {
   if (principal.kind === "server") return true;
   if (principal.kind !== "person") return false;
   const access = await ctx.get(SessionAccess, { session: session as SessionId, callerKey: callerKey(principal) });
   try {
     const answer = await until(access.answer, (now) => now !== undefined, ctx);
-    return answer?.ticks.includes("configure") === true;
+    return answer?.ticks.includes(tick) === true;
   } finally {
     access.release();
   }
+}
+
+async function editor(ctx: Ctx<PiRoamPrincipal>, session: string, principal: PiRoamPrincipal): Promise<boolean> {
+  return hasSessionTick(ctx, session, principal, "configure");
 }
 
 async function requireEditor(ctx: Ctx<PiRoamPrincipal>, session: string, principal: PiRoamPrincipal): Promise<void> {
@@ -328,6 +332,32 @@ async function list(
   return { configured: true, canEdit, stream, items };
 }
 
+async function directory(ctx: Ctx<PiRoamPrincipal>, principal: PiRoamPrincipal, settings: SettingsService): Promise<RoutineDirectory> {
+  const listing = await settings.listSessionConsumers(ctx);
+  if (!listing.configured) return { configured: false, items: [] };
+  const readable = await mapLimited(listing.items, MAX_CONCURRENCY, async ({ session, consumerId }) => {
+    return (await hasSessionTick(ctx, session, principal, "read")) ? { session: session as SessionId, consumerId } : undefined;
+  });
+  const allowed = readable.filter((row): row is { session: SessionId; consumerId: string } => row !== undefined);
+  if (!allowed.length) return { configured: true, items: [] };
+  const client = new EventCenterClient({ baseUrl: listing.baseUrl, apiKey: listing.apiKey });
+  const counted = await mapLimited(allowed, MAX_CONCURRENCY, async ({ session, consumerId }) => {
+    const subscriptions = (await api(() => pages<Subscription>((cursor) => client.listSubscriptions(qs({ consumer_id: consumerId, limit: String(PAGE_LIMIT), cursor })))))
+      .filter((subscription) => subscription && typeof subscription.id === "string" && subscription.consumer_id === consumerId);
+    if (!subscriptions.length) return undefined;
+    const enabled = subscriptions.filter((subscription) => subscription.enabled === true).length;
+    return { session, total: subscriptions.length, enabled, paused: subscriptions.length - enabled };
+  });
+  const nonempty = counted.filter((row): row is NonNullable<typeof row> => row !== undefined);
+  const visible = await mapLimited(nonempty, MAX_CONCURRENCY, async (row) =>
+    (await hasSessionTick(ctx, row.session, principal, "read")) ? row : undefined,
+  );
+  return {
+    configured: true,
+    items: visible.filter((row): row is NonNullable<typeof row> => row !== undefined).sort((a, b) => a.session.localeCompare(b.session)),
+  };
+}
+
 async function detail(
   ctx: Ctx<PiRoamPrincipal>,
   session: string,
@@ -400,6 +430,7 @@ export function serveRoutines(host: FacetHost<PiRoamPrincipal>, settings: Settin
       ),
     ),
     list: (_args, ctx) => list(ctx, session, principal, settings),
+    directory: (_args, ctx) => directory(ctx, principal, settings),
     detail: ({ subscriptionId }, ctx) => detail(ctx, session, settings, subscriptionId),
     check: ({ subscriptionId }, ctx) => check(ctx, session, settings, subscriptionId),
     setEnabled: async ({ subscriptionId, enabled }, ctx) => {

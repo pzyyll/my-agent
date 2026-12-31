@@ -239,6 +239,77 @@
 	border-color: var(--semantic-color-border-information);
 }
 
+.directoryShortcut {
+	margin: 0 0 12px;
+}
+
+.directoryEntry {
+	inline-size: 100%;
+	min-block-size: 40px;
+	justify-content: flex-start;
+	padding: 10px 12px;
+	border-radius: 8px;
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+}
+
+.directoryRow {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	gap: var(--gap);
+	inline-size: 100%;
+	min-block-size: 40px;
+	justify-content: flex-start;
+	padding: 10px 12px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+	text-decoration: none;
+	transition: background var(--semantic-transition-feedback);
+}
+
+.directoryRow:hover {
+	background: var(--fill);
+}
+
+.directoryRow:focus-visible {
+	outline: 2px solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+}
+
+.directoryRow .body {
+	flex: 1;
+	min-width: 0;
+}
+
+.directoryName {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.directoryName .bodyTitle {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+}
+
+.currentTag {
+	flex: none;
+	padding: 2px 6px;
+	border-radius: 9999px;
+	background: var(--fill);
+	color: var(--sub);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
 .entry {
 	appearance: none;
 	display: grid;
@@ -429,6 +500,10 @@
 	background: color-mix(in oklch, currentColor 12%, transparent);
 }
 
+.emptyWithShortcut {
+	min-height: calc(100dvh - 250px);
+}
+
 .empty b {
 	font: var(--semantic-typography-heading-app-4);
 	color: var(--semantic-color-text-primary);
@@ -490,6 +565,8 @@
 		padding: 10px;
 	}
 
+	.directoryEntry,
+	.directoryRow,
 	.actionButton {
 		padding: 10px;
 	}
@@ -500,7 +577,9 @@
 }
 
 @media (pointer: coarse) {
-	.row {
+	.row,
+	.directoryEntry,
+	.directoryRow {
 		min-height: 48px;
 	}
 

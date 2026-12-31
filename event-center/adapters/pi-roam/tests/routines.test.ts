@@ -256,6 +256,7 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       try { return await run(remote); } finally { remote.release(); }
     };
     const listOf = (client: typeof readerClient, session: string) => field(client, session, remote => remote.list({}, ctx));
+    const directoryOf = (client: typeof readerClient, session: string) => field(client, session, remote => remote.directory({}, ctx));
     const provision = async (session: SessionId) => {
       const worker = await host!.client({ kind: "worker", session } as unknown as PiRoamPrincipal, ctx);
       const admin = await worker.get(EventCenterAdmin, {}, ctx);
@@ -308,6 +309,8 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       await assert.rejects(async () => listOf(editorClient, sessionB));
       assert.deepEqual(await listOf(editorClient, sessionA), { configured: false, canEdit: true, stream: "unknown", items: [] });
       assert.deepEqual(await listOf(readerClient, sessionA), { configured: false, canEdit: false, stream: "unknown", items: [] });
+      assert.deepEqual(await directoryOf(editorClient, sessionA), { configured: false, items: [] });
+      await assert.rejects(async () => directoryOf(outsiderClient, sessionA));
       assert.equal(ec.requests.length, 0, "no Event Center call before configuration");
 
       settings = await ownerClient.get(EventCenterSettings, {}, ctx);
@@ -319,6 +322,7 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       const before = ec.requests.length;
       assert.deepEqual(await listOf(editorClient, sessionA), { configured: true, canEdit: true, stream: "unknown", items: [] });
       assert.deepEqual(await listOf(readerClient, sessionA), { configured: true, canEdit: false, stream: "unknown", items: [] });
+      assert.deepEqual(await directoryOf(editorClient, sessionA), { configured: true, items: [] });
       assert.equal(ec.consumers.length, 0, "listing never provisions a consumer");
       assert.equal(ec.requests.slice(before).filter((r) => r.method !== "GET").length, 0, "read paths never write");
     });
@@ -515,6 +519,61 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       });
       return { consumerA, consumerB };
     };
+
+    await t.test("directory lists only readable sessions with subscriptions, without provisioning or writes", async () => {
+      await provision(sessionA);
+      await provision(sessionB);
+      const { consumerA, consumerB } = seedDetailFixtures();
+      const sessionC = await makeSession("Session C");
+      await provision(sessionC);
+      const consumerC = consumerIdOf(sessionC);
+      const both = await person(host!, { name: "Reader Both", in: [sessionA, sessionB, sessionC], role: "viewer" }, ctx);
+      const bothClient = await host!.client(both, ctx);
+      const consumers = ec.consumers.length;
+      // A has six subscriptions (five enabled), B has one, C has none.
+      const before = ec.requests.length;
+      const bothDirectory = await directoryOf(bothClient, sessionA);
+      assert.deepEqual(bothDirectory, {
+        configured: true,
+        items: [
+          { session: sessionA, total: 6, enabled: 5, paused: 1 },
+          { session: sessionB, total: 1, enabled: 1, paused: 0 },
+        ].sort((a, b) => a.session.localeCompare(b.session)),
+      });
+      const requests = ec.requests.slice(before);
+      assert.ok(requests.every((r) => r.method === "GET"), "directory only reads");
+      assert.equal(requests.filter((r) => r.path === "/api/v1/subscriptions").length, 3, "one list query per readable mapped session, including the empty one");
+      const queried = requests.filter((r) => r.path === "/api/v1/subscriptions").map((r) => new URLSearchParams(r.query).get("consumer_id"));
+      assert.deepEqual([...queried].sort(), [consumerA, consumerB, consumerC].sort());
+      assert.equal(ec.consumers.length, consumers, "directory never creates a consumer");
+      const serialized = JSON.stringify(bothDirectory);
+      for (const value of [EC_KEY, GH_KEY, consumerA, consumerB, consumerC, "wh_secret_gh"]) {
+        assert.equal(serialized.includes(value), false, "directory exposes no consumer or credential: " + value);
+      }
+
+      // A reader of A alone sees A, and B's subscriptions are not queried for them.
+      const beforeSingle = ec.requests.length;
+      assert.deepEqual(await directoryOf(editorClient, sessionA), {
+        configured: true,
+        items: [{ session: sessionA, total: 6, enabled: 5, paused: 1 }],
+      });
+      const singleQueries = ec.requests.slice(beforeSingle).filter((r) => r.path === "/api/v1/subscriptions");
+      assert.equal(singleQueries.length, 1);
+      assert.equal(new URLSearchParams(singleQueries[0]!.query).get("consumer_id"), consumerA);
+
+      // Failed upstream reads stay safe and do not turn into empty counts or writes.
+      ec.fail.set("GET /api/v1/subscriptions", { status: 503, body: { detail: `directory raw ${EC_KEY}` } });
+      try {
+        await assert.rejects(async () => directoryOf(bothClient, sessionA), (error: any) => {
+          assert.match(String(error?.message), /HTTP 503/);
+          assert.equal(String(error?.message).includes(EC_KEY), false);
+          assert.equal(String(error?.message).includes("directory raw"), false);
+          return true;
+        });
+      } finally {
+        ec.fail.delete("GET /api/v1/subscriptions");
+      }
+    });
 
     await t.test("detail returns the owned routine and safe recent deliveries, refusing missing or foreign ids", async () => {
       const { consumerA, consumerB } = seedDetailFixtures();

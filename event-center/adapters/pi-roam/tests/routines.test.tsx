@@ -14,6 +14,7 @@ import {
   type RoutineCheck,
   type RoutineDelivery,
   type RoutineDetail,
+  type RoutineDirectory,
   type RoutineSnapshot,
   type RoutineStream,
 } from "../routines.ts";
@@ -57,6 +58,15 @@ const delivery = (over: Partial<RoutineDelivery> = {}): RoutineDelivery => ({
   ...over,
 });
 
+const directoryData = (over: Partial<RoutineDirectory> = {}): RoutineDirectory => ({
+  configured: true,
+  items: [
+    { session: SESSION_A, total: 1, enabled: 1, paused: 0 },
+    { session: SESSION_B, total: 2, enabled: 1, paused: 1 },
+  ],
+  ...over,
+});
+
 const snapshot = (over: Partial<RoutineSnapshot> = {}): RoutineSnapshot => ({
   configured: true,
   canEdit: true,
@@ -77,6 +87,7 @@ function deferred<T>() {
 
 type Implementations = {
   list?: (session: string) => Promise<RoutineSnapshot> | RoutineSnapshot;
+  directory?: (session: string) => Promise<RoutineDirectory> | RoutineDirectory;
   detail?: (session: string, subscriptionId: string) => Promise<RoutineDetail> | RoutineDetail;
   check?: (session: string, subscriptionId: string) => Promise<RoutineCheck> | RoutineCheck;
   setEnabled?: (session: string, subscriptionId: string, enabled: boolean) => Promise<unknown> | unknown;
@@ -87,6 +98,7 @@ type Implementations = {
 async function openPanel(options: {
   session?: typeof SESSION_A;
   snapshot?: RoutineSnapshot;
+  directory?: RoutineDirectory;
   detail?: RoutineDetail;
   check?: RoutineCheck;
   impl?: Implementations;
@@ -96,10 +108,18 @@ async function openPanel(options: {
   const calls: { name: string; session: string; args?: unknown }[] = [];
   const sessions: string[] = [];
   const snap = options.snapshot ?? snapshot();
+  const directory = options.directory ?? directoryData();
   const impl = options.impl ?? {};
   const writables: { set(value: RoutineStream): void }[] = [];
   const page = await pageStandIns(
     {
+      tree: {
+        workspace: ids.workspace("pi"), kind: "pi" as never, name: "Pi",
+        children: [
+          { workspace: SESSION_A, kind: "session" as never, name: "Session Alpha" },
+          { workspace: SESSION_B, kind: "session" as never, name: "Session Beta" },
+        ],
+      },
       builtIns: options.withFacet ? ["things", "preferences", "transcript"] : ["things", "preferences"],
       ...(options.withFacet ? { facets: [{ name: "event.center", facet: webFacet }] } : {}),
       ...(options.language ? { language: options.language } : {}),
@@ -117,6 +137,10 @@ async function openPanel(options: {
                   list: async () => {
                     calls.push({ name: "list", session: params.session });
                     return impl.list ? await impl.list(params.session) : snap;
+                  },
+                  directory: async () => {
+                    calls.push({ name: "directory", session: params.session });
+                    return impl.directory ? await impl.directory(params.session) : directory;
                   },
                   detail: async ({ subscriptionId }: { subscriptionId: string }) => {
                     calls.push({ name: "detail", session: params.session, args: { subscriptionId } });
@@ -311,6 +335,159 @@ test("Chinese messages render for the session panel", async (t) => {
   await see("监听中");
   await see("关闭订阅只停止新匹配，已排队的投递仍会被领取。");
   assert.ok(page.screen.getByRole("switch", { name: "启用 pi-x-ide" }));
+  await page.user.click(page.screen.getByRole("button", { name: "所有会话的订阅" }));
+  await see("Session Beta");
+  await see("2 条订阅 · 1 已启用 · 1 已暂停");
+  assert.deepEqual(page.errors, []);
+});
+
+test("an empty session opens the directory on demand and refreshes its subscription counts", async (t) => {
+  let items = [{ session: SESSION_B, total: 2, enabled: 1, paused: 1 }];
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [] }),
+    impl: { directory: () => ({ configured: true, items }) },
+  });
+  t.after(() => page.close(context));
+  await see("No subscriptions in this session");
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("1 session with subscriptions");
+  await see("Session Beta");
+  await see("2 subscriptions · 1 enabled · 1 paused");
+  assert.equal(calls.filter((call) => call.name === "directory").length, 1);
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+
+  items = [
+    { session: SESSION_B, total: 1, enabled: 0, paused: 1 },
+    { session: SESSION_A, total: 1, enabled: 1, paused: 0 },
+  ];
+  await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+  await see("2 sessions with subscriptions");
+  await see("Session Alpha");
+  await see("1 subscription · 1 enabled · 0 paused");
+  assert.equal(calls.filter((call) => call.name === "directory").length, 2);
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+
+  await page.user.click(page.screen.getByRole("button", { name: "Back" }));
+  await see("No subscriptions in this session");
+  notSee("Session Beta");
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("Session Beta");
+  assert.equal(calls.filter((call) => call.name === "directory").length, 3);
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("the directory marks the current session and follows a native link to another session", async (t) => {
+  const { page, calls } = await openPanel({
+    impl: {
+      directory: () => ({
+        configured: true,
+        items: [
+          { session: SESSION_B, total: 2, enabled: 1, paused: 1 },
+          { session: SESSION_A, total: 1, enabled: 0, paused: 1 },
+        ],
+      }),
+    },
+  });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("Session Alpha");
+  await see("Session Beta");
+  const current = page.screen.getByRole("button", { name: /Session Alpha/ });
+  assert.ok(current.textContent?.includes("Current session"));
+  assert.equal(current.textContent?.includes("Session Beta"), false);
+  const target = page.screen.getByRole("link", { name: /Session Beta/ });
+  assert.ok(target.getAttribute("href")?.includes(SESSION_B));
+  assert.equal(page.screen.queryByRole("link", { name: /Session Alpha/ }), null);
+  // Current-first ordering, while the target session is an ordinary link to its own workspace.
+  const rows = [...document.querySelectorAll("a, button")].filter((node) => /Session (Alpha|Beta)/.test(node.textContent ?? ""));
+  assert.ok(rows[0]?.textContent?.includes("Session Alpha"));
+  assert.ok(rows[1]?.textContent?.includes("Session Beta"));
+
+  await page.user.click(current);
+  await see("pi-x-ide");
+  notSee("Session Beta");
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("Session Beta");
+  const before = page.log.moves.length;
+  await page.user.click(page.screen.getByRole("link", { name: /Session Beta/ }));
+  await waitFor(() => assert.ok(page.log.moves.length > before, "clicking the session link moves the page"));
+  const move = page.log.moves.at(-1)!;
+  assert.equal(move.kind, "push");
+  assert.ok(move.to.includes(SESSION_B), move.to);
+});
+
+test("directory loading, failure retry, empty and unconfigured states stay explicit", async (t) => {
+  let mode: "fail" | "empty" | "setup" = "fail";
+  const pending = deferred<RoutineDirectory>();
+  let wait = false;
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [] }),
+    impl: {
+      directory: () => {
+        if (wait) return pending.promise;
+        if (mode === "fail") return Promise.reject(new Error("refused"));
+        if (mode === "empty") return { configured: true, items: [] };
+        return { configured: false, items: [] };
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await see("No subscriptions in this session");
+  wait = true;
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("Loading…");
+  await page.user.click(page.screen.getByRole("button", { name: "Back" }));
+  await see("No subscriptions in this session");
+  pending.resolve({ configured: true, items: [{ session: SESSION_B, total: 2, enabled: 2, paused: 0 }] });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  notSee("Session Beta");
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+
+  wait = false;
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("Session subscriptions could not be loaded.");
+  assert.ok(document.querySelector('[role="alert"]'));
+  notSee("Session Beta");
+
+  mode = "empty";
+  await page.user.click(page.screen.getByRole("button", { name: "Try again" }));
+  await see("No session subscriptions");
+  await see("Subscriptions from sessions you can open will appear here.");
+  assert.equal(calls.filter((call) => call.name === "directory").length, 3);
+  await page.user.click(page.screen.getByRole("button", { name: "Back" }));
+  await see("No subscriptions in this session");
+
+  mode = "setup";
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("Event Center is not configured");
+  await see("Ask the Pi owner to connect Event Center in Settings.");
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+});
+
+test("a failed directory refresh keeps the last confirmed list", async (t) => {
+  let fail = false;
+  const { page, calls } = await openPanel({
+    impl: {
+      directory: () => {
+        if (fail) return Promise.reject(new Error("refused"));
+        return { configured: true, items: [{ session: SESSION_B, total: 2, enabled: 1, paused: 1 }] };
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await see("Session Beta");
+  fail = true;
+  await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
+  await see("Could not refresh subscriptions. The last confirmed data stays shown.");
+  await see("Session Beta");
+  await see("2 subscriptions · 1 enabled · 1 paused");
+  assert.equal(calls.filter((call) => call.name === "directory").length, 2);
   assert.deepEqual(page.errors, []);
 });
 
