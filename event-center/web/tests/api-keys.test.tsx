@@ -59,10 +59,8 @@ describe("scope-only API keys", () => {
     expect(html).not.toContain("类型");
     expect(html).not.toContain("Admin / Agent");
     expect(html).not.toContain("创建管理 / Agent");
-    expect(html).toContain("全局消费权限");
-    expect(html).toContain("任意启用中的 Consumer");
-    expect(html).toContain("consumer_id");
-    expect(html).toContain("关闭提示");
+    expect(html).not.toContain("全局消费权限");
+    expect(html).not.toContain("ec-badge-outline-warning");
     expect(html).toContain("撤销 automation-agent");
     expect(html).not.toContain("删除 automation-agent");
   });
@@ -86,32 +84,21 @@ describe("scope-only API keys", () => {
     expect(html).not.toContain("disabled");
   });
 
-  test("warns when deliveries:consume is selected in the create form", () => {
+  test("does not add a special warning for deliveries:consume", () => {
     const props = {
       name: "",
       onNameChange: () => {},
-      scopes: ["events:read"],
+      scopes: ["events:read", "deliveries:consume"],
       onToggleScope: () => {},
       createError: null,
       onDismissError: () => {},
       onCancel: () => {},
       onSubmit: () => {},
     };
-    const withoutConsume = renderToStaticMarkup(
-      createElement(ApiKeyCreateForm, props),
-    );
-    expect(withoutConsume).not.toContain("全局消费权限");
-
-    const withConsume = renderToStaticMarkup(
-      createElement(ApiKeyCreateForm, {
-        ...props,
-        scopes: ["events:read", "deliveries:consume"],
-      }),
-    );
-    expect(withConsume).toContain("全局消费权限");
-    expect(withConsume).toContain("任意启用中的 Consumer");
-    expect(withConsume).toContain("consumer_id");
-    expect(withConsume).toContain("关闭提示");
+    const html = renderToStaticMarkup(createElement(ApiKeyCreateForm, props));
+    expect(html).toContain("deliveries:consume");
+    expect(html).not.toContain("全局消费权限");
+    expect(html).not.toContain("关闭提示");
   });
 
   test("Consumers page has no key issuance and explains consumer_id selection", () => {

@@ -1,10 +1,9 @@
 import { createApiKey, deleteApiKey, listApiKeys, revokeApiKey } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import {
   ConfirmDialog,
-  InlineNotice,
   Modal,
   ProblemAlert,
   SecretRevealModal,
@@ -31,31 +30,12 @@ const ALL_SCOPES = [
   "settings:read",
 ];
 
-function GlobalConsumeNotice() {
-  return (
-    <span className="text-xs leading-relaxed">
-      <strong>全局消费权限：</strong>
-      勾选 <code>deliveries:consume</code> 后，持有此 Key 的客户端可通过 <code>consumer_id</code> 选择任意启用中的 Consumer，接收和确认投递。
-    </span>
-  );
-}
-
 function ApiKeyScopes({ scopes }: { scopes: readonly string[] }) {
   return (
     <div className="flex flex-wrap gap-1 max-w-[420px]">
-      {scopes.map((scope) => {
-        const globalConsume = scope === GLOBAL_CONSUME_SCOPE;
-        return (
-          <span
-            key={scope}
-            className={`ec-badge font-mono-code ${globalConsume ? "ec-badge-outline-warning" : "ec-badge-soft"}`}
-            title={globalConsume ? "全局消费权限：可选择任意启用中的 Consumer" : undefined}
-          >
-            {globalConsume && <AlertTriangle className="w-3 h-3" aria-hidden="true" />}
-            <span>{scope}</span>
-          </span>
-        );
-      })}
+      {scopes.map((scope) => (
+        <span key={scope} className="ec-badge ec-badge-soft font-mono-code">{scope}</span>
+      ))}
     </div>
   );
 }
@@ -108,11 +88,6 @@ export function ApiKeyCreateForm({
           ))}
         </div>
       </div>
-      {scopes.includes(GLOBAL_CONSUME_SCOPE) && (
-        <InlineNotice persist={false}>
-          <GlobalConsumeNotice />
-        </InlineNotice>
-      )}
       <ProblemAlert error={createError} onDismiss={onDismissError} />
       <div className="flex justify-end gap-2 pt-2">
         <button type="button" className="ec-btn" onClick={onCancel}>取消</button>
@@ -194,15 +169,7 @@ export function ApiKeysPage() {
   return (
     <div className="space-y-4">
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <InlineNotice id="api-keys-authorization" className="flex-1 min-w-[280px]">
-          <div className="space-y-1">
-            <GlobalConsumeNotice />
-            <p>
-              API Key 统一按 Scopes 授权，不绑定 Consumer；明文仅在创建时返回一次，列表接口永远不返回明文或 <code className="font-mono-code">key_hash</code>。
-            </p>
-          </div>
-        </InlineNotice>
+      <div className="flex justify-end">
         <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           创建 API Key
