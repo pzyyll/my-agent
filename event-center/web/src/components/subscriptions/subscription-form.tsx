@@ -45,14 +45,38 @@ type SubscriptionFormProps = {
   mode: "create" | "edit";
   consumers: Consumer[];
   sources: Source[];
+  catalogLoading?: boolean;
   initialConsumerId?: string;
   initialSourceId?: string;
   subscription?: Subscription;
   editSource?: Source;
   onCancel: () => void;
+  onGoToSources?: () => void;
+  onGoToConsumers?: () => void;
   onSave: (payload: SaveSubscriptionPayload) => Promise<void>;
   onPreview?: (body: PreviewRequestBody) => Promise<SubscriptionPreview>;
 };
+
+export type CreateSubscriptionBlock =
+  | { kind: "loading" }
+  | { kind: "missing"; sources: boolean; consumers: boolean }
+  | { kind: "ready" };
+
+export function createSubscriptionBlock(input: {
+  editing: boolean;
+  catalogLoading: boolean;
+  sourceCount: number;
+  consumerCount: number;
+}): CreateSubscriptionBlock {
+  if (input.editing) return { kind: "ready" };
+  if (input.catalogLoading) return { kind: "loading" };
+  const missingSources = input.sourceCount === 0;
+  const missingConsumers = input.consumerCount === 0;
+  if (missingSources || missingConsumers) {
+    return { kind: "missing", sources: missingSources, consumers: missingConsumers };
+  }
+  return { kind: "ready" };
+}
 
 function normalizeScopeMode(mode: string | undefined): GitHubScopeMode {
   return mode === "legacy_v1" || mode === "legacy_v2" ? mode : "current";
@@ -62,11 +86,14 @@ export function SubscriptionForm({
   mode,
   consumers,
   sources,
+  catalogLoading = false,
   initialConsumerId,
   initialSourceId,
   subscription,
   editSource,
   onCancel,
+  onGoToSources,
+  onGoToConsumers,
   onSave,
   onPreview,
 }: SubscriptionFormProps) {
@@ -98,13 +125,30 @@ export function SubscriptionForm({
   const activeSourceId = sourceId || sources[0]?.id || "";
   const resolvedSource = editing ? editSource : sources.find((s) => s.id === activeSourceId);
   const isGitHubWebhook = resolvedSource?.kind === "webhook" && resolvedSource.provider === "github";
+  const createBlock = createSubscriptionBlock({
+    editing,
+    catalogLoading,
+    sourceCount: sources.length,
+    consumerCount: consumers.length,
+  });
+
+  if (createBlock.kind !== "ready") {
+    return (
+      <SubscriptionCreateBlocked
+        block={createBlock}
+        onCancel={onCancel}
+        onGoToSources={onGoToSources}
+        onGoToConsumers={onGoToConsumers}
+      />
+    );
+  }
 
   if (!resolvedSource) {
     return (
       <div className="flex flex-col flex-1 min-h-0">
         <div className="flex-1 overflow-y-auto p-5">
           <div role="status" className="ec-card p-3 text-xs text-[var(--color-muted)]">
-            {editing ? "正在加载实际订阅的 Source…" : "正在加载 Source…"}
+            {editing ? "找不到该订阅绑定的 Source。" : "找不到所选 Source。"}
           </div>
         </div>
         <footer className="px-5 py-3.5 bg-[var(--color-base-200)] border-t border-[var(--color-border)] shrink-0 flex justify-end gap-2">
@@ -373,5 +417,70 @@ export function SubscriptionForm({
         </div>
       </footer>
     </form>
+  );
+}
+
+function SubscriptionCreateBlocked({
+  block,
+  onCancel,
+  onGoToSources,
+  onGoToConsumers,
+}: {
+  block: Exclude<CreateSubscriptionBlock, { kind: "ready" }>;
+  onCancel: () => void;
+  onGoToSources?: () => void;
+  onGoToConsumers?: () => void;
+}) {
+  const copy =
+    block.kind === "loading"
+      ? {
+          title: "正在加载 Consumer 与 Source…",
+          body: "列表返回后才能判断能否创建订阅。",
+        }
+      : block.sources && block.consumers
+        ? {
+            title: "还不能创建订阅",
+            body: "当前没有 Source，也没有 Consumer。请先创建事件源和消费者，再回来绑定。",
+          }
+        : block.sources
+          ? {
+              title: "还没有可用的 Source",
+              body: "创建订阅需要至少一个事件源。请先创建 Source，再回来绑定 Consumer。",
+            }
+          : {
+              title: "还没有可用的 Consumer",
+              body: "已有 Source，但还没有消费者可以接收事件。请先创建 Consumer，再回来绑定。",
+            };
+  const onlySources = block.kind === "missing" && block.sources && !block.consumers;
+  const onlyConsumers = block.kind === "missing" && block.consumers && !block.sources;
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0">
+      <div className="flex-1 overflow-y-auto p-5">
+        <div role="status" className="ec-card p-4 space-y-1.5">
+          <p className="text-sm font-bold">{copy.title}</p>
+          <p className="text-xs text-[var(--color-muted)]">{copy.body}</p>
+        </div>
+      </div>
+      <footer className="px-5 py-3.5 bg-[var(--color-base-200)] border-t border-[var(--color-border)] shrink-0 flex justify-end gap-2">
+        {block.kind === "missing" && block.sources && onGoToSources && (
+          <button type="button" className={onlySources ? "ec-btn ec-btn-primary" : "ec-btn"} onClick={onGoToSources}>
+            前往 Sources
+          </button>
+        )}
+        {block.kind === "missing" && block.consumers && onGoToConsumers && (
+          <button
+            type="button"
+            className={onlyConsumers || (block.sources && block.consumers) ? "ec-btn ec-btn-primary" : "ec-btn"}
+            onClick={onGoToConsumers}
+          >
+            前往 Consumers
+          </button>
+        )}
+        <button type="button" className="ec-btn" onClick={onCancel}>
+          取消
+        </button>
+      </footer>
+    </div>
   );
 }

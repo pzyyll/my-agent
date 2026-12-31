@@ -302,15 +302,35 @@ export function SubscriptionsPage() {
             />
           )
         ) : formTarget ? (
-          <SubscriptionForm
-            key={formKey}
-            mode="create"
-            consumers={consumersQuery.data?.items ?? []}
-            sources={(sourcesQuery.data?.items ?? []).map((s) => s.source)}
-            onCancel={() => setFormTarget(null)}
-            onSave={handleSave}
-            onPreview={handlePreview}
-          />
+          consumersQuery.isError || sourcesQuery.isError ? (
+            <div className="p-5 space-y-3">
+              <ProblemAlert error={consumersQuery.error ?? sourcesQuery.error} />
+              <div className="flex justify-end">
+                <button type="button" className="ec-btn" onClick={() => setFormTarget(null)}>
+                  关闭
+                </button>
+              </div>
+            </div>
+          ) : (
+            <SubscriptionForm
+              key={formKey}
+              mode="create"
+              catalogLoading={consumersQuery.isPending || sourcesQuery.isPending}
+              consumers={consumersQuery.data?.items ?? []}
+              sources={(sourcesQuery.data?.items ?? []).map((s) => s.source)}
+              onCancel={() => setFormTarget(null)}
+              onGoToSources={() => {
+                setFormTarget(null);
+                void navigate({ to: "/sources" });
+              }}
+              onGoToConsumers={() => {
+                setFormTarget(null);
+                void navigate({ to: "/consumers" });
+              }}
+              onSave={handleSave}
+              onPreview={handlePreview}
+            />
+          )
         ) : null}
       </Modal>
 
