@@ -1,6 +1,6 @@
 {
   "name": "@pzyyll/event-center-pi-roam-provider",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Server-only Event Center consumer provider contract for Pi Roam plugins",
   "type": "module",
   "license": "UNLICENSED",
