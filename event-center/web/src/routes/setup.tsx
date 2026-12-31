@@ -1,25 +1,48 @@
-import { setupAdmin } from "@event-center/sdk/generated";
+import { getHealthz, setupAdmin } from "@event-center/sdk/generated";
 import { useForm } from "@tanstack/react-form";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Moon, ShieldCheck, Sun, Zap } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { z } from "zod";
 import { unwrap } from "../lib/api.ts";
 import { useAuth } from "../lib/auth.tsx";
+import { formatVersionLabel } from "../lib/format.ts";
 import { toggleColorScheme } from "../lib/theme.ts";
 import { ProblemAlert, useToast } from "../components/ui/primitives.tsx";
 
-export function AuthLayout({ badge, children }: { badge: string; children: ReactNode }) {
+export function AuthLayout({
+  badge,
+  version,
+  children,
+}: {
+  badge: string;
+  version?: string | null;
+  children: ReactNode;
+}) {
   const toast = useToast();
+  const healthQuery = useQuery({
+    queryKey: ["system", "healthz"],
+    queryFn: async () => unwrap(await getHealthz()),
+    enabled: version === undefined,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const versionLabel = formatVersionLabel(version !== undefined ? version : healthQuery.data?.version);
   return (
     <div className="min-h-screen flex flex-col bg-[var(--color-base-200)]">
       <header className="ec-header h-16 shrink-0 px-4 lg:px-6 flex items-center justify-between border-b border-[var(--color-border)]">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-[var(--radius-field)] bg-[var(--color-primary)] text-[var(--color-primary-content)] flex items-center justify-center border border-[var(--color-border-strong)]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-[var(--radius-field)] bg-[var(--color-primary)] text-[var(--color-primary-content)] flex items-center justify-center border border-[var(--color-border-strong)] shrink-0">
             <Zap className="w-4 h-4" aria-hidden="true" />
           </div>
-          <span className="font-extrabold text-sm">Event Center</span>
-          <span className="ec-badge ec-badge-soft">{badge}</span>
+          <div className="min-w-0">
+            <div className="font-extrabold text-sm leading-tight truncate">Event Center</div>
+            <div className="text-xs text-[var(--color-muted)] leading-tight font-mono-code">
+              {versionLabel}
+            </div>
+          </div>
+          <span className="ec-badge ec-badge-soft shrink-0">{badge}</span>
         </div>
         <button
           type="button"
