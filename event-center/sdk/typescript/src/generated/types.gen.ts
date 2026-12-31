@@ -6,6 +6,10 @@ export type ClientOptions = {
 
 export type Health = {
     status: 'ok';
+    /**
+     * Version of the running Event Center build
+     */
+    version: string;
 };
 
 export type Problem = {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatTime, runBatchReplay, splitCSV } from "../src/lib/format.ts";
+import { formatTime, formatVersionLabel, runBatchReplay, splitCSV } from "../src/lib/format.ts";
 
 describe("web helpers", () => {
   test("splitCSV trims whitespace and drops empty segments", () => {
@@ -22,5 +22,15 @@ describe("web helpers", () => {
     expect(formatTime(null)).toBe("—");
     expect(formatTime("2026-12-29T00:56:14Z")).toBe("2026-12-29 00:56:14 UTC");
     expect(formatTime("not-a-date")).toBe("not-a-date");
+  });
+
+  test("formatVersionLabel prefixes semver versions and keeps other labels or a dash", () => {
+    expect(formatVersionLabel("0.8.0")).toBe("v0.8.0");
+    expect(formatVersionLabel(" 1.2.3-rc.1 ")).toBe("v1.2.3-rc.1");
+    expect(formatVersionLabel("v0.8.0")).toBe("v0.8.0");
+    expect(formatVersionLabel("dev")).toBe("dev");
+    expect(formatVersionLabel(undefined)).toBe("—");
+    expect(formatVersionLabel(null)).toBe("—");
+    expect(formatVersionLabel("  ")).toBe("—");
   });
 });

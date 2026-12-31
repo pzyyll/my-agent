@@ -13,6 +13,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"go.uber.org/zap"
 
+	"github.com/czllo/event-center/server/internal/buildinfo"
 	"github.com/czllo/event-center/server/internal/config"
 	gen "github.com/czllo/event-center/server/internal/httpapi/generated"
 	"github.com/czllo/event-center/server/internal/observability"
@@ -62,7 +63,7 @@ func (s *Server) logger() *zap.Logger {
 
 // GetHealthz implements GET /healthz.
 func (s *Server) GetHealthz(_ context.Context, _ gen.GetHealthzRequestObject) (gen.GetHealthzResponseObject, error) {
-	return gen.GetHealthz200JSONResponse{Status: gen.Ok}, nil
+	return gen.GetHealthz200JSONResponse{Status: gen.Ok, Version: buildinfo.Current()}, nil
 }
 
 // GetReadyz implements GET /readyz.
@@ -79,7 +80,7 @@ func (s *Server) GetReadyz(ctx context.Context, _ gen.GetReadyzRequestObject) (g
 			return gen.GetReadyz503ApplicationProblemPlusJSONResponse(p), nil
 		}
 	}
-	return gen.GetReadyz200JSONResponse{Status: gen.Ok}, nil
+	return gen.GetReadyz200JSONResponse{Status: gen.Ok, Version: buildinfo.Current()}, nil
 }
 
 // ---- conversions ----

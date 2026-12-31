@@ -5,6 +5,12 @@ export function formatTime(iso?: string | null): string {
   return d.toISOString().replace("T", " ").slice(0, 19) + " UTC";
 }
 
+export function formatVersionLabel(version?: string | null): string {
+  const value = version?.trim();
+  if (!value) return "—";
+  return /^\d/.test(value) ? `v${value}` : value;
+}
+
 export function splitCSV(raw: string): string[] {
   return raw
     .split(",")

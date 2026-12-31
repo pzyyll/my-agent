@@ -13,7 +13,10 @@ WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/event-center ./cmd/event-center
+COPY version.txt ./version.txt
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+    -ldflags="-s -w -X github.com/czllo/event-center/server/internal/buildinfo.Version=$(tr -d '[:space:]' < version.txt)" \
+    -o /out/event-center ./cmd/event-center
 
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata wget && addgroup -S eventcenter && adduser -S -G eventcenter -h /home/eventcenter eventcenter

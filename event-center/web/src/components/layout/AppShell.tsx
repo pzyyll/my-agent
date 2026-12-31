@@ -26,6 +26,7 @@ import {
 import { useState, type ReactElement, type ReactNode } from "react";
 import { unwrap } from "../../lib/api.ts";
 import { useAuth } from "../../lib/auth.tsx";
+import { formatVersionLabel } from "../../lib/format.ts";
 import { toggleColorScheme } from "../../lib/theme.ts";
 import { useToast } from "../ui/primitives.tsx";
 
@@ -191,7 +192,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </div>
                 <div className="min-w-0">
                   <div className="font-extrabold text-sm leading-tight truncate">Event Center</div>
-                  <div className="text-xs text-[var(--color-muted)] leading-tight font-mono-code">Web Admin</div>
+                  <div className="text-xs text-[var(--color-muted)] leading-tight font-mono-code">
+                    {formatVersionLabel(readyQuery.data?.version)}
+                  </div>
                 </div>
               </div>
               {isMobile ? (

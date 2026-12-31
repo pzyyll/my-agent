@@ -1,30 +1,42 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/czllo/event-center/server/internal/buildinfo"
 )
 
 func TestHealth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	router := NewRouter(Dependencies{})
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /healthz status = %d, want 200; body: %s", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode health response: %v", err)
-	}
-	if body.Status != "ok" {
-		t.Fatalf("health status = %q, want ok", body.Status)
+	previous := buildinfo.Version
+	buildinfo.Version = "1.2.3"
+	t.Cleanup(func() { buildinfo.Version = previous })
+	router := NewRouter(Dependencies{Ready: func(context.Context) error { return nil }})
+	for _, path := range []string{"/healthz", "/readyz"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200; body: %s", path, rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Status  string `json:"status"`
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %s response: %v", path, err)
+		}
+		if body.Status != "ok" {
+			t.Fatalf("%s status = %q, want ok", path, body.Status)
+		}
+		if body.Version != "1.2.3" {
+			t.Fatalf("%s version = %q, want 1.2.3", path, body.Version)
+		}
 	}
 }

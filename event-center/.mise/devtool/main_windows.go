@@ -97,13 +97,18 @@ func supervise() error {
 	if err != nil {
 		return fmt.Errorf("go is not on PATH; run mise install in event-center")
 	}
+	versionRaw, err := os.ReadFile(filepath.Join(root, "version.txt"))
+	if err != nil {
+		return fmt.Errorf("read version.txt: %w", err)
+	}
+	ldflags := "-X github.com/czllo/event-center/server/internal/buildinfo.Version=" + strings.TrimSpace(string(versionRaw))
 
 	api := exec.Command(watchexec,
 		"--restart", "--stop-timeout", "5s",
 		"--watch", filepath.Join(root, "server"),
 		"--exts", "go,sql,mod,sum",
 		"--workdir", filepath.Join(root, "server"),
-		"--", goTool, "run", "./cmd/event-center")
+		"--", goTool, "run", "-ldflags", ldflags, "./cmd/event-center")
 	api.Dir = root
 	api.Env = append(os.Environ(), env...)
 	api.Stdout = os.Stdout

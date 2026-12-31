@@ -7,5 +7,6 @@
 set -euo pipefail
 # shellcheck disable=SC1091
 source .mise/scripts/dev-env.sh
+VERSION="$(tr -d '[:space:]' < version.txt)"
 cd server
-exec go run ./cmd/event-center
+exec go run -ldflags="-X github.com/czllo/event-center/server/internal/buildinfo.Version=${VERSION}" ./cmd/event-center
