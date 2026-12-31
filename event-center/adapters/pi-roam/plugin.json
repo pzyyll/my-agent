@@ -3,7 +3,7 @@
   "name": "event.center",
   "version": "0.8.0",
   "title": "Event Center",
-  "description": "Consumes Event Center deliveries into Pi Roam, exposes switchable management tools with separate owner-approved grants, and provides the native owner approval panel.",
+  "description": "Delivers external events to Pi Roam sessions and provides management tools and a session Routines panel.",
   "icon": "forum",
   "requires": [
     "pi.harness",

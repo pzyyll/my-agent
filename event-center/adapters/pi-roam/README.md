@@ -29,6 +29,15 @@ If no route can manage webhooks the watcher result contains `pending_repair` wit
 
 Before the first global save, the legacy environment variables listed in the [project README](../../README.md#pi-roam-adapter) remain available for tests and development. A saved global configuration takes precedence over them.
 
+## Session routines
+
+Open **Routines** from the session's **+** menu. Each card shows one subscription for the current session. Opening the panel does not create a consumer. A session without a stored consumer has no cards, even if a legacy environment-only runner is active.
+
+- The header follows the current consumer's transport. A connected stream does not verify the GitHub webhook. An idle repository can have a healthy connection.
+- Refresh the list after an agent changes a subscription. Open a card to inspect the source, filters, excluded actors, recent deliveries and technical IDs. For a GitHub webhook, use the connection check to read the registered events. The check never creates or repairs a hook.
+- A delivery acknowledgment means that Pi Roam accepted the input. It does not mean the agent finished the task.
+- Readers can inspect routines. Editors can pause, resume or remove a subscription. Pausing stops new matches but does not cancel queued deliveries. Removing a subscription also deletes its delivery records. Neither action changes the shared source, the GitHub webhook or subscriptions in other sessions.
+
 ## Tools and events
 
 The plugin registers ten `event__center__tools__*` management tools through Pi Roam's native tool-switch kind: sources, repository and release watches, webhook creation, subscriptions, pause/resume, and history. Tool calls run through a worker-only broker on the server. The consumer id is always the server-derived session; tool arguments cannot choose another session.

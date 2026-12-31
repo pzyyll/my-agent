@@ -37,32 +37,32 @@ Follow the TDD skill. For each step run its command before and after the minimal
 
 ### 1. Observe consumption
 
-- [ ] Through EventConsumer.run, test idle stream open, EOF and retry, fatal auth, and abort. Add optional status notifications at the real transport boundary. Keep claim, ACK, NACK and provider behavior unchanged. Do not infer connection from a recent delivery.
-- [ ] Run `(cd ../../sdk/typescript && bun test tests/stream.test.ts)` for each cycle.
+- [x] Through EventConsumer.run, test idle stream open, EOF and retry, fatal auth, and abort. Add optional status notifications at the real transport boundary. Keep claim, ACK, NACK and provider behavior unchanged. Do not infer connection from a recent delivery.
+- [x] Run `(cd ../../sdk/typescript && bun test tests/stream.test.ts)` for each cycle.
 
 ### 2. Read the current session
 
-- [ ] Exercise EventCenterRoutines.list with a reader and an unknown session. Deny unauthorized access; return an empty list without provisioning for an authorized unbound session. Distinguish missing configuration and API failure.
-- [ ] Test two consumers sharing one source. Filter and paginate by consumer. Derive current status from the active runner, discard stale observations on configuration changes. Load source, effective filters, excluded actors, delivery summary and failure state. Return safe fields only.
-- [ ] Run `node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit tests/routines.test.ts` for each cycle.
+- [x] Exercise EventCenterRoutines.list with a reader and an unknown session. Deny unauthorized access; return an empty list without provisioning for an authorized unbound session. Distinguish missing configuration and API failure.
+- [x] Test two consumers sharing one source. Filter and paginate by consumer. Derive current status from the active runner, discard stale observations on configuration changes. Load source, effective filters, excluded actors, delivery summary and failure state. Return safe fields only.
+- [x] Run `node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit tests/routines.test.ts` for each cycle.
 
 ### 3. Inspect and control a subscription
 
-- [ ] Test detail, check and recent delivery records. Verify source identity and registration using a read-only GitHub lookup when possible. Never report success on missing evidence. Show event type, receipt and ACK times when known, attempts and safe errors. Do not treat ACK as agent completion.
-- [ ] Test editor vs reader, missing and foreign IDs. Recheck ownership on every call. PATCH only enabled or DELETE only the owned subscription. Never pause or delete the source. No global credential or payload in the page.
-- [ ] Repeat the Task 2 command per behavior.
+- [x] Test detail, check and recent delivery records. Verify source identity and registration using a read-only GitHub lookup when possible. Never report success on missing evidence. Show event type, receipt and ACK times when known, attempts and safe errors. Do not treat ACK as agent completion.
+- [x] Test editor vs reader, missing and foreign IDs. Recheck ownership on every call. PATCH only enabled or DELETE only the owned subscription. Never pause or delete the source. No global credential or payload in the page.
+- [x] Repeat the Task 2 command per behavior.
 
 ### 4. Present the session panel
 
-- [ ] Test opening a single Routines sidePart, list refresh, independent switches, failure and empty states. Use the native kit, semantic tokens and en/zh messages. Refresh active data without creating another consumer or stream. Disable duplicate submissions and handle failures.
-- [ ] Test detail, check, recent activity, failed delivery, technical IDs and filters, back navigation, cancel and confirm removal. Never show action success before the server accepts it. Keep the view scoped to the active session.
-- [ ] Run `node --import @earendil-works/pi-roam/v1/testing/page --test --test-force-exit tests/routines.test.tsx` per behavior.
+- [x] Test opening a single Routines sidePart, list refresh, independent switches, failure and empty states. Use the native kit, semantic tokens and en/zh messages. Refresh active data without creating another consumer or stream. Disable duplicate submissions and handle failures.
+- [x] Test detail, check, recent activity, failed delivery, technical IDs and filters, back navigation, cancel and confirm removal. Never show action success before the server accepts it. Keep the view scoped to the active session.
+- [x] Run `node --import @earendil-works/pi-roam/v1/testing/page --test --test-force-exit tests/routines.test.tsx` per behavior.
 
 ## Final Validation
 
-- [ ] From the adapter run `bun run check:plugin`, `bun run test:plugin`, `(cd ../../sdk/typescript && bun test)` and `git diff --check`. Check resolved Pi Roam versions. Report baseline failures separately.
-- [ ] Compare the actual component with the HTML below using identical representative test data in a browser. Inspect light and dark, narrow (320/375) and wide (817/1024), list, details and failure/empty states. Check 48 px header, 30 px controls, status shapes, 15 px lane, 11 px cards, 8 px gaps, 12–14 px inset, native switch, actual text hierarchy, detail collapse at 640 px and no horizontal overflow. Exclude prototype controls. Document deviations, fix material differences and repeat.
-- [ ] Review the changed implementation against the seams and inspect authorization, ownership, partial failures and real data paths. Commit only scoped files locally.
+- [x] From the adapter run `bun run check:plugin`, `bun run test:plugin`, `(cd ../../sdk/typescript && bun test)` and `git diff --check`. Check resolved Pi Roam versions. Report baseline failures separately.
+- [x] Compare the actual component with the HTML below using identical representative test data in a browser. Inspect light and dark, narrow (320/375) and wide (817/1024), list, details and failure/empty states. Check 48 px header, 30 px controls, status shapes, 15 px lane, 11 px cards, 8 px gaps, 12–14 px inset, native switch, actual text hierarchy, detail collapse at 640 px and no horizontal overflow. Exclude prototype controls. Document deviations, fix material differences and repeat.
+- [x] Review the changed implementation against the seams and inspect authorization, ownership, partial failures and real data paths. Commit only scoped files locally.
 
 ## Failure Behavior
 
@@ -81,6 +81,16 @@ No migration or installation changes. Do not publish, push, reload the running p
 An idle stream is not evidence of failure. A source may be shared. Prefer explicit unverified state to guesses. Use host controls even when their fonts or metrics differ slightly from the standalone preview.
 
 **Open Questions:** None.
+
+## Acceptance record
+
+- The SDK passed 32 tests and its type check. The Pi Roam plugin check found no issues. The adapter passed 19 server tests and 23 page tests. The type check now includes TSX. It still reports the three pre-existing errors in `availability.server.ts`, `settings.server.ts` and `tests/provider.test.ts`.
+- The Go and PostgreSQL test in `tests/go-e2e.test.ts` used the Pi test host and a local GitHub endpoint. It verified the real session subscription, registration check, ACK history, pause and removal. The shared source and board subscription stayed active.
+- The session remote publishes stream changes through Chord, without a second consumer or polling. Subscription and delivery details update on navigation or refresh. Summaries use the newest 50 deliveries; details show up to 20. A separate query detects dead letters.
+- Edge rendered the exported HTML and the React view with equivalent fixture data, actual Elanor controls and the Earendil stylesheet. This was an isolated component check, not a reload of the installed plugin. At 320 and 375 px the first card was 104 px high in both renders. At 817 and 1024 px it was 108 px. The header, header buttons, switches and status marks matched at 48, 30, 32 × 24 and 13 px respectively. No horizontal page overflow occurred.
+- The detail panel stacks at 640 px and below. The implementation adds queue and deletion warnings, omits the prototype footer and shows real event types rather than invented issue numbers. These changes can affect text wrapping and section heights.
+
+Side-by-side captures (reference on the left, component on the right): [light list](routines-list-comparison.png) and [dark detail](routines-detail-comparison.png).
 
 ## Widget v2 — standalone HTML
 

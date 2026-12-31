@@ -1,0 +1,734 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createElement } from "react";
+import { fireEvent } from "@testing-library/dom";
+import { waitFor } from "@testing-library/dom";
+import { allow, BACKGROUND_CONTEXT as context, deny } from "@earendil-works/pi-roam/v1";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import { pageStandIns } from "@earendil-works/pi-roam/v1/testing/page";
+import { useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+  EventCenterRoutines,
+  type Routine,
+  type RoutineCheck,
+  type RoutineDelivery,
+  type RoutineDetail,
+  type RoutineSnapshot,
+  type RoutineStream,
+} from "../routines.ts";
+import { RoutinesPanel } from "../routines-panel.tsx";
+import webFacet from "../web.tsx";
+
+const SESSION_A = ids.session("session-a");
+const SESSION_B = ids.session("session-b");
+const CONVERSATION = ids.conversation("1");
+const ROUTE = { value: undefined, inner: [], go: () => {}, replace: () => {} };
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+const routine = (over: Partial<Routine> = {}): Routine => ({
+  subscriptionId: "sub-1",
+  sourceId: "src-1",
+  consumerId: "consumer-72",
+  name: "pi-x-ide",
+  repository: "balaenis/pi-x-ide",
+  kind: "github",
+  enabled: true,
+  sourceStatus: "active",
+  consumerStatus: "active",
+  types: ["github.issue.opened", "github.pull_request.*"],
+  excludeActors: [],
+  scopeMode: "current",
+  lastReceivedAt: minutesAgo(3),
+  lastDeliveredAt: minutesAgo(2),
+  failed: false,
+  ...over,
+});
+
+const delivery = (over: Partial<RoutineDelivery> = {}): RoutineDelivery => ({
+  id: "delivery-1",
+  type: "github.issue.opened",
+  status: "acknowledged",
+  receivedAt: minutesAgo(3),
+  deliveredAt: minutesAgo(2),
+  attempts: 1,
+  maxAttempts: 5,
+  ...over,
+});
+
+const snapshot = (over: Partial<RoutineSnapshot> = {}): RoutineSnapshot => ({
+  configured: true,
+  canEdit: true,
+  stream: "connected",
+  items: [routine()],
+  ...over,
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+type Implementations = {
+  list?: (session: string) => Promise<RoutineSnapshot> | RoutineSnapshot;
+  detail?: (session: string, subscriptionId: string) => Promise<RoutineDetail> | RoutineDetail;
+  check?: (session: string, subscriptionId: string) => Promise<RoutineCheck> | RoutineCheck;
+  setEnabled?: (session: string, subscriptionId: string, enabled: boolean) => Promise<unknown> | unknown;
+  remove?: (session: string, subscriptionId: string) => Promise<unknown> | unknown;
+  authorize?: boolean;
+};
+
+async function openPanel(options: {
+  session?: typeof SESSION_A;
+  snapshot?: RoutineSnapshot;
+  detail?: RoutineDetail;
+  check?: RoutineCheck;
+  impl?: Implementations;
+  language?: string;
+  withFacet?: boolean;
+} = {}) {
+  const calls: { name: string; session: string; args?: unknown }[] = [];
+  const sessions: string[] = [];
+  const snap = options.snapshot ?? snapshot();
+  const impl = options.impl ?? {};
+  const writables: { set(value: RoutineStream): void }[] = [];
+  const page = await pageStandIns(
+    {
+      builtIns: options.withFacet ? ["things", "preferences", "transcript"] : ["things", "preferences"],
+      ...(options.withFacet ? { facets: [{ name: "event.center", facet: webFacet }] } : {}),
+      ...(options.language ? { language: options.language } : {}),
+      serve: [
+        {
+          serve(host) {
+            host.serve(
+              EventCenterRoutines,
+              (params, _principal, _admitted, self) => {
+                sessions.push(params.session);
+                const liveStream = self.writable<RoutineStream>(snap.stream);
+                writables.push(liveStream);
+                return {
+                  stream: self.derive([liveStream], ([value]) => value),
+                  list: async () => {
+                    calls.push({ name: "list", session: params.session });
+                    return impl.list ? await impl.list(params.session) : snap;
+                  },
+                  detail: async ({ subscriptionId }: { subscriptionId: string }) => {
+                    calls.push({ name: "detail", session: params.session, args: { subscriptionId } });
+                    if (impl.detail) return await impl.detail(params.session, subscriptionId);
+                    return {
+                      routine: snap.items.find((item) => item.subscriptionId === subscriptionId) ?? routine({ subscriptionId }),
+                      deliveries: [delivery()],
+                    };
+                  },
+                  check: async ({ subscriptionId }: { subscriptionId: string }) => {
+                    calls.push({ name: "check", session: params.session, args: { subscriptionId } });
+                    if (impl.check) return await impl.check(params.session, subscriptionId);
+                    return options.check ?? { status: "verified", events: ["issues", "pull_request", "release", "ping"] };
+                  },
+                  setEnabled: async ({ subscriptionId, enabled }: { subscriptionId: string; enabled: boolean }) => {
+                    calls.push({ name: "setEnabled", session: params.session, args: { subscriptionId, enabled } });
+                    if (impl.setEnabled) await impl.setEnabled(params.session, subscriptionId, enabled);
+                    return null;
+                  },
+                  remove: async ({ subscriptionId }: { subscriptionId: string }) => {
+                    calls.push({ name: "remove", session: params.session, args: { subscriptionId } });
+                    if (impl.remove) await impl.remove(params.session, subscriptionId);
+                    return null;
+                  },
+                };
+              },
+              {
+                admit: (_params: any, _caller: any, self: any) =>
+                  self.derive([], () => (impl.authorize === false ? deny("Not allowed") : allow({}))),
+              },
+            );
+          },
+        },
+      ],
+    },
+    context,
+  );
+  const render = (session: typeof SESSION_A = options.session ?? SESSION_A) =>
+    page.render(createElement(RoutinesPanel, { session, conversation: CONVERSATION, route: ROUTE }));
+  render();
+  const setStream = (next: RoutineStream) => {
+    for (const writable of writables) {
+      try {
+        writable.set(next);
+      } catch {
+        // A retired StrictMode activation.
+      }
+    }
+  };
+  return { page, calls, sessions, setStream, writables, render };
+}
+
+const bodyText = () => document.body.textContent ?? "";
+
+async function see(text: string) {
+  await waitFor(() => assert.ok(bodyText().includes(text), `missing "${text}" in: ${bodyText()}`), {
+    timeout: 5000,
+  });
+}
+
+function notSee(text: string) {
+  assert.equal(bodyText().includes(text), false, `unexpected "${text}" in: ${bodyText()}`);
+}
+
+function PartsProbe() {
+  const parts = useRegistry(SessionParts);
+  return createElement("div", {
+    "data-parts": parts === undefined ? "loading" : parts.map((part) => part.slot + ":" + part.part).join(","),
+  });
+}
+
+async function openDetail(page: Awaited<ReturnType<typeof openPanel>>["page"]) {
+  await see("pi-x-ide");
+  await page.user.click(page.screen.getByText("pi-x-ide"));
+  await see("Subscription details");
+}
+
+function isDisabled(element: Element): boolean {
+  return (
+    (element as HTMLButtonElement).disabled === true ||
+    element.getAttribute("aria-disabled") === "true" ||
+    element.hasAttribute("data-disabled")
+  );
+}
+
+test("the web facet contributes one Routines side part", async (t) => {
+  const page = await pageStandIns(
+    { facets: [{ name: "event.center", facet: webFacet }], builtIns: ["things", "preferences", "transcript"] },
+    context,
+  );
+  t.after(() => page.close(context));
+  page.render(createElement(PartsProbe));
+  await waitFor(() => {
+    const value = document.querySelector("[data-parts]")?.getAttribute("data-parts") ?? "";
+    assert.ok(value.includes("event.center.routines"), value);
+  });
+  const parts = (document.querySelector("[data-parts]")?.getAttribute("data-parts") ?? "").split(",");
+  assert.deepEqual(parts.filter((part) => part.startsWith("side:event.center.")), ["side:event.center.routines"]);
+});
+
+test("list loads the active session's subscriptions and refreshes on demand", async (t) => {
+  let count = 0;
+  const { page, calls, sessions } = await openPanel({
+    impl: {
+      list: () =>
+        snapshot({
+          items: count++ === 0 ? [routine()] : [routine({ name: "refreshed-name", subscriptionId: "sub-2", enabled: false })],
+        }),
+    },
+  });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  assert.equal(sessions[0], "session-a");
+  assert.deepEqual(calls.map((call) => call.name), ["list"]);
+  await see("1 enabled · 0 paused");
+  await page.user.click(page.screen.getByLabelText("Refresh"));
+  await see("refreshed-name");
+  assert.deepEqual(calls.map((call) => call.name), ["list", "list"]);
+  await see("0 enabled · 1 paused");
+  await see("Refreshed ·");
+  notSee("pi-x-ide");
+  assert.deepEqual(page.errors, []);
+});
+
+test("live stream state updates without a refresh or another stream", async (t) => {
+  const { page, calls, setStream } = await openPanel();
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+  assert.ok(page.screen.getAllByText("Connected").length >= 1);
+  setStream("reconnecting");
+  await see("Reconnecting");
+  await see("The event stream is reconnecting automatically; subscriptions stay enabled.");
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+  setStream("disconnected");
+  await see("Disconnected");
+  await see("The consumer connection has stopped. Check the Event Center credentials.");
+  assert.equal(calls.filter((call) => call.name === "list").length, 1);
+  assert.equal(calls.filter((call) => call.name === "detail").length, 0);
+  assert.deepEqual(page.errors, []);
+});
+
+test("setup, empty, paused, failed and unknown states stay distinct", async (t) => {
+  const first = await openPanel({ snapshot: snapshot({ configured: false, items: [] }) });
+  try {
+    await see("Event Center is not configured");
+    await see("Ask the Pi owner to connect Event Center in Settings.");
+    assert.equal(callsOf(first).length, 1);
+  } finally {
+    await first.page.close(context);
+  }
+  const second = await openPanel({ snapshot: snapshot({ configured: true, items: [] }) });
+  try {
+    await see("No subscriptions in this session");
+    await see("After this session subscribes to events, its sources, connection status, and recent deliveries show here.");
+  } finally {
+    await second.page.close(context);
+  }
+  const third = await openPanel({
+    snapshot: snapshot({
+      stream: "unknown",
+      items: [
+        routine({ subscriptionId: "sub-1", name: "paused-one", enabled: false }),
+        routine({ subscriptionId: "sub-2", name: "failed-one", failed: true }),
+      ],
+    }),
+  });
+  try {
+    await see("paused-one");
+    await see("Paused");
+    await see("failed-one");
+    await see("Needs attention");
+    await see("The event stream status is unknown");
+    notSee("Listening");
+    third.setStream("connected");
+    await see("Delivery failed");
+    notSee("The event stream status is unknown");
+  } finally {
+    await third.page.close(context);
+  }
+});
+
+function callsOf(panel: Awaited<ReturnType<typeof openPanel>>) {
+  return panel.calls.filter((call) => call.name === "list");
+}
+
+test("Chinese messages render for the session panel", async (t) => {
+  const { page } = await openPanel({ language: "zh-CN", withFacet: true });
+  t.after(() => page.close(context));
+  await see("当前会话");
+  await see("1 已启用 · 0 已暂停");
+  await see("监听中");
+  await see("关闭订阅只停止新匹配，已排队的投递仍会被领取。");
+  assert.ok(page.screen.getByRole("switch", { name: "启用 pi-x-ide" }));
+  assert.deepEqual(page.errors, []);
+});
+
+test("switches act independently, wait for the server, and keep the last confirmed state on failure", async (t) => {
+  const firstWrite = deferred<unknown>();
+  const secondWrite = deferred<unknown>();
+  let writes = 0;
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({
+      items: [routine(), routine({ subscriptionId: "sub-2", name: "second-one", enabled: false })],
+    }),
+    impl: {
+      setEnabled: () => (writes++ === 0 ? firstWrite.promise : secondWrite.promise),
+    },
+  });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  const first = page.screen.getByRole("switch", { name: "Enable pi-x-ide" }) as HTMLButtonElement;
+  const second = page.screen.getByRole("switch", { name: "Enable second-one" }) as HTMLButtonElement;
+  assert.equal(first.getAttribute("aria-checked"), "true");
+  await page.user.click(first);
+  await waitFor(() => assert.equal(calls.filter((call) => call.name === "setEnabled").length, 1));
+  assert.equal(first.getAttribute("aria-checked"), "true");
+  assert.equal(isDisabled(first), true);
+  assert.equal(isDisabled(second), false);
+  await page.user.click(second);
+  await waitFor(() => assert.equal(calls.filter((call) => call.name === "setEnabled").length, 2));
+  assert.equal(isDisabled(second), true);
+  firstWrite.resolve({ ok: true });
+  await waitFor(() => assert.equal(first.getAttribute("aria-checked"), "false"));
+  await see("0 enabled · 2 paused");
+  secondWrite.resolve({ ok: true });
+  await waitFor(() => assert.equal(second.getAttribute("aria-checked"), "true"));
+  await see("1 enabled · 1 paused");
+
+  // Failure keeps the confirmed value and shows feedback; a retry can succeed.
+  const { page: failPage, calls: failCalls } = await openPanel({
+    impl: { setEnabled: () => Promise.reject(new Error("refused")) },
+  });
+  try {
+    await see("pi-x-ide");
+    const toggle = failPage.screen.getByRole("switch", { name: "Enable pi-x-ide" }) as HTMLButtonElement;
+    await failPage.user.click(toggle);
+    await see("The change was not applied. The switch keeps the last confirmed state.");
+    assert.equal(toggle.getAttribute("aria-checked"), "true");
+    assert.equal(failCalls.filter((call) => call.name === "setEnabled").length, 1);
+  } finally {
+    await failPage.close(context);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("readers see read-only switches and cannot remove", async (t) => {
+  const { page, calls } = await openPanel({ snapshot: snapshot({ canEdit: false }) });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  const toggle = page.screen.getByRole("switch", { name: "Enable pi-x-ide" }) as HTMLButtonElement;
+  assert.equal(isDisabled(toggle), true);
+  fireEvent.click(toggle);
+  await openDetail(page);
+  const remove = page.screen.getByRole("button", { name: "Remove subscription" }) as HTMLButtonElement;
+  assert.equal(isDisabled(remove), true);
+  assert.equal(calls.filter((call) => call.name === "setEnabled" || call.name === "remove").length, 0);
+});
+
+test("detail loads without an error flash, shows identity and filters, and checks registration explicitly", async (t) => {
+  const pendingDetail = deferred<RoutineDetail>();
+  const pendingCheck = deferred<RoutineCheck>();
+  let detailCalls = 0;
+  const { page, calls } = await openPanel({
+    impl: {
+      detail: () => {
+        detailCalls++;
+        if (detailCalls === 1) return pendingDetail.promise;
+        return { routine: routine(), deliveries: [delivery()] };
+      },
+      check: () => pendingCheck.promise,
+    },
+  });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  await page.user.click(page.screen.getByText("pi-x-ide"));
+  await see("Loading…");
+  notSee("Event Center subscriptions could not be loaded.");
+  assert.equal(page.screen.queryByRole("alert"), null);
+  pendingDetail.resolve({ routine: routine(), deliveries: [delivery()] });
+  await see("Subscription details");
+  await see("balaenis/pi-x-ide");
+  await see("Enable subscription");
+  await see("Turning this off stops new matches only; deliveries already queued can still be claimed.");
+  await see("GitHub Webhook");
+  await see("Unverified");
+  await see("GitHub registration has not been read yet.");
+  await see("github.issue.opened");
+  await see("github.pull_request.*");
+  await see("Excluded actors");
+  await see("None");
+  await see("SSE");
+  assert.deepEqual(calls.filter((call) => call.name === "detail").length, 1);
+  const check = page.screen.getByRole("button", { name: "Check connection" }) as HTMLButtonElement;
+  await page.user.click(check);
+  await waitFor(() => assert.equal(isDisabled(check), true));
+  pendingCheck.resolve({ status: "verified", events: ["issues", "pull_request", "release", "ping"] });
+  await see("Check complete: verified.");
+  await see("Registered: issues, pull_request, release, ping");
+  await waitFor(() => assert.equal(isDisabled(check), false));
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await see("This session");
+  await page.user.click(page.screen.getByText("pi-x-ide"));
+  await see("Subscription details");
+  assert.deepEqual(calls.filter((call) => call.name === "detail").length, 2);
+  assert.deepEqual(page.errors, []);
+});
+
+test("failed and missing checks never report success", async (t) => {
+  let attempt = 0;
+  const { page } = await openPanel({
+    impl: {
+      check: () => {
+        attempt++;
+        if (attempt === 1) return Promise.reject(new Error("github unavailable"));
+        return { status: "missing", events: [] };
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  const check = page.screen.getByRole("button", { name: "Check connection" }) as HTMLButtonElement;
+  await page.user.click(check);
+  await see("The check did not complete. Try again.");
+  await see("Unverified");
+  notSee("Check complete: verified.");
+  await waitFor(() => assert.equal(isDisabled(check), false));
+  await page.user.click(check);
+  await see("Check result: missing.");
+  await see("No matching GitHub webhook was found.");
+  await see("Missing");
+  notSee("Check complete: verified.");
+  notSee("Registered:");
+  assert.deepEqual(page.errors, []);
+});
+
+test("delivery records show type, times, attempts, safe error and the ACK caveat", async (t) => {
+  const deliveries = [
+    delivery({
+      id: "del-2",
+      type: "github.pull_request.closed",
+      status: "dead_letter",
+      receivedAt: minutesAgo(15),
+      deliveredAt: undefined,
+      attempts: 5,
+      maxAttempts: 5,
+      error: "consumer_refused",
+    }),
+    delivery({ id: "del-1", type: "github.issue.opened", attempts: 1, maxAttempts: 5 }),
+  ];
+  const { page, calls } = await openPanel({
+    impl: { detail: () => ({ routine: routine({ failed: true }), deliveries }) },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("Recent deliveries");
+  await see("Received by session");
+  await see("Delivery failed · retries exhausted");
+  await page.user.click(document.querySelector('[data-delivery="del-2"]')!);
+  await see("Delivery details");
+  await see("github.pull_request.closed");
+  await see("5 / 5");
+  await see("consumer_refused");
+  await see("None");
+  await see("Successful delivery only means the session accepted the input; it does not mean the agent finished processing it.");
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await see("Subscription details");
+  await page.user.click(document.querySelector('[data-delivery="del-1"]')!);
+  await see("Delivered");
+  await see("1 / 5");
+  notSee("consumer_refused");
+  assert.deepEqual(calls.filter((call) => call.name === "detail").length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("technical details show IDs, transport and filters and return to detail", async (t) => {
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [routine({ excludeActors: ["dependabot[bot]"], scopeMode: "current" })] }),
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await page.user.click(page.screen.getByText("Technical details"));
+  await see("Consumer ID");
+  await see("consumer-72");
+  await see("Source ID");
+  await see("src-1");
+  await see("Subscription ID");
+  await see("sub-1");
+  await see('{"types":["github.issue.opened","github.pull_request.*"]}');
+  await see('["dependabot[bot]"]');
+  await see("current");
+  await see("Click an ID's text to select it for copying.");
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await see("Subscription details");
+  assert.deepEqual(calls.filter((call) => call.name === "detail").length, 1);
+});
+
+test("removal explains cascade cleanup, cancels without a call, and updates only after the server accepts", async (t) => {
+  const pendingRemove = deferred<unknown>();
+  let removeCalls = 0;
+  const { page, calls } = await openPanel({
+    impl: {
+      remove: () => {
+        removeCalls++;
+        return pendingRemove.promise;
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await page.user.click(page.screen.getByRole("button", { name: "Remove subscription" }));
+  await see("Remove subscription?");
+  await see("Removing it also deletes this subscription's delivery records. Shared sources, webhooks, and other sessions are unaffected.");
+  await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+  await see("Subscription details");
+  assert.equal(calls.filter((call) => call.name === "remove").length, 0);
+  await page.user.click(page.screen.getByRole("button", { name: "Remove subscription" }));
+  await see("Remove subscription?");
+  const confirm = page.screen.getByRole("button", { name: "Remove subscription" }) as HTMLButtonElement;
+  const cancel = page.screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+  await page.user.click(confirm);
+  await waitFor(() => assert.equal(removeCalls, 1));
+  assert.equal(isDisabled(confirm), true);
+  assert.equal(isDisabled(cancel), true);
+  notSee("Subscription removed.");
+  pendingRemove.resolve({ ok: true });
+  await see("Subscription removed.");
+  await see("No subscriptions in this session");
+  notSee("pi-x-ide");
+  assert.equal(calls.filter((call) => call.name === "remove").length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a failed removal preserves the subscription and stays on confirmation", async (t) => {
+  const { page } = await openPanel({ impl: { remove: () => Promise.reject(new Error("refused")) } });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await page.user.click(page.screen.getByRole("button", { name: "Remove subscription" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Remove subscription" }));
+  await see("The subscription was not removed and is unchanged. Try again.");
+  await see("Remove subscription?");
+  await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+  await see("Subscription details");
+  await see("pi-x-ide");
+  assert.deepEqual(page.errors, []);
+});
+
+test("a failed initial load shows retry and a changed session shows only its own subscriptions", async (t) => {
+  let attempt = 0;
+  const panel = await openPanel({
+    impl: {
+      list: (session) => {
+        attempt++;
+        if (attempt === 1) throw new Error("api down");
+        return snapshot({
+          items: [
+            session === "session-a"
+              ? routine({ subscriptionId: "sub-a", name: "routine-a" })
+              : routine({ subscriptionId: "sub-b", name: "routine-b" }),
+          ],
+        });
+      },
+    },
+  });
+  t.after(() => panel.page.close(context));
+  await see("Event Center subscriptions could not be loaded.");
+  await panel.page.user.click(panel.page.screen.getByRole("button", { name: "Try again" }));
+  await see("routine-a");
+  await panel.page.user.click(panel.page.screen.getByText("routine-a"));
+  await see("Subscription details");
+  panel.render(SESSION_B);
+  await see("routine-b");
+  notSee("routine-a");
+  await see("This session");
+  assert.ok(panel.sessions.includes("session-a"));
+  assert.ok(panel.sessions.includes("session-b"));
+  assert.deepEqual(panel.page.errors, []);
+});
+
+test("stale detail and check results from a previous subscription do not overwrite the active one", async (t) => {
+  const detailA = deferred<RoutineDetail>();
+  const checkA = deferred<RoutineCheck>();
+  let detailCalls = 0;
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({
+      items: [
+        routine({ subscriptionId: "sub-a", name: "routine-a" }),
+        routine({ subscriptionId: "sub-b", name: "routine-b", types: ["github.release.published"], kind: "watcher", intervalSeconds: 900 }),
+      ],
+    }),
+    impl: {
+      detail: (_session, id) => {
+        detailCalls++;
+        if (id === "sub-a" && detailCalls === 1) return detailA.promise;
+        return {
+          routine:
+            id === "sub-a"
+              ? routine({ subscriptionId: "sub-a", name: "routine-a" })
+              : routine({ subscriptionId: "sub-b", name: "routine-b", types: ["github.release.published"], kind: "watcher", intervalSeconds: 900 }),
+          deliveries: [],
+        };
+      },
+      check: (_session, id) => (id === "sub-a" ? checkA.promise : { status: "missing", events: [] }),
+    },
+  });
+  t.after(() => page.close(context));
+  await see("routine-a");
+  await page.user.click(page.screen.getByText("routine-a"));
+  await see("Loading…");
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await see("routine-b");
+  await page.user.click(page.screen.getByText("routine-b"));
+  await see("Subscription details");
+  await see("routine-b");
+  detailA.resolve({ routine: routine({ subscriptionId: "sub-a", name: "routine-a" }), deliveries: [delivery()] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await see("routine-b");
+  notSee("routine-a");
+  const check = page.screen.getByRole("button", { name: "Check connection" });
+  await page.user.click(check);
+  await see("Check result: missing.");
+  assert.deepEqual(calls.filter((call) => call.name === "check").length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a delayed toggle completion wins over an older list refresh", async (t) => {
+  const pendingToggle = deferred<unknown>();
+  let listCount = 0;
+  const { page } = await openPanel({
+    impl: {
+      list: () => {
+        listCount++;
+        return snapshot({ items: [routine({ enabled: true })] });
+      },
+      setEnabled: () => pendingToggle.promise,
+    },
+  });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  const toggle = page.screen.getByRole("switch", { name: "Enable pi-x-ide" }) as HTMLButtonElement;
+  await page.user.click(toggle);
+  await waitFor(() => assert.equal(isDisabled(toggle), true));
+  await page.user.click(page.screen.getByLabelText("Refresh"));
+  await see("Refreshed ·");
+  assert.equal(listCount, 2);
+  pendingToggle.resolve({ ok: true });
+  await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "false"));
+  await see("0 enabled · 1 paused");
+  assert.deepEqual(page.errors, []);
+});
+
+test("a later refresh accepts a subscription changed outside the panel", async (t) => {
+  const { page } = await openPanel();
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  const toggle = page.screen.getByRole("switch", { name: "Enable pi-x-ide" });
+  await page.user.click(toggle);
+  await see("0 enabled · 1 paused");
+  // Another editor re-enabled the subscription before this refresh started.
+  await page.user.click(page.screen.getByLabelText("Refresh"));
+  await see("Refreshed ·");
+  assert.equal(toggle.getAttribute("aria-checked"), "true");
+});
+
+test("unauthorized sessions stay unavailable without listing", async (t) => {
+  const { page, calls } = await openPanel({ impl: { authorize: false } });
+  t.after(() => page.close(context));
+  await see("You cannot view this session's subscriptions.");
+  assert.equal(calls.length, 0);
+});
+
+test("unknown statuses and legacy or empty filters stay explicit", async (t) => {
+  const first = await openPanel({
+    snapshot: snapshot({
+      items: [
+        routine({ subscriptionId: "sub-1", name: "unknown-source", sourceStatus: "mystery", consumerStatus: "active" }),
+        routine({ subscriptionId: "sub-2", name: "unknown-consumer", sourceStatus: "active", consumerStatus: "" }),
+      ],
+    }),
+  });
+  try {
+    await see("unknown-source");
+    await see("Source status unknown");
+    await see("unknown-consumer");
+    await see("Consumer status unknown");
+    notSee("Listening");
+  } finally {
+    await first.page.close(context);
+  }
+  const second = await openPanel({
+    snapshot: snapshot({
+      items: [
+        routine({
+          subscriptionId: "sub-3",
+          name: "legacy-scope",
+          scopeMode: "legacy_v1",
+          types: ["github.pull_request.*"],
+        }),
+        routine({ subscriptionId: "sub-5", name: "legacy-v2", scopeMode: "legacy_v2", types: ["github.pull_request.*"] }),
+        routine({ subscriptionId: "sub-6", name: "deploy", kind: "webhook", types: ["deploy.succeeded"] }),
+        routine({ subscriptionId: "sub-4", name: "empty-filter", scopeMode: "current", types: [] }),
+      ],
+    }),
+  });
+  try {
+    await see("legacy-scope");
+    await see("github.pull_request.*");
+    notSee("All pull request activity");
+    await see("empty-filter");
+    await see("Webhook · Deployment succeeded");
+    await see("All events in effective scope");
+  } finally {
+    await second.page.close(context);
+  }
+});

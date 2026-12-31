@@ -1,0 +1,510 @@
+/* Session Routines panel: semantic tokens and the measurements of the Routines design (DESIGN.md and the plan's
+   standalone Widget v2 export). The panel is a vertical scroller and a container: narrow layout follows its own
+   width (640 px), not the host window. */
+
+.root {
+	--bg: var(--semantic-color-background-canvas);
+	--sub: var(--semantic-color-text-secondary);
+	--edge: var(--semantic-color-border-edge);
+	--fill: var(--semantic-color-background-fill-secondary);
+	--link: var(--semantic-color-text-link);
+	--neg: var(--semantic-color-text-negative);
+	container-type: inline-size;
+	block-size: 100%;
+	max-block-size: 100%;
+	min-block-size: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	background: var(--bg);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.root *,
+.root *::before,
+.root *::after {
+	box-sizing: border-box;
+}
+
+.root svg {
+	width: 18px;
+	height: 18px;
+	fill: currentColor;
+	flex: none;
+	color: var(--sub);
+}
+
+.panel {
+	--pad: clamp(
+		var(--semantic-dimension-space-padding-large),
+		2.2vw,
+		var(--semantic-dimension-space-padding-xxx-large)
+	);
+	--gap: var(--semantic-dimension-space-gap-small);
+	max-width: var(--semantic-dimension-size-max-width-content-medium);
+	margin: auto;
+	min-width: 0;
+	padding-bottom: 16px;
+}
+
+.header,
+.row,
+.note,
+.ico,
+.status,
+.summary,
+.meta,
+.line,
+.heading {
+	display: flex;
+	align-items: center;
+	gap: var(--gap);
+}
+
+.header {
+	height: 48px;
+	border-bottom: 1px solid var(--edge);
+	padding: 0 var(--pad);
+	background: var(--bg);
+	position: sticky;
+	top: 0;
+	z-index: 2;
+}
+
+.title {
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: 600;
+	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+.ico {
+	width: 30px;
+	height: 30px;
+	flex: none;
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.content {
+	padding: var(--pad);
+}
+
+.spacer {
+	flex: 1;
+}
+
+.heading {
+	font-size: 15px;
+	line-height: 1.4;
+	font-weight: 600;
+	margin: 24px 0 8px;
+}
+
+.content > .heading:first-child {
+	margin-top: 0;
+}
+
+.small,
+.note,
+.value,
+.meta,
+.summary,
+.status,
+.count {
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	color: var(--sub);
+	line-height: 1.4;
+}
+
+.note {
+	margin-top: 12px;
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.content > .note:first-child {
+	margin: 0 0 12px;
+}
+
+.status,
+.count {
+	border-radius: 9999px;
+	padding: 3px 8px;
+	gap: 4px;
+	white-space: nowrap;
+	background: var(--fill);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+}
+
+.status {
+	display: inline-flex;
+	background: color-mix(in oklch, currentColor 11%, transparent);
+}
+
+.ok {
+	color: var(--semantic-color-text-positive);
+}
+
+.warn {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.bad,
+.danger {
+	color: var(--neg);
+}
+
+.muted {
+	color: var(--sub);
+}
+
+.mark {
+	width: 13px;
+	height: 13px;
+	display: inline-grid;
+	place-items: center;
+	border-radius: 50%;
+	flex: none;
+	border: 2px solid currentColor;
+}
+
+.root .ok .mark {
+	background: currentColor;
+	border: 0;
+}
+
+.mark svg {
+	width: 12px;
+	height: 12px;
+	color: var(--bg);
+}
+
+.root .muted .mark {
+	border-style: dotted;
+}
+
+.root .bad .mark {
+	border: 0;
+}
+
+.root .bad .mark svg {
+	width: 13px;
+	height: 13px;
+	color: inherit;
+}
+
+.summary {
+	margin: 0 0 12px;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.summary b {
+	color: var(--semantic-color-text-primary);
+	font-weight: 600;
+}
+
+.lane {
+	background: var(--fill);
+	border-radius: 15px;
+	padding: 10px;
+	display: grid;
+	gap: 8px;
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.card,
+.list {
+	background: var(--bg);
+	border: 1px solid var(--edge);
+	border-radius: 11px;
+	min-width: 0;
+	position: relative;
+}
+
+.list {
+	border-radius: 12px;
+}
+
+.card:hover {
+	border-color: var(--semantic-color-border-secondary);
+}
+
+.card:focus-within {
+	border-color: var(--semantic-color-border-information);
+}
+
+.entry {
+	appearance: none;
+	display: grid;
+	width: 100%;
+	padding: 14px;
+	gap: 8px;
+	border: 0;
+	border-radius: 10px;
+	color: inherit;
+	background: none;
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+	text-align: left;
+	cursor: pointer;
+	transition: background var(--semantic-transition-feedback);
+}
+
+.entry:hover {
+	background: color-mix(in oklch, var(--link) 4%, transparent);
+}
+
+.entry:focus-visible {
+	outline: 2px solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+}
+
+.line {
+	padding-right: 44px;
+	min-width: 0;
+}
+
+.line b {
+	font-size: 15px;
+	line-height: 1.4;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.preview {
+	font-size: 13px;
+	line-height: 1.4;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
+	color: var(--sub);
+}
+
+.meta {
+	gap: 8px;
+	min-width: 0;
+}
+
+.age {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.root .meta > svg {
+	margin-left: auto;
+	width: 16px;
+	height: 16px;
+}
+
+.slot {
+	position: absolute;
+	right: 10px;
+	top: 4px;
+	width: 40px;
+	height: 40px;
+	display: grid;
+	place-items: center;
+}
+
+.cardError {
+	margin: 0;
+	padding: 0 14px 12px;
+	color: var(--neg);
+	font-size: 13px;
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+
+.item {
+	position: relative;
+}
+
+.item + .item {
+	border-top: 1px solid var(--edge);
+}
+
+.row {
+	width: 100%;
+	min-height: 40px;
+	padding: 10px 12px;
+	border-radius: 8px;
+}
+
+.rowButton {
+	appearance: none;
+	color: inherit;
+	background: none;
+	border: 0;
+	font: inherit;
+	font-variant-numeric: tabular-nums;
+	text-align: left;
+	cursor: pointer;
+	transition: background var(--semantic-transition-feedback);
+}
+
+.rowButton:hover {
+	background: var(--fill);
+}
+
+.rowButton:focus-visible {
+	outline: 2px solid var(--semantic-color-border-information);
+	outline-offset: -2px;
+}
+
+.actionButton {
+	display: flex;
+	inline-size: 100%;
+	min-block-size: 40px;
+	justify-content: flex-start;
+	border-radius: 8px;
+	padding: 10px 12px;
+	gap: var(--gap);
+}
+
+.body {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.bodyTitle {
+	display: block;
+	overflow-wrap: anywhere;
+}
+
+.small {
+	display: block;
+	margin-top: 4px;
+}
+
+.value {
+	max-width: 60%;
+	overflow-wrap: anywhere;
+	text-align: right;
+}
+
+.alert {
+	padding: 8px 12px;
+	border-radius: 8px;
+	color: var(--neg);
+	background: color-mix(in oklch, currentColor 10%, transparent);
+	margin-bottom: 12px;
+	font-size: 13px;
+}
+
+.mono {
+	font: var(--semantic-typography-code-secondary);
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+
+.empty {
+	display: grid;
+	justify-items: center;
+	align-content: center;
+	gap: 16px;
+	text-align: center;
+	min-height: calc(100dvh - 190px);
+	max-width: 360px;
+	margin: auto;
+	padding-bottom: 6%;
+	color: var(--sub);
+}
+
+.root .empty svg {
+	width: 44px;
+	height: 44px;
+	padding: 11px;
+	border-radius: 12px;
+	color: var(--link);
+	background: color-mix(in oklch, currentColor 12%, transparent);
+}
+
+.empty b {
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-primary);
+}
+
+.empty p {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.7;
+}
+
+.detailTitle {
+	font-size: clamp(22px, 2.4vw, 28px);
+	line-height: 1.3;
+	letter-spacing: -0.02em;
+	font-weight: 600;
+	margin: 0 0 12px;
+	overflow-wrap: anywhere;
+}
+
+.detailGrid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) clamp(180px, 28vw, 240px);
+	gap: 24px;
+}
+
+.detailGridAside .heading:first-child {
+	margin-top: 0;
+}
+
+.time {
+	font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 640px) {
+	.panel {
+		--pad: 12px;
+	}
+
+	.detailGrid {
+		display: flex;
+		flex-direction: column;
+		gap: 20px;
+	}
+
+	.detailGridAside {
+		order: 0;
+	}
+
+	.entry {
+		padding: 12px;
+	}
+
+	.slot {
+		top: 2px;
+	}
+
+	.row {
+		padding: 10px;
+	}
+
+	.actionButton {
+		padding: 10px;
+	}
+
+	.meta {
+		gap: 5px;
+	}
+}
+
+@media (pointer: coarse) {
+	.row {
+		min-height: 48px;
+	}
+
+	.actionButton {
+		min-block-size: 48px;
+	}
+}

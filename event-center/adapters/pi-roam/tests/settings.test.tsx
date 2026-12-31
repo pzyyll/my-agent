@@ -12,7 +12,7 @@ async function openSettings(owner = true) {
   let state = { configured: false, baseUrl: "", token: false, github: false };
   const secrets = new Map<string, string>();
   const page = await pageStandIns({
-    facets: [{ name: "event.center", facet: webFacet }], builtIns: ["things", "preferences"],
+    facets: [{ name: "event.center", facet: webFacet }], builtIns: ["things", "preferences", "transcript"],
     serve: [{ serve(host) { host.serve(EventCenterSettings, () => ({
       read: async () => state,
       save: async ({ baseUrl }: { baseUrl: string }) => (state = { ...state, baseUrl, configured: true }),
