@@ -87,12 +87,12 @@ describe("Event Center rework", () => {
       expect(hook.method).toBe("POST");
       expect(hook.auth).toBe("Bearer gh-token");
       expect(hook.body.config).toMatchObject({ url: "https://events.test/hooks/wh_9", content_type: "json", secret: "whsec_REAL_SECRET" });
-      expect(hook.body.events).toEqual(["issues", "pull_request", "release", "ping"]);
+      expect(hook.body.events).toEqual(["issues", "pull_request", "release", "workflow_run", "ping"]);
       const patch = seen.find((r) => r.method === "PATCH" && r.path === "/api/v1/sources/src-9")!;
       expect(patch.body.metadata.github_hook_id).toBe(4242);
       const sub = seen.find((r) => r.method === "POST" && r.path === "/api/v1/subscriptions")!;
       expect(sub.body).toMatchObject({ consumer_id: "cons-9", source_id: "src-9" });
-      expect(sub.body.filter.types).toEqual(["github.issue.opened", "github.pull_request.*"]);
+      expect(sub.body.filter.types).toEqual(["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
       expect(tools.pendingRepairs()).toHaveLength(0);
     } finally {
       server.stop(true);
@@ -131,7 +131,7 @@ describe("Event Center rework", () => {
     }) as any;
     const ghFetch = (async (url: string, init: any = {}) => {
       const u = new URL(url); const method = init.method ?? "GET"; calls.push(method + " " + u.pathname);
-      if (method === "POST" && u.pathname === "/repos/acme/repo/hooks") { hookPosts++; ghHook = { id: 77, active: true, events: ["issues", "pull_request", "release", "ping"], config: { url: "https://events.test/hooks/wh_1" } }; return Response.json({ id: 77 }, { status: 201 }); }
+      if (method === "POST" && u.pathname === "/repos/acme/repo/hooks") { hookPosts++; ghHook = { id: 77, active: true, events: ["issues", "pull_request", "release", "workflow_run", "ping"], config: { url: "https://events.test/hooks/wh_1" } }; return Response.json({ id: 77 }, { status: 201 }); }
       if (method === "GET" && u.pathname === "/repos/acme/repo/hooks") return Response.json(ghHook ? [ghHook] : []);
       return new Response("not found", { status: 404 });
     }) as any;
@@ -161,7 +161,7 @@ describe("Event Center rework", () => {
     expect(second.subscription.id).toBe("sub-1");
     expect(hookPosts).toBe(1);
     expect(subscriptions).toHaveLength(1);
-    expect(subscriptions[0].filter.types).toEqual(["github.issue.opened", "github.pull_request.*"]);
+    expect(subscriptions[0].filter.types).toEqual(["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
     expect(calls.some((c) => c.startsWith("PATCH /api/v1/subscriptions"))).toBe(false);
     expect(tools2.pendingRepairs()).toHaveLength(0);
     expect(calls.some((c) => c.includes("cursor=s-page-2"))).toBe(true);
@@ -229,7 +229,7 @@ describe("Event Center rework", () => {
   });
 
   test("reused hooks must match URL, active state and requested events; registerEvents is honored and mismatches are pending_repair", async () => {
-    const defaultEvents = ["issues", "pull_request", "release", "ping"];
+    const defaultEvents = ["issues", "pull_request", "release", "workflow_run", "ping"];
     const source = { id: "src-1", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: { github_hook_id: 5 } };
     const webhook = { source_id: "src-1", url: "https://events.test/hooks/wh_1" };
     const runCase = async (hook: any, registerEvents?: string[]) => {
@@ -286,7 +286,7 @@ describe("Event Center rework", () => {
     const created: any = await toolsNew.events_watch_github_repository({ repository: "acme/new", register: true, registerEvents: ["issues", "workflow_run"] });
     expect(created.pending_repair).toBeUndefined();
     expect(registeredWith.events).toEqual(["issues", "workflow_run"]);
-    expect(createdSubscriptionFilter).toEqual({ types: ["github.issue.opened", "github.pull_request.*"] });
+    expect(createdSubscriptionFilter).toEqual({ types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] });
   });
 
   test("authorization is enforced before any source, GitHub write, secret rotation or subscription call", async () => {
@@ -366,7 +366,7 @@ describe("Event Center rework", () => {
     let createSubCalls = 0, patchSubCalls = 0, patchSourceCalls = 0;
     const source = { id: "src-reuse", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: {} };
     const webhook = { source_id: "src-reuse", url: "https://events.test/hooks/wh_reuse" };
-    const existing = { id: "sub-reuse", consumer_id: "cons-1", source_id: "src-reuse", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*"] } };
+    const existing = { id: "sub-reuse", consumer_id: "cons-1", source_id: "src-reuse", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] } };
     const client: any = {
       async createSource() { return { source, webhook }; },
       async listSubscriptions() { return { items: [existing] }; },
@@ -379,7 +379,7 @@ describe("Event Center rework", () => {
     expect(reused.subscription).toBe(existing);
     expect(reused.subscription.id).toBe("sub-reuse");
     expect(reused.pending_repair).toBeUndefined();
-    expect(reused.subscription.filter.types).toEqual(["github.issue.opened", "github.pull_request.*"]);
+    expect(reused.subscription.filter.types).toEqual(["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
     expect(createSubCalls).toBe(0);
     expect(patchSubCalls).toBe(0);
     expect(patchSourceCalls).toBe(0);

@@ -239,6 +239,13 @@ func TestGitHubDynamicTypes(t *testing.T) {
 				}
 			})
 		}
+		t.Run("workflow_run completed preserves failure conclusion and run identity", func(t *testing.T) {
+			body := []byte(`{"action":"completed","workflow_run":{"id":52944471259,"name":"Release","run_number":176,"run_attempt":1,"event":"push","status":"completed","conclusion":"failure","html_url":"https://github.com/balaenis/pi-x-ide/actions/runs/52944471259","head_branch":"main","head_sha":"acc1415dfefca36cc5e233cc79b75eae61ebe094","path":".github/workflows/release.yml","display_title":"Merge pull request #66","updated_at":"2026-12-31T10:07:35Z","workflow_id":292381131},"repository":{"full_name":"balaenis/pi-x-ide"},"sender":{"login":"pzyyll"}}`)
+			got, err := NormalizeGitHub("workflow_run", body)
+			if err != nil { t.Fatal(err) }
+			if got.Type != "github.workflow_run.completed" || got.Subject != "workflow-run/176" || got.Payload["conclusion"] != "failure" || got.Payload["workflow_name"] != "Release" || got.Payload["run_id"] != int64(52944471259) || got.Payload["head_sha"] != "acc1415dfefca36cc5e233cc79b75eae61ebe094" || got.Payload["html_url"] != "https://github.com/balaenis/pi-x-ide/actions/runs/52944471259" { t.Fatalf("%#v", got) }
+		})
+
 	})
 
 	t.Run("events without action derive two-segment type and generic summary", func(t *testing.T) {

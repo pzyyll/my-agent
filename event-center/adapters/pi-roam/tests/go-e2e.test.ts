@@ -311,7 +311,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal(consumer.name, `pi-roam-${h!.session}`);
     const persistedSubs = await api("GET", `/api/v1/subscriptions?consumer_id=${consumer.id}&source_id=${watch.source.id}`);
     assert.equal(persistedSubs.items.length, 1);
-    assert.deepEqual(persistedSubs.items[0].filter.types, ["github.issue.opened", "github.pull_request.*"]);
+    assert.deepEqual(persistedSubs.items[0].filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
 
     const boardSubscription = await t.host.root(async (root) => {
       const board = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });

@@ -39,7 +39,7 @@ export class GitHubApiError extends Error {
   }
 }
 
-const DEFAULT_REGISTER_EVENTS = ["issues", "pull_request", "release", "ping"];
+const DEFAULT_REGISTER_EVENTS = ["issues", "pull_request", "release", "workflow_run", "ping"];
 
 /** Real GitHub REST registrar and hook lister. Error messages carry only the operation and HTTP status. */
 export function createGitHubRegistrar(options: GitHubRegistrarOptions): GitHubRegistrar {
@@ -127,7 +127,7 @@ function repairReason(error: unknown): string {
 
 // New repository watches receive opened issues and every pull request action, including actions added later.
 // Existing subscriptions are never rewritten, and the default GitHub hook categories stay unchanged.
-const REPO_SUBSCRIPTION_TYPES = ["github.issue.opened", "github.pull_request.*"];
+const REPO_SUBSCRIPTION_TYPES = ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"];
 const RELEASE_SUBSCRIPTION_TYPES = ["github.release.published"];
 
 type Page<T> = { items?: T[]; next_cursor?: string | null };

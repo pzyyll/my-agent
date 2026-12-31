@@ -210,6 +210,13 @@ func NormalizeGitHub(eventType string, body []byte) (Normalized, error) {
 			base.Payload["reviewer"] = reqReviewer
 		}
 		return base, nil
+	case "workflow_run":
+		run, ok := raw["workflow_run"].(map[string]any)
+		if !ok { return base, nil }
+		base.Subject = fmt.Sprintf("workflow-run/%d", number(run["run_number"]))
+		base.OccurredAt = setTimes(run)
+		base.Payload = map[string]any{"repository": fullName, "actor": actor, "action": action, "run_id": number(run["id"]), "workflow_id": number(run["workflow_id"]), "workflow_name": run["name"], "run_number": number(run["run_number"]), "run_attempt": number(run["run_attempt"]), "event": run["event"], "status": run["status"], "conclusion": run["conclusion"], "html_url": run["html_url"], "head_branch": run["head_branch"], "head_sha": run["head_sha"], "path": run["path"], "display_title": run["display_title"]}
+		return base, nil
 	case "release":
 		rel, ok := raw["release"].(map[string]any)
 		if !ok {

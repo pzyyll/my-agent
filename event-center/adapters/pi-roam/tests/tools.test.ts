@@ -90,7 +90,7 @@ test("a session watches a repository with one instruction, automatic identity an
     assert.equal(result.pending_repair, undefined);
     assert.equal(ec.consumers.length, 1); assert.equal(ec.consumers[0].name, `pi-roam-${h.session}`);
     assert.equal(result.subscription.consumer_id, ec.consumers[0].id);
-    assert.deepEqual(result.subscription.filter.types, ["github.issue.opened", "github.pull_request.*"]);
+    assert.deepEqual(result.subscription.filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
     assert.equal(gh.posts, 1); assert.ok(gh.auth.every((a) => a === "Bearer gh_token_test"));
     assert.deepEqual(ec.sources[0].source.metadata, { github_hook_id: 9001 });
     assert.ok(ec.adminAuth.length > 0);
