@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run unit tests outside integration tests"
+set -euo pipefail
+cd server && go test ./internal/... -count=1

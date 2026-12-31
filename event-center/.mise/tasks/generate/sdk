@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Generate the TypeScript SDK and types from OpenAPI with Hey API"
+set -euo pipefail
+cd sdk/typescript && bun run generate

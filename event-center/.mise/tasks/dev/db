@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Start the local PostgreSQL 18 database"
+set -euo pipefail
+exec bash .mise/scripts/dev-postgres.sh

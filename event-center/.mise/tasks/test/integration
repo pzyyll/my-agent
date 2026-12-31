@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run PostgreSQL integration tests (real containers)"
+set -euo pipefail
+cd server && go test ./tests/integration -count=1

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Run all server, SDK, adapter and web tests"
+#MISE alias="test"
+set -euo pipefail
+( cd server && go test ./... -count=1 )
+mise run test:sdk
+mise run test:adapter
+mise run test:web

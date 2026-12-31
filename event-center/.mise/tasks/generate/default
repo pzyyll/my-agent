@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Run all code generation"
+#MISE alias="generate"
+set -euo pipefail
+mise run generate:api
+mise run generate:store
+mise run generate:sdk

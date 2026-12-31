@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Check the Pi Roam adapter plugin and run its host integration test"
+set -euo pipefail
+( cd adapters/pi-roam && bun run check:plugin )
+( cd adapters/pi-roam && bun run test:plugin )

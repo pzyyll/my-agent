@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Validate OpenAPI contract and regenerate the strict server"
+set -euo pipefail
+cd server && go test ./internal/httpapi -run TestOpenAPIContractValid -count=1 && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml

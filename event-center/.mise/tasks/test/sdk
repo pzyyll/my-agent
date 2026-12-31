@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run the TypeScript SDK tests"
+set -euo pipefail
+cd sdk/typescript && bun test

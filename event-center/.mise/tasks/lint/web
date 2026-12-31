@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Typecheck the Web Admin frontend"
+set -euo pipefail
+cd web && bun run typecheck

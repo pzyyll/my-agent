@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Start Postgres, the API with reload, and the Web Admin"
+#MISE alias="dev"
+#MISE raw=true
+set -euo pipefail
+go -C .mise/devtool build -o devtool.exe .
+exec .mise/devtool/devtool.exe supervise

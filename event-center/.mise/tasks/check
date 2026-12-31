@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Generate, lint, test and build"
+set -euo pipefail
+mise run generate
+mise run lint
+mise run test
+mise run build

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Run go vet, OpenAPI lint and web typecheck"
+#MISE alias="lint"
+set -euo pipefail
+( cd server && go vet ./... )
+mise run lint:api
+mise run lint:web

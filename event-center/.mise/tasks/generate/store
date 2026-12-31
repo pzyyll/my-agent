@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Generate the sqlc PostgreSQL store (sqlc v1.31.1)"
+set -euo pipefail
+cd server && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate

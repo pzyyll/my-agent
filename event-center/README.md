@@ -8,11 +8,14 @@ The implementation follows `docs/plans/` decisions: Go + Gin + oapi-codegen Stri
 
 ```bash
 mise install
+mise run dev        # Postgres, API with reload on 127.0.0.1:8080, Web Admin on 127.0.0.1:5173
 mise run generate   # OpenAPI server types, sqlc store, Hey API SDK
 mise run lint
 mise run test
 mise run check   # generate + lint + all tests (server, SDK, adapter) + build
 ```
+
+`mise run dev` runs in the foreground. Stopping it stops the API, the Web Admin, and the `event-center-dev-pg` container. Database files stay in the `event-center-dev-pgdata` volume. The container and volume are created only when both are absent. The API master key stays in the DPAPI file under `%LOCALAPPDATA%\EventCenter\dev\`; the task does not write that key into the repository. Rsbuild reloads the Web Admin. The API restarts when files under `server/` change. Stop any process already listening on ports 5173 and 8080 before starting.
 
 Integration tests start a real PostgreSQL 18 container through Testcontainers and require a running Docker daemon. Install SDK development dependencies with `cd sdk/typescript && bun install`. Regenerate the SDK with `mise run generate:sdk`; do not edit `src/generated/`. The SDK tests run with `cd sdk/typescript && bun test`. The adapter dependencies are a Bun workspace at `adapters/`: run `cd adapters && bun install` once. The adapter suite includes Pi host tests and a real Go server + PostgreSQL + Pi host end-to-end test (requires Docker and Go).
 

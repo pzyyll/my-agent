@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run integration tests with the race detector"
+set -euo pipefail
+cd server && go test -race ./tests/integration -count=1

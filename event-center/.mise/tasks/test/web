@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run the Web Admin unit tests"
+set -euo pipefail
+cd web && bun test

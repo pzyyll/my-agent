@@ -1,0 +1,2 @@
+# Bash on Windows treats a trailing CR as part of the command.
+.mise/** text eol=lf

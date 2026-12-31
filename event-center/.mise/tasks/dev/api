@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Run the API process once"
+#MISE hide=true
+#MISE raw=true
+#MISE sources=["server/**/*.go", "server/**/*.sql", "server/go.mod", "server/go.sum"]
+#MISE outputs=[]
+set -euo pipefail
+# shellcheck disable=SC1091
+source .mise/scripts/dev-env.sh
+cd server
+exec go run ./cmd/event-center

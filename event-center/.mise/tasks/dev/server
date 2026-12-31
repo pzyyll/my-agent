@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run the API and restart it when server files change"
+#MISE raw=true
+set -euo pipefail
+bash .mise/scripts/dev-require-port.sh 8080 "API"
+exec mise watch --restart dev:api

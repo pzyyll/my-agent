@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Start the Web Admin Rsbuild dev server"
+#MISE raw=true
+set -euo pipefail
+bash .mise/scripts/dev-require-port.sh 5173 "Web Admin"
+cd web
+exec bun run dev -- --host 127.0.0.1 --strict-port

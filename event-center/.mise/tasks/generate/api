@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Generate the Gin strict server from api/openapi.yaml"
+set -euo pipefail
+cd server && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml
