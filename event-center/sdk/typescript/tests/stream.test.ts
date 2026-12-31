@@ -172,6 +172,14 @@ function makeDelivery(id: string) {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error("timed out waiting for condition");
+    await delay(10);
+  }
+}
+
 describe("Event Center SDK SSE stream", () => {
   test("makes zero idle claims across heartbeats before first hint", async () => {
     const srv = await startMockServer();
@@ -526,6 +534,157 @@ describe("Event Center SDK SSE stream", () => {
     } finally {
       for (const r of hangResponses) r.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("reports connecting and connected when the idle availability stream opens", async () => {
+    const srv = await startMockServer();
+    const ac = new AbortController();
+    const states: string[] = [];
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
+      const consumer = new EventConsumer({
+        client,
+        signal: ac.signal,
+        backoffBaseMs: 20,
+        onEvent: async () => {},
+        onState: (state) => states.push(state),
+      });
+      const runP = consumer.run();
+      await waitFor(() => states.includes("connected"));
+      expect(states).toEqual(["connecting", "connected"]);
+      expect(srv.claims.length).toBe(0);
+      ac.abort();
+      await runP;
+    } finally {
+      ac.abort();
+      await srv.close();
+    }
+  });
+
+  test("reports disconnected without reconnecting on fatal stream authorization", async () => {
+    const srv = await startMockServer();
+    const states: string[] = [];
+    const errors: unknown[] = [];
+    srv.setOnStream((_req, res) => {
+      res.writeHead(401, { "Content-Type": "application/problem+json" });
+      res.end(JSON.stringify({ status: 401, detail: "revoked" }));
+    });
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_bad", consumerId: "cons-1" });
+      const consumer = new EventConsumer({
+        client,
+        onEvent: async () => {},
+        onError: (error) => errors.push(error),
+        onState: (state) => states.push(state),
+      });
+      await consumer.run();
+      expect(states).toEqual(["connecting", "disconnected"]);
+      expect(errors.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  test("reports disconnected when an active availability stream is aborted", async () => {
+    const srv = await startMockServer();
+    const ac = new AbortController();
+    const states: string[] = [];
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
+      const consumer = new EventConsumer({
+        client,
+        signal: ac.signal,
+        onEvent: async () => {},
+        onState: (state) => states.push(state),
+      });
+      const runP = consumer.run();
+      await waitFor(() => states.includes("connected"));
+      ac.abort();
+      await runP;
+      expect(states).toEqual(["connecting", "connected", "disconnected"]);
+    } finally {
+      ac.abort();
+      await srv.close();
+    }
+  });
+
+  test("reports reconnecting across EOF and a retryable failure before reopening", async () => {
+    const srv = await startMockServer();
+    const ac = new AbortController();
+    const states: string[] = [];
+    let reconnectAttempts = 0;
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
+      const consumer = new EventConsumer({
+        client,
+        signal: ac.signal,
+        backoffBaseMs: 20,
+        onEvent: async () => {},
+        onState: (state) => states.push(state),
+      });
+      const runP = consumer.run();
+      await waitFor(() => states.includes("connected"));
+      srv.setOnStream((_req, res) => {
+        reconnectAttempts++;
+        if (reconnectAttempts === 1) {
+          res.writeHead(503, { "Content-Type": "application/problem+json" });
+          res.end(JSON.stringify({ status: 503, detail: "temporarily unavailable" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(": connected\n\n");
+      });
+      srv.closeStream();
+      await waitFor(
+        () => reconnectAttempts >= 2 && states.filter((state) => state === "connected").length >= 2,
+      );
+      ac.abort();
+      await runP;
+      expect(states).toEqual(["connecting", "connected", "reconnecting", "connected", "disconnected"]);
+      expect(srv.streamRequests).toBeGreaterThanOrEqual(3);
+      expect(srv.claims.length).toBe(0);
+    } finally {
+      ac.abort();
+      await srv.close();
+    }
+  });
+
+  test("reports transport states for long-poll retry and abort", async () => {
+    const srv = await startMockServer();
+    const ac = new AbortController();
+    const states: string[] = [];
+    let claimAttempts = 0;
+    srv.setOnClaim((_body, _req, res) => {
+      claimAttempts++;
+      if (claimAttempts === 1) {
+        res.writeHead(500, { "Content-Type": "application/problem+json" });
+        res.end(JSON.stringify({ status: 500, detail: "unavailable" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ items: [] }));
+    });
+    try {
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
+      const consumer = new EventConsumer({
+        client,
+        transport: "long-poll",
+        waitSeconds: 0,
+        backoffBaseMs: 20,
+        signal: ac.signal,
+        onEvent: async () => {},
+        onState: (state) => states.push(state),
+      });
+      const runP = consumer.run();
+      await waitFor(() => states.includes("connected"));
+      ac.abort();
+      await runP;
+      expect(states).toEqual(["connecting", "reconnecting", "connected", "disconnected"]);
+      expect(claimAttempts).toBeGreaterThanOrEqual(2);
+    } finally {
+      ac.abort();
+      await srv.close();
     }
   });
 });

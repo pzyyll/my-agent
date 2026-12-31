@@ -6,6 +6,7 @@ import { StreamRetryableError, StreamUnsupportedError } from "./stream.ts";
 
 export type EventHandler = (event: ClaimedDelivery["event"], delivery: ClaimedDelivery, signal: AbortSignal) => Promise<void>;
 export type ConsumerTransport = "sse" | "long-poll";
+export type ConsumerState = "connecting" | "connected" | "reconnecting" | "disconnected";
 export type ConsumerOptions = {
   client: EventCenterClient;
   onEvent: EventHandler;
@@ -16,6 +17,7 @@ export type ConsumerOptions = {
   maxFrameBytes?: number;
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
+  onState?: (state: ConsumerState) => void;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
   /** test hook: sleep implementation */
@@ -36,9 +38,16 @@ function jitterDelay(ms: number, cap: number): number {
 export class EventConsumer {
   private readonly opts: ConsumerOptions;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  private state?: ConsumerState;
   constructor(opts: ConsumerOptions) {
     this.opts = opts;
     this.sleep = opts.sleep ?? defaultSleep;
+  }
+
+  private setState(state: ConsumerState): void {
+    if (this.state === state) return;
+    this.state = state;
+    this.opts.onState?.(state);
   }
 
   /** Runs until signal aborts (or a fatal auth/unsupported-stream error occurs). Returns when stopped. */
@@ -50,6 +59,7 @@ export class EventConsumer {
   }
 
   private async runSSE(): Promise<void> {
+    this.setState("connecting");
     const { client, signal } = this.opts;
     const baseBackoff = this.opts.backoffBaseMs ?? 250;
     const maxBackoff = this.opts.backoffMaxMs ?? 30_000;
@@ -120,6 +130,7 @@ export class EventConsumer {
           for await (const ev of client.watchAvailability(loopAc.signal, {
             ...(this.opts.heartbeatTimeoutMs !== undefined ? { heartbeatTimeoutMs: this.opts.heartbeatTimeoutMs } : {}),
             ...(this.opts.maxFrameBytes !== undefined ? { maxFrameBytes: this.opts.maxFrameBytes } : {}),
+            onOpen: () => this.setState("connected"),
           })) {
             sawEvent = true;
             streamBackoff = baseBackoff;
@@ -128,6 +139,7 @@ export class EventConsumer {
             }
           }
           if (loopAc.signal.aborted || stopFatal) break;
+          this.setState("reconnecting");
           await this.sleep(jitterDelay(streamBackoff, maxBackoff), loopAc.signal);
           streamBackoff = sawEvent ? baseBackoff : Math.min(streamBackoff * 2, maxBackoff);
         } catch (error) {
@@ -142,6 +154,7 @@ export class EventConsumer {
             loopAc.abort(error);
             break;
           }
+          this.setState("reconnecting");
           const retryAfter = error instanceof StreamRetryableError ? (error.retryAfterMs ?? 0) : 0;
           const waitMs = Math.max(retryAfter, jitterDelay(streamBackoff, maxBackoff));
           await this.sleep(waitMs, loopAc.signal);
@@ -154,27 +167,35 @@ export class EventConsumer {
       if (drainPromise) {
         try { await drainPromise; } catch { /* errors already reported via onError */ }
       }
+      this.setState("disconnected");
     }
   }
 
   private async runLongPoll(): Promise<void> {
+    this.setState("connecting");
     const { client, signal } = this.opts;
     let backoff = this.opts.backoffBaseMs ?? 250;
     const maxBackoff = this.opts.backoffMaxMs ?? 30_000;
-    while (!signal?.aborted) {
-      try {
-        const response = await client.claim({ limit: this.opts.limit ?? 10, wait_seconds: this.opts.waitSeconds ?? 30 }, signal);
-        backoff = this.opts.backoffBaseMs ?? 250;
-        const items: ClaimedDelivery[] = response.items ?? [];
-        await this.processBatch(items, signal);
-        if (items.length === 0 && !(this.opts.waitSeconds ?? 30)) await this.sleep(backoff, signal);
-      } catch (error) {
-        if (signal?.aborted) return;
-        this.opts.onError?.(error);
-        if (error instanceof MissingConsumerIdError) return;
-        await this.sleep(backoff, signal);
-        backoff = Math.min(backoff * 2, maxBackoff);
+    try {
+      while (!signal?.aborted) {
+        try {
+          const response = await client.claim({ limit: this.opts.limit ?? 10, wait_seconds: this.opts.waitSeconds ?? 30 }, signal);
+          backoff = this.opts.backoffBaseMs ?? 250;
+          this.setState("connected");
+          const items: ClaimedDelivery[] = response.items ?? [];
+          await this.processBatch(items, signal);
+          if (items.length === 0 && !(this.opts.waitSeconds ?? 30)) await this.sleep(backoff, signal);
+        } catch (error) {
+          if (signal?.aborted) return;
+          this.opts.onError?.(error);
+          if (error instanceof MissingConsumerIdError) return;
+          this.setState("reconnecting");
+          await this.sleep(backoff, signal);
+          backoff = Math.min(backoff * 2, maxBackoff);
+        }
       }
+    } finally {
+      this.setState("disconnected");
     }
   }
 
