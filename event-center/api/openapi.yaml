@@ -760,31 +760,10 @@ paths:
     delete:
       operationId: deleteConsumer
       tags: [consumers]
-      description: Deletes a consumer and cascades deletion to its subscriptions, deliveries and API keys.
+      description: Deletes a consumer and cascades deletion to its subscriptions and deliveries.
       responses:
         "204":
           description: Consumer deleted
-        "404":
-          $ref: "#/components/responses/Problem"
-  /api/v1/consumers/{id}/keys:
-    parameters:
-      - $ref: "#/components/parameters/PathId"
-    post:
-      operationId: createConsumerKey
-      tags: [consumers]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateConsumerKeyRequest"
-      responses:
-        "201":
-          description: Consumer API key (plaintext shown once)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/APIKeyCreated"
         "404":
           $ref: "#/components/responses/Problem"
   /api/v1/keys:
@@ -824,7 +803,7 @@ paths:
       - $ref: "#/components/parameters/PathId"
     delete:
       operationId: revokeApiKey
-      tags: [consumers]
+      tags: [keys]
       responses:
         "204":
           description: API key revoked
@@ -1084,8 +1063,9 @@ paths:
     post:
       operationId: claimDeliveries
       tags: [deliveries]
+      description: Claims due deliveries for the selected consumer. Requires the deliveries:consume scope.
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
@@ -1097,13 +1077,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ClaimResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
         "403":
           $ref: "#/components/responses/Problem"
   /api/v1/deliveries/stream:
     get:
       operationId: streamDeliveries
       tags: [deliveries]
-      description: Server-sent events stream emitting delivery.available hints for the authenticated consumer.
+      description: Server-sent events stream emitting delivery.available hints for the selected consumer. Requires the deliveries:consume scope.
+      parameters:
+        - name: consumer_id
+          in: query
+          required: true
+          description: Consumer whose delivery hints are streamed.
+          schema:
+            type: string
+            format: uuid
       responses:
         "200":
           description: SSE availability stream
@@ -1118,6 +1108,8 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        "400":
+          $ref: "#/components/responses/Problem"
         "401":
           $ref: "#/components/responses/Problem"
         "403":
@@ -1145,6 +1137,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Delivery"
+        "400":
+          $ref: "#/components/responses/Problem"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -1168,6 +1162,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Delivery"
+        "400":
+          $ref: "#/components/responses/Problem"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -1582,12 +1578,6 @@ components:
             $ref: "#/components/schemas/Consumer"
         next_cursor:
           type: string
-    CreateConsumerKeyRequest:
-      type: object
-      properties:
-        name:
-          type: string
-          maxLength: 200
     APIKeyCreated:
       type: object
       required: [id, name, prefix, key, scopes]
@@ -1605,10 +1595,6 @@ components:
           type: array
           items:
             type: string
-        consumer_id:
-          type: string
-          format: uuid
-          nullable: true
     SubscriptionFilter:
       type: object
       properties:
@@ -1857,7 +1843,12 @@ components:
           type: string
     ClaimRequest:
       type: object
+      required: [consumer_id]
       properties:
+        consumer_id:
+          type: string
+          format: uuid
+          description: Consumer whose pending deliveries are claimed.
         limit:
           type: integer
           minimum: 1
@@ -1868,14 +1859,22 @@ components:
           maximum: 60
     LeaseRequest:
       type: object
-      required: [lease_token]
+      required: [consumer_id, lease_token]
       properties:
+        consumer_id:
+          type: string
+          format: uuid
+          description: Consumer that owns the leased delivery.
         lease_token:
           type: string
     NackRequest:
       type: object
-      required: [lease_token]
+      required: [consumer_id, lease_token]
       properties:
+        consumer_id:
+          type: string
+          format: uuid
+          description: Consumer that owns the leased delivery.
         lease_token:
           type: string
         error:
@@ -2139,6 +2138,7 @@ components:
         credential:
           $ref: "#/components/schemas/JsonObject"
     CreateAPIKeyRequest:
+      additionalProperties: false
       type: object
       required: [name, scopes]
       properties:
@@ -2148,6 +2148,7 @@ components:
           maxLength: 200
         scopes:
           type: array
+          description: Capabilities granted to the key. Every API key uses the same scope-based authorization, including deliveries:consume for delivery claim, stream, ack and nack.
           minItems: 1
           items:
             type: string
@@ -2166,10 +2167,6 @@ components:
           type: array
           items:
             type: string
-        consumer_id:
-          type: string
-          format: uuid
-          nullable: true
         revoked:
           type: boolean
         revoked_at:

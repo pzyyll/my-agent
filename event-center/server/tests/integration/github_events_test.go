@@ -110,13 +110,19 @@ func ghPatchSub(t *testing.T, base, admin, id string, body map[string]any) (*htt
 	return resp, out
 }
 
-func ghIssueKey(t *testing.T, base, admin, consumerID string) string {
+func ghIssueKey(t *testing.T, base, admin, label string) string {
 	t.Helper()
-	resp, data := ghCall(t, base, http.MethodPost, "/api/v1/consumers/"+consumerID+"/keys", admin, map[string]any{"name": "gh-key-" + uuid.NewString()[:8]}, nil)
+	resp, data := ghCall(t, base, http.MethodPost, "/api/v1/keys", admin, map[string]any{
+		"name": "gh-key-" + label, "scopes": []string{"deliveries:consume"},
+	}, nil)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create consumer key for %s: %d %s", consumerID, resp.StatusCode, data)
+		t.Fatalf("create consume key %s: status %d, want 201", label, resp.StatusCode)
 	}
-	return decode(t, data)["key"].(string)
+	created := decode(t, data)
+	if _, ok := created["consumer_id"]; ok {
+		t.Fatal("scope-only key creation returned consumer_id")
+	}
+	return created["key"].(string)
 }
 
 func ghCreateConsumerHTTP(t *testing.T, base, admin, name string) (id, key string) {
@@ -129,9 +135,9 @@ func ghCreateConsumerHTTP(t *testing.T, base, admin, name string) (id, key strin
 	return id, ghIssueKey(t, base, admin, id)
 }
 
-func ghClaim(t *testing.T, base, key string) []map[string]any {
+func ghClaim(t *testing.T, base, consumerID, key string) []map[string]any {
 	t.Helper()
-	resp, data := ghCall(t, base, http.MethodPost, "/api/v1/deliveries/claim", key, map[string]any{"limit": 100, "wait_seconds": 0}, nil)
+	resp, data := ghCall(t, base, http.MethodPost, "/api/v1/deliveries/claim", key, map[string]any{"consumer_id": consumerID, "limit": 100, "wait_seconds": 0}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("claim deliveries: %d %s", resp.StatusCode, data)
 	}
@@ -384,7 +390,7 @@ func ghStartTempApp(t *testing.T, dbName string) (*app.App, *httptest.Server, st
 		t.Fatalf("start temp app on %s: %v", dbName, err)
 	}
 	srv := httptest.NewServer(inst.Handler())
-	admin, _, err := auth.CreateKey(context.Background(), store.New(inst.Pool()), "gh-temp-admin", auth.AllScopes, nil)
+	admin, _, err := auth.CreateKey(context.Background(), store.New(inst.Pool()), "gh-temp-admin", auth.AllScopes)
 	if err != nil {
 		srv.Close()
 		inst.Close()
@@ -702,12 +708,12 @@ func TestGitHubLegacyScope(t *testing.T) {
 
 		// Claims at the consumer boundary: actor exclusion is applied last; legacy_v1 never yields edited.
 		keyExplicitOpen := ghIssueKey(t, base, admin, cExplicitOpen.String())
-		claimedOpen := ghClaim(t, base, keyExplicitOpen)
+		claimedOpen := ghClaim(t, base, cExplicitOpen.String(), keyExplicitOpen)
 		if len(claimedOpen) != 1 || claimedOpen[0]["event"].(map[string]any)["type"] != "github.pull_request.opened" {
 			t.Fatalf("legacy_v1 explicit opened subscription claim = %v", ghClaimTypes(claimedOpen))
 		}
 		keyExplicitEdit := ghIssueKey(t, base, admin, cExplicitEdit.String())
-		if got := ghClaim(t, base, keyExplicitEdit); len(got) != 0 {
+		if got := ghClaim(t, base, cExplicitEdit.String(), keyExplicitEdit); len(got) != 0 {
 			t.Fatalf("legacy_v1 explicit edited subscription claimed %d events, want 0", len(got))
 		}
 
@@ -774,7 +780,7 @@ func TestGitHubLegacyScope(t *testing.T) {
 
 		// Claim confirms effective recipients at the HTTP consumer boundary.
 		keyAbsent := ghIssueKey(t, base, admin, cAbsent.String())
-		claimedAbsent := ghClaim(t, base, keyAbsent)
+		claimedAbsent := ghClaim(t, base, cAbsent.String(), keyAbsent)
 		if len(claimedAbsent) != 5 {
 			t.Fatalf("claimed legacy->current edited subscription items = %d, want 5: %v", len(claimedAbsent), ghClaimTypes(claimedAbsent))
 		}
@@ -814,7 +820,7 @@ func TestGitHubLegacyScope(t *testing.T) {
 		info = ghEventsByID(t, base, admin, ghSource.String())
 		ghAssertDelivered(t, base, admin, subWildcard.String(), info, "direct-open-wildcard", "direct-labeled-wildcard")
 		keyWildcard := ghIssueKey(t, base, admin, cWildcard.String())
-		claimedWild := ghClaimTypes(ghClaim(t, base, keyWildcard))
+		claimedWild := ghClaimTypes(ghClaim(t, base, cWildcard.String(), keyWildcard))
 		if len(claimedWild) != 2 || claimedWild["direct-open-wildcard"] != "github.pull_request.opened" || claimedWild["direct-labeled-wildcard"] != "github.pull_request.labeled" {
 			t.Fatalf("wildcard claim after upgrade = %v", claimedWild)
 		}
@@ -825,7 +831,7 @@ func TestGitHubLegacyScope(t *testing.T) {
 			t.Fatalf("unrelated PATCH explicit edit subscription: %d %v", resp.StatusCode, patched)
 		}
 		ghAssertScope(t, patched, ghScopeLegacyV1, "unrelated PATCH explicit edit")
-		if got := ghClaim(t, base, keyExplicitEdit); len(got) != 0 {
+		if got := ghClaim(t, base, cExplicitEdit.String(), keyExplicitEdit); len(got) != 0 {
 			t.Fatalf("legacy_v1 explicit edited subscription claimed %d events after PATCH, want 0", len(got))
 		}
 
@@ -893,7 +899,7 @@ func TestGitHubLegacyScope(t *testing.T) {
 		ghAssertDelivered(t, base, admin, subEmpty.String(), info, "v2-edit", "v2-issue", "v2-release-stable")
 
 		keyEdit := ghIssueKey(t, base, admin, cEdit.String())
-		claimed := ghClaim(t, base, keyEdit)
+		claimed := ghClaim(t, base, cEdit.String(), keyEdit)
 		if len(claimed) != 1 || claimed[0]["event"].(map[string]any)["type"] != "github.pull_request.edited" {
 			t.Fatalf("legacy_v2 claim = %v, want one github.pull_request.edited", ghClaimTypes(claimed))
 		}
@@ -918,7 +924,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 
 		// Future/unknown PR action: today the literal matcher misses it.
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "wild-labeled-"+suffix, "github.pull_request.labeled", map[string]any{"repository": repo, "actor": "alice", "number": 7})
-		claimed := ghClaim(t, baseURL, key)
+		claimed := ghClaim(t, baseURL, consumerID, key)
 		if len(claimed) != 1 {
 			t.Fatalf("github.pull_request.* missed future action github.pull_request.labeled: claimed %d items (%v)", len(claimed), ghClaimTypes(claimed))
 		}
@@ -931,7 +937,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "wild-review-"+suffix, "github.pull_request_review.submitted", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "wild-bare-"+suffix, "github.pull_request", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "wild-issue-"+suffix, "github.issue.opened", map[string]any{"repository": repo, "actor": "alice"})
-		claimed = ghClaim(t, baseURL, key)
+		claimed = ghClaim(t, baseURL, consumerID, key)
 		if len(claimed) != 1 {
 			t.Fatalf("github.pull_request.* after boundary events claimed %d items (%v), want only github.pull_request.opened", len(claimed), ghClaimTypes(claimed))
 		}
@@ -964,7 +970,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "exact-bot-"+suffix, "github.pull_request.labeled", map[string]any{"repository": repo, "actor": "dependabot[bot]"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "exact-alice-"+suffix, "github.pull_request.labeled", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "exact-opened-"+suffix, "github.pull_request.opened", map[string]any{"repository": repo, "actor": "alice"})
-		claimed := ghClaim(t, baseURL, key)
+		claimed := ghClaim(t, baseURL, consumerID, key)
 		m := ghClaimTypes(claimed)
 		if len(claimed) != 1 || m["exact-alice-"+suffix] != "github.pull_request.labeled" {
 			t.Fatalf("exact action + actor exclusion claim = %v, want only exact-alice", m)
@@ -988,7 +994,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "star-1-"+suffix, "github.push", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "star-2-"+suffix, "github.issue.opened", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "star-3-"+suffix, "github.release.published", map[string]any{"repository": repo, "actor": "alice"})
-		if got := ghClaimTypes(ghClaim(t, baseURL, starKey)); len(got) != 3 {
+		if got := ghClaimTypes(ghClaim(t, baseURL, starConsumer, starKey)); len(got) != 3 {
 			t.Fatalf("* subscription claim = %v, want 3 events", got)
 		}
 
@@ -999,7 +1005,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		allSubID := allSub["id"].(string)
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "all-1-"+suffix, "github.issue.opened", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "all-2-"+suffix, "github.push", map[string]any{"repository": repo, "actor": "alice"})
-		if got := ghClaimTypes(ghClaim(t, baseURL, allKey)); len(got) != 2 {
+		if got := ghClaimTypes(ghClaim(t, baseURL, allConsumer, allKey)); len(got) != 2 {
 			t.Fatalf("omitted filter claim = %v, want 2 events", got)
 		}
 
@@ -1010,7 +1016,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		}
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "all-push-"+suffix, "github.push", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "all-issue-"+suffix, "github.issue.opened", map[string]any{"repository": repo, "actor": "alice"})
-		if got := ghClaimTypes(ghClaim(t, baseURL, allKey)); len(got) != 1 || got["all-issue-"+suffix] != "github.issue.opened" {
+		if got := ghClaimTypes(ghClaim(t, baseURL, allConsumer, allKey)); len(got) != 1 || got["all-issue-"+suffix] != "github.issue.opened" {
 			t.Fatalf("narrowed filter claim = %v, want only all-issue", got)
 		}
 
@@ -1021,7 +1027,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		}
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "all-push-2-"+suffix, "github.push", map[string]any{"repository": repo, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "all-issue-2-"+suffix, "github.issue.opened", map[string]any{"repository": repo, "actor": "alice"})
-		if got := ghClaimTypes(ghClaim(t, baseURL, allKey)); len(got) != 1 || got["all-issue-2-"+suffix] != "github.issue.opened" {
+		if got := ghClaimTypes(ghClaim(t, baseURL, allConsumer, allKey)); len(got) != 1 || got["all-issue-2-"+suffix] != "github.issue.opened" {
 			t.Fatalf("PATCH with omitted filter changed filter: claim = %v", got)
 		}
 
@@ -1032,7 +1038,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		}
 		ghAssertScope(t, patched, ghScopeCurrent, "explicit empty types PATCH")
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "all-push-3-"+suffix, "github.push", map[string]any{"repository": repo, "actor": "alice"})
-		if got := ghClaimTypes(ghClaim(t, baseURL, allKey)); len(got) != 1 || got["all-push-3-"+suffix] != "github.push" {
+		if got := ghClaimTypes(ghClaim(t, baseURL, allConsumer, allKey)); len(got) != 1 || got["all-push-3-"+suffix] != "github.push" {
 			t.Fatalf("explicit empty types claim = %v, want only all-push-3", got)
 		}
 
@@ -1043,7 +1049,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 			"filter": map[string]any{"types": []string{}},
 		})
 		ghInsertEvent(t, testApp.Pool(), srcUUID, "empty-create-push-"+suffix, "github.push", map[string]any{"repository": repo, "actor": "alice"})
-		if got := ghClaimTypes(ghClaim(t, baseURL, emptyKey)); len(got) != 1 || got["empty-create-push-"+suffix] != "github.push" {
+		if got := ghClaimTypes(ghClaim(t, baseURL, emptyConsumer, emptyKey)); len(got) != 1 || got["empty-create-push-"+suffix] != "github.push" {
 			t.Fatalf("explicit empty types on creation claim = %v", got)
 		}
 	})
@@ -1161,7 +1167,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 		ghInsertEvent(t, testApp.Pool(), src1UUID, "iso-issue-"+suffix, "github.issue.opened", map[string]any{"repository": repo1, "actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), src1UUID, "iso-bot-"+suffix, "github.pull_request.opened", map[string]any{"repository": repo1, "actor": "dependabot[bot]"})
 
-		claimA := ghClaim(t, baseURL, keyA)
+		claimA := ghClaim(t, baseURL, consumerA, keyA)
 		claimedA := ghClaimTypes(claimA)
 		if len(claimA) != 2 || claimedA["iso-pr-"+suffix] != "github.pull_request.opened" || claimedA["iso-bot-"+suffix] != "github.pull_request.opened" {
 			t.Fatalf("consumer A claim = %v, want source1 iso-pr and iso-bot", claimedA)
@@ -1171,21 +1177,21 @@ func TestGitHubFilterAPI(t *testing.T) {
 				t.Fatalf("consumer A source1 claim leaked another source: %v", it["event"])
 			}
 		}
-		claimB := ghClaim(t, baseURL, keyB)
+		claimB := ghClaim(t, baseURL, consumerB, keyB)
 		if len(claimB) != 1 || claimB[0]["event"].(map[string]any)["external_id"] != "iso-issue-"+suffix {
 			t.Fatalf("consumer B claim = %v, want only iso-issue", ghClaimTypes(claimB))
 		}
-		claimC := ghClaim(t, baseURL, keyC)
+		claimC := ghClaim(t, baseURL, consumerC, keyC)
 		if len(claimC) != 1 || claimC[0]["event"].(map[string]any)["external_id"] != "iso-pr-"+suffix {
 			t.Fatalf("actor-excluded consumer C claim = %v, want only iso-pr (iso-bot excluded)", ghClaimTypes(claimC))
 		}
 
 		ghInsertEvent(t, testApp.Pool(), src2UUID, "iso2-pr-"+suffix, "github.pull_request.edited", map[string]any{"repository": repo2, "actor": "alice"})
-		claimA = ghClaim(t, baseURL, keyA)
+		claimA = ghClaim(t, baseURL, consumerA, keyA)
 		if len(claimA) != 1 || claimA[0]["event"].(map[string]any)["source_id"] != src2ID || claimA[0]["event"].(map[string]any)["external_id"] != "iso2-pr-"+suffix {
 			t.Fatalf("consumer A claim after source2 event = %v, want only source2 iso2-pr", ghClaimTypes(claimA))
 		}
-		if got := ghClaim(t, baseURL, keyB); len(got) != 0 {
+		if got := ghClaim(t, baseURL, consumerB, keyB); len(got) != 0 {
 			t.Fatalf("source2 event leaked into source1 subscriber B: %v", ghClaimTypes(got))
 		}
 	})
@@ -1213,10 +1219,10 @@ func TestGitHubFilterAPI(t *testing.T) {
 		ghInsertEvent(t, testApp.Pool(), genUUID, "gen-pr-"+suffix, "github.pull_request.opened", map[string]any{"actor": "alice"})
 		ghInsertEvent(t, testApp.Pool(), genUUID, "gen-literal-"+suffix, "github.pull_request.*", map[string]any{"actor": "alice"})
 
-		if got := ghClaimTypes(ghClaim(t, baseURL, keyStar)); len(got) != 1 || got["gen-star-"+suffix] != "*" {
+		if got := ghClaimTypes(ghClaim(t, baseURL, consumerStar, keyStar)); len(got) != 1 || got["gen-star-"+suffix] != "*" {
 			t.Fatalf("generic literal * subscription claim = %v, want only literal * event", got)
 		}
-		if got := ghClaimTypes(ghClaim(t, baseURL, keyPattern)); len(got) != 1 || got["gen-literal-"+suffix] != "github.pull_request.*" {
+		if got := ghClaimTypes(ghClaim(t, baseURL, consumerPattern, keyPattern)); len(got) != 1 || got["gen-literal-"+suffix] != "github.pull_request.*" {
 			t.Fatalf("generic literal pattern subscription claim = %v, want only literal pattern event", got)
 		}
 
@@ -1237,10 +1243,10 @@ func TestGitHubFilterAPI(t *testing.T) {
 		})
 		ghAssertScope(t, watchPatternSub, ghScopeCurrent, "watcher pattern subscription")
 		ghInsertEvent(t, testApp.Pool(), watcherUUID, "watch-rel-"+suffix, "github.release.published", map[string]any{"actor": "alice", "draft": false})
-		if got := ghClaimTypes(ghClaim(t, baseURL, keyWatchExact)); len(got) != 1 || got["watch-rel-"+suffix] != "github.release.published" {
+		if got := ghClaimTypes(ghClaim(t, baseURL, consumerWatchExact, keyWatchExact)); len(got) != 1 || got["watch-rel-"+suffix] != "github.release.published" {
 			t.Fatalf("watcher exact subscription claim = %v", got)
 		}
-		if got := ghClaim(t, baseURL, keyWatchPattern); len(got) != 0 {
+		if got := ghClaim(t, baseURL, consumerWatchPattern, keyWatchPattern); len(got) != 0 {
 			t.Fatalf("watcher literal pattern subscription claimed %v, want none (old exact semantics)", ghClaimTypes(got))
 		}
 	})

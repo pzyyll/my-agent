@@ -17,7 +17,7 @@ func TestAdminManagementAPIs(t *testing.T) {
 		"scopes": []string{"events:read", "sources:read"},
 	}, webHeaders(cookies, nil))
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create key = %d %s, want 201", resp.StatusCode, data)
+		t.Fatalf("create key = %d, want 201", resp.StatusCode)
 	}
 	created := decode(t, data)
 	rawKey := created["key"].(string)

@@ -9,10 +9,21 @@ import { EventCenterSettings } from "../contract.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-test("server plugins have independent, restart-safe consumers outside the Session poll loop", async () => {
+async function waitFor<T>(probe: () => T | undefined | Promise<T | undefined>, what: string, timeoutMs = 10000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await probe();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error("timed out waiting for " + what);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+test("server plugins reuse one global key, pass consumer ids, and keep mappings across key rotation and restart", async () => {
   const consumers: { id: string; name: string; status: string }[] = [];
-  const calls: { path: string; auth?: string; body: Record<string, unknown> }[] = [];
-  let keys = 0;
+  const calls: { method: string; path: string; query: string; auth?: string; body: Record<string, unknown> }[] = [];
+  const keyAttempts: string[] = [];
+  let activeKey = "management-secret-one";
   const sourceCalls: (string | null)[] = [];
   const http = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://localhost");
@@ -20,30 +31,47 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
-    calls.push({ path, auth: req.headers.authorization, body });
+    calls.push({ method: req.method ?? "", path, query: url.search, auth: req.headers.authorization, body });
     const send = (value: unknown, status = 200) => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(value));
     };
+    if (path === "/api/v1/keys" || /^\/api\/v1\/consumers\/[^/]+\/keys$/.test(path)) {
+      keyAttempts.push(`${req.method} ${path}`);
+      return send({ detail: `per-consumer keys are not used ${activeKey}` }, 404);
+    }
+    if (req.headers.authorization !== `Bearer ${activeKey}`) {
+      return send({ detail: `unexpected credential ${req.headers.authorization} ${activeKey}` }, 401);
+    }
     if (path === "/api/v1/consumers") {
       if (req.method === "GET") return send({ items: consumers });
       const consumer = { name: body.name, id: `c${consumers.length}`, status: "active" };
       consumers.push(consumer);
       return send(consumer, 201);
     }
-    if (path.endsWith("/keys")) return send({ key: `delivery-secret-${++keys}` }, 201);
+    if (path === "/api/v1/deliveries/claim") {
+      return send({ detail: `claim denied ${activeKey} ${req.headers.authorization}` }, 403);
+    }
+    if (/^\/api\/v1\/deliveries\/[^/]+\/ack$/.test(path)) {
+      if (!body.consumer_id || !body.lease_token) return send({ detail: "consumer_id and lease_token are required" }, 400);
+      return send({ id: "d1", status: "acknowledged" });
+    }
+    if (/^\/api\/v1\/deliveries\/[^/]+\/nack$/.test(path)) {
+      if (!body.consumer_id || !body.lease_token) return send({ detail: "consumer_id and lease_token are required" }, 400);
+      return send({ id: "d1", status: "retry" });
+    }
     if (path === "/api/v1/sources") {
       const cursor = url.searchParams.get("cursor");
       sourceCalls.push(cursor);
-      if (req.method !== "GET" || req.headers.authorization !== "Bearer management-secret" || sourceCalls.length > 2) {
-        return send({ detail: "management-secret delivery-secret-1" }, 403);
+      if (req.method !== "GET" || req.headers.authorization !== `Bearer ${activeKey}` || sourceCalls.length > 2) {
+        return send({ detail: `management-secret ${activeKey}` }, 403);
       }
       return send(cursor ? { items: [{ source: { id: "s2", name: "Generic", provider: "generic", external_id: "private" } }] } : {
         items: [{ source: { id: "s1", name: "Issues", provider: "github", external_id: "acme/repo", metadata: { secret: "private" } },
           webhook: { url: "https://example.test/private" }, webhook_secret: "private" }], next_cursor: "a+b&c",
       });
     }
-    return send({ detail: "management-secret delivery-secret-1" }, 403);
+    return send({ detail: `management-secret ${activeKey} ${req.headers.authorization}` }, 403);
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   let host: TestServer | undefined;
@@ -60,7 +88,7 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
     }, ctx);
     await assert.rejects(ensure(host, "myroam.kanban"));
     assert.equal(calls.length, 0);
-    await settings.setSecret({ slot: "token", value: "management-secret" }, ctx);
+    await settings.setSecret({ slot: "token", value: "management-secret-one" }, ctx);
     settings.release();
     // A page cannot resolve a server-local object, even when signed in as Owner.
     await assert.rejects(page.get(EventCenterProvider, { plugin: "myroam.kanban" }, withAbortSignal(AbortSignal.timeout(500), ctx)));
@@ -68,13 +96,16 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
     assert.deepEqual(first, { consumerId: "c0" });
     assert.deepEqual(again, first);
     assert.deepEqual(await ensure(host, "example.mail"), { consumerId: "c1" });
+    assert.equal(keyAttempts.length, 0);
     host = await host.restart(ctx);
     assert.deepEqual(await ensure(host, "myroam.kanban"), first);
+    assert.deepEqual(await ensure(host, "example.mail"), { consumerId: "c1" });
     await new Promise((resolve) => setTimeout(resolve, 650));
-    assert.equal(keys, 2);
+    assert.equal(keyAttempts.length, 0);
     assert.equal(consumers.length, 2);
     assert.equal(calls.filter((r) => r.path.endsWith("/claim")).length, 0);
-    assert.ok(calls.every((r) => r.auth === "Bearer management-secret"));
+    assert.ok(calls.every((r) => r.auth === "Bearer management-secret-one"));
+
     await host.host.root(async (c) => {
       const provider = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
       try {
@@ -82,7 +113,65 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
           assert.doesNotMatch(String(err), /secret/);
           return true;
         });
-        assert.equal(calls.at(-1)?.auth, "Bearer delivery-secret-1");
+        const claimCall = calls.at(-1)!;
+        assert.equal(claimCall.path, "/api/v1/deliveries/claim");
+        assert.equal(claimCall.auth, "Bearer management-secret-one");
+        assert.equal(claimCall.body.consumer_id, "c0");
+        assert.equal(claimCall.body.wait_seconds, 0);
+        assert.deepEqual(await provider.ack({ deliveryId: "d1", leaseToken: "lease-1" }, c), { status: "acknowledged" });
+        const ackCall = calls.at(-1)!;
+        assert.equal(ackCall.path, "/api/v1/deliveries/d1/ack");
+        assert.equal(ackCall.auth, "Bearer management-secret-one");
+        assert.equal(ackCall.body.consumer_id, "c0");
+        assert.equal(ackCall.body.lease_token, "lease-1");
+        assert.deepEqual(await provider.nack({ deliveryId: "d1", leaseToken: "lease-1", error: "retry_later" }, c), { status: "retry" });
+        const nackCall = calls.at(-1)!;
+        assert.equal(nackCall.path, "/api/v1/deliveries/d1/nack");
+        assert.equal(nackCall.auth, "Bearer management-secret-one");
+        assert.equal(nackCall.body.consumer_id, "c0");
+        assert.equal(nackCall.body.error, "retry_later");
+      } finally { provider.release(); }
+    }, ctx);
+
+    // Rotate the single global key: the server rejects the old credential, while consumer mappings survive.
+    activeKey = "management-secret-two";
+    const page2 = await host.client(await owner(host, ctx), ctx);
+    const settings2 = await page2.get(EventCenterSettings, {}, ctx);
+    assert.equal((await settings2.setSecret({ slot: "token", value: "management-secret-two" }, ctx)).token, true);
+    settings2.release();
+    const callsBeforeRotationUse = calls.length;
+    assert.deepEqual(await ensure(host, "myroam.kanban"), first);
+    assert.deepEqual(await ensure(host, "example.mail"), { consumerId: "c1" });
+    assert.equal(consumers.length, 2);
+    assert.equal(keyAttempts.length, 0);
+    await host.host.root(async (c) => {
+      const provider = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try {
+        await assert.rejects(provider.claim({ waitSeconds: 0 }, c), (err) => {
+          assert.doesNotMatch(String(err), /secret/);
+          return true;
+        });
+        assert.equal(calls.at(-1)!.auth, "Bearer management-secret-two");
+        assert.equal(calls.at(-1)!.body.consumer_id, "c0");
+      } finally { provider.release(); }
+    }, ctx);
+    assert.ok(calls.length > callsBeforeRotationUse);
+    assert.ok(calls.slice(callsBeforeRotationUse).every((r) => r.auth === "Bearer management-secret-two"));
+
+    host = await host.restart(ctx);
+    assert.deepEqual(await ensure(host, "myroam.kanban"), first);
+    assert.deepEqual(await ensure(host, "example.mail"), { consumerId: "c1" });
+    assert.equal(consumers.length, 2);
+    assert.equal(keyAttempts.length, 0);
+    await host.host.root(async (c) => {
+      const provider = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try {
+        await assert.rejects(provider.claim({ waitSeconds: 0 }, c), (err) => {
+          assert.doesNotMatch(String(err), /secret/);
+          return true;
+        });
+        assert.equal(calls.at(-1)?.auth, "Bearer management-secret-two");
+        assert.equal(calls.at(-1)?.body.consumer_id, "c0");
       } finally { provider.release(); }
       const directory = await c.get(EventCenterSourceDirectory, {}, c);
       try {
@@ -98,10 +187,101 @@ test("server plugins have independent, restart-safe consumers outside the Sessio
         assert.deepEqual(sourceCalls, [null, "a+b&c", null]);
       } finally { directory.release(); }
     }, ctx);
+    assert.equal(keyAttempts.length, 0);
+    assert.ok(calls.every((r) => r.path !== "/api/v1/keys" && !/\/consumers\/[^/]+\/keys$/.test(r.path)));
   } finally {
     await host?.close(ctx);
     http.closeAllConnections();
     http.close();
+  }
+});
+
+test("changing the base URL clears cached consumer mappings and never mixes credentials between servers", async () => {
+  const makeServer = (key: string, idPrefix: string) => {
+    const consumers: { id: string; name: string; status: string }[] = [];
+    const calls: { method: string; path: string; auth?: string; body: Record<string, unknown> }[] = [];
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url!, "http://localhost");
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+      calls.push({ method: req.method ?? "", path: url.pathname, auth: req.headers.authorization, body });
+      const send = (value: unknown, status = 200) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      if (url.pathname === "/api/v1/keys" || /^\/api\/v1\/consumers\/[^/]+\/keys$/.test(url.pathname)) {
+        return send({ detail: "per-consumer keys are not used" }, 404);
+      }
+      if (req.headers.authorization !== `Bearer ${key}`) {
+        return send({ detail: `credential mixing rejected ${req.headers.authorization} ${key}` }, 401);
+      }
+      if (url.pathname === "/api/v1/consumers") {
+        if (req.method === "GET") return send({ items: consumers });
+        const consumer = { name: body.name, id: `${idPrefix}${consumers.length}`, status: "active" };
+        consumers.push(consumer);
+        return send(consumer, 201);
+      }
+      if (url.pathname === "/api/v1/deliveries/claim") {
+        return send({ items: [] });
+      }
+      return send({ detail: "not found " + key }, 404);
+    });
+    return { server, consumers, calls };
+  };
+  const a = makeServer("secret-a", "a");
+  const b = makeServer("secret-b", "b");
+  await new Promise<void>((resolve) => a.server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => b.server.listen(0, "127.0.0.1", resolve));
+  const aAddr = a.server.address();
+  const bAddr = b.server.address();
+  assert.ok(aAddr && typeof aAddr === "object" && bAddr && typeof bAddr === "object");
+  let host: TestServer | undefined;
+  try {
+    host = await testServer({ plugins: [root], leaveOut: ["ssh"] }, ctx);
+    const page = await host.client(await owner(host, ctx), ctx);
+    const settings = await page.get(EventCenterSettings, {}, ctx);
+    await settings.save({ baseUrl: `http://127.0.0.1:${aAddr.port}` }, ctx);
+    await settings.setSecret({ slot: "token", value: "secret-a" }, ctx);
+    const ensure = (server: TestServer) => server.host.root(async (c) => {
+      const provider = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try { return await provider.ensureConsumer({}, c); } finally { provider.release(); }
+    }, ctx);
+    assert.deepEqual(await ensure(host), { consumerId: "a0" });
+    assert.equal(a.consumers.length, 1);
+    await assert.rejects(settings.save({ baseUrl: `http://127.0.0.1:${bAddr.port}` }, ctx), /Remove the Event Center token/);
+    assert.equal((await settings.removeSecret({ slot: "token" }, ctx)).token, false);
+    await settings.save({ baseUrl: `http://127.0.0.1:${bAddr.port}` }, ctx);
+    await settings.setSecret({ slot: "token", value: "secret-b" }, ctx);
+    settings.release();
+    const aCallsAfterSwitch = a.calls.length;
+    assert.deepEqual(await ensure(host), { consumerId: "b0" });
+    assert.equal(a.consumers.length, 1);
+    assert.equal(b.consumers.length, 1);
+    assert.equal(a.calls.length, aCallsAfterSwitch, "the old server receives no requests after the switch");
+    assert.ok(b.calls.length > 0);
+    assert.ok(b.calls.every((r) => r.auth === "Bearer secret-b"));
+    host = await host.restart(ctx);
+    assert.deepEqual(await ensure(host), { consumerId: "b0" });
+    assert.equal(b.consumers.length, 1);
+    assert.equal(a.calls.length, aCallsAfterSwitch);
+    await host.host.root(async (c) => {
+      const provider = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try {
+        assert.deepEqual(await provider.claim({ waitSeconds: 0 }, c), { items: [] });
+        const claim = b.calls.at(-1)!;
+        assert.equal(claim.path, "/api/v1/deliveries/claim");
+        assert.equal(claim.auth, "Bearer secret-b");
+        assert.equal(claim.body.consumer_id, "b0");
+      } finally { provider.release(); }
+    }, ctx);
+    assert.equal(a.calls.length, aCallsAfterSwitch);
+    assert.ok(b.calls.every((r) => r.auth === "Bearer secret-b"));
+    assert.ok(![...a.calls, ...b.calls].some((r) => r.path.includes("/keys")));
+  } finally {
+    await host?.close(ctx);
+    a.server.closeAllConnections(); b.server.closeAllConnections();
+    a.server.close(); b.server.close();
   }
 });
 
@@ -115,23 +295,29 @@ test("a consuming server can bound discovery when Event Center is absent", async
   } finally { await server.close(ctx); }
 });
 
-test("EventCenterAvailability isolates plugin SSE hints, retains missed revisions, supports cancellation and disposes unused readers", async () => {
+test("EventCenterAvailability isolates plugin SSE hints, reuses consumer ids with a rotated key, and disposes unused readers", async () => {
   const consumers: { id: string; name: string; status: string }[] = [];
   const streams = new Map<string, Set<import("node:http").ServerResponse>>();
-  const keyToConsumer = new Map<string, string>();
-  let keys = 0;
+  const streamAuths: { consumerId: string | null; auth: string }[] = [];
+  const keyAttempts: string[] = [];
+  let activeKey = "management-secret-one";
   let streamOpens = 0;
   let streamCloses = 0;
-  let revokedConsumer: string | undefined;
 
   const http = createServer(async (req, res) => {
     const u = new URL(req.url!, "http://localhost");
     const auth = req.headers.authorization ?? "";
     if (req.method === "GET" && u.pathname === "/api/v1/deliveries/stream") {
-      const cid = keyToConsumer.get(auth);
-      if (!cid || cid === revokedConsumer) {
-        res.writeHead(401, { "Content-Type": "application/problem+json" });
-        return res.end(JSON.stringify({ status: 401, detail: "revoked " + auth }));
+      const cid = u.searchParams.get("consumer_id");
+      streamAuths.push({ consumerId: cid, auth });
+      const sendProblem = (status: number, detail: string) => {
+        res.writeHead(status, { "Content-Type": "application/problem+json" });
+        res.end(JSON.stringify({ status, detail }));
+      };
+      if (auth !== `Bearer ${activeKey}`) return sendProblem(401, "revoked " + auth);
+      if (!cid) return sendProblem(400, "consumer_id is required");
+      if (!consumers.some((consumer) => consumer.id === cid && consumer.status === "active")) {
+        return sendProblem(403, "consumer is disabled or missing " + auth);
       }
       streamOpens++;
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform" });
@@ -152,19 +338,18 @@ test("EventCenterAvailability isolates plugin SSE hints, retains missed revision
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(value));
     };
+    if (u.pathname === "/api/v1/keys" || /^\/api\/v1\/consumers\/[^/]+\/keys$/.test(u.pathname)) {
+      keyAttempts.push(`${req.method} ${u.pathname}`);
+      return send({ detail: `per-consumer keys are not used ${activeKey}` }, 404);
+    }
+    if (auth !== `Bearer ${activeKey}`) return send({ detail: `unexpected credential ${auth} ${activeKey}` }, 401);
     if (u.pathname === "/api/v1/consumers") {
       if (req.method === "GET") return send({ items: consumers });
       const consumer = { name: body.name, id: `c${consumers.length}`, status: "active" };
       consumers.push(consumer);
       return send(consumer, 201);
     }
-    const keyMatch = u.pathname.match(/^\/api\/v1\/consumers\/([^/]+)\/keys$/);
-    if (keyMatch) {
-      const k = `delivery-secret-${++keys}`;
-      keyToConsumer.set(`Bearer ${k}`, keyMatch[1]!);
-      return send({ key: k }, 201);
-    }
-    return send({ detail: "unexpected " + u.pathname }, 404);
+    return send({ detail: `unexpected ${u.pathname} ${auth} ${activeKey}` }, 404);
   });
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const addr = http.address();
@@ -182,24 +367,31 @@ test("EventCenterAvailability isolates plugin SSE hints, retains missed revision
     const page = await host.client(await owner(host, ctx), ctx);
     const settings = await page.get(EventCenterSettings, {}, ctx);
     await settings.save({ baseUrl: `http://127.0.0.1:${addr.port}` }, ctx);
-    await settings.setSecret({ slot: "token", value: "management-secret" }, ctx);
+    await settings.setSecret({ slot: "token", value: "management-secret-one" }, ctx);
     settings.release();
 
-    // Verify independent consumers for kanban vs mail.
+    let kId = "";
+    let mId = "";
+    // Verify independent consumers for kanban vs mail and that both streams use the global key plus consumer_id.
     await host.host.root(async (c) => {
       const kp = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
       const mp = await c.get(EventCenterProvider, { plugin: "example.mail" });
       const ka = await c.get(EventCenterAvailability, { plugin: "myroam.kanban" });
       const ma = await c.get(EventCenterAvailability, { plugin: "example.mail" });
       try {
-        const kId = (await kp.ensureConsumer({}, c)).consumerId;
-        const mId = (await mp.ensureConsumer({}, c)).consumerId;
+        kId = (await kp.ensureConsumer({}, c)).consumerId;
+        mId = (await mp.ensureConsumer({}, c)).consumerId;
         assert.notEqual(kId, mId);
 
         let kResolved = false;
         let mResolved = false;
         const wk = ka.waitForChange({ after: "" }, c).then((r) => { kResolved = true; return r; });
         const wm = ma.waitForChange({ after: "" }, c).then((r) => { mResolved = true; return r; });
+        await waitFor(() => (
+          streamAuths.some((s) => s.consumerId === kId) && streamAuths.some((s) => s.consumerId === mId)
+            ? true : undefined
+        ), "initial availability streams");
+        assert.ok(streamAuths.every((s) => s.auth === "Bearer management-secret-one"));
         await new Promise((r) => setTimeout(r, 120));
         assert.equal(kResolved, false);
         assert.equal(mResolved, false);
@@ -211,7 +403,7 @@ test("EventCenterAvailability isolates plugin SSE hints, retains missed revision
         await new Promise((r) => setTimeout(r, 80));
         assert.equal(mResolved, false);
 
-        // Emit second hint while caller is processing -> next waitForChange returns immediately on the SAME SSE connection!
+        // Emit second hint while caller is processing -> next waitForChange returns immediately on the SAME SSE connection.
         const opensBeforeSecondHint = streamOpens;
         const closesBeforeSecondHint = streamCloses;
         emitHint(kId);
@@ -225,7 +417,7 @@ test("EventCenterAvailability isolates plugin SSE hints, retains missed revision
         const rStale = await ka.waitForChange({ after: "stale-epoch:0" }, c);
         assert.equal(rStale.revision, r2.revision);
 
-        // Cancellation ends wait promptly without throwing secret leakage.
+        // Cancellation ends wait promptly without leaking credentials.
         const cancelAc = new AbortController();
         const wCancel = ma.waitForChange({ after: "" }, withAbortSignal(cancelAc.signal, c));
         setTimeout(() => cancelAc.abort(), 60);
@@ -236,15 +428,6 @@ test("EventCenterAvailability isolates plugin SSE hints, retains missed revision
         await new Promise((r) => setTimeout(r, 60));
         emitHint(mId);
         assert.ok((await wm2).revision.length > 0);
-
-        // Revocation rejects without leaking credentials.
-        revokedConsumer = kId;
-        for (const r of streams.get(kId) ?? []) r.end();
-        const wRev = ka.waitForChange({ after: r2.revision }, c);
-        await assert.rejects(wRev, (err) => {
-          assert.doesNotMatch(String(err), /secret/);
-          return true;
-        });
         void wm.catch(() => {});
       } finally {
         ka.release();
@@ -253,11 +436,66 @@ test("EventCenterAvailability isolates plugin SSE hints, retains missed revision
         mp.release();
       }
     }, ctx);
+    await waitFor(() => (streamCloses === streamOpens ? true : undefined), "first SSE streams closed", 5000);
 
-    // Wait briefly for reference disposal to close SSE connections.
-    await new Promise((r) => setTimeout(r, 150));
-    assert.ok(streamOpens >= 2);
-    assert.equal(streamCloses, streamOpens);
+    // Rotate the single global key. The server now rejects the old credential.
+    activeKey = "rotated-secret";
+    const page2 = await host.client(await owner(host, ctx), ctx);
+    const settings2 = await page2.get(EventCenterSettings, {}, ctx);
+    await settings2.setSecret({ slot: "token", value: "rotated-secret" }, ctx);
+    settings2.release();
+    assert.equal(consumers.length, 2);
+    assert.equal(keyAttempts.length, 0);
+
+    // Existing consumer mappings survive rotation and new SSE readers use the new key with the same consumer_id.
+    const priorAuths = streamAuths.length;
+    const opensBeforeRotation = streamOpens;
+    await host.host.root(async (c) => {
+      const kp = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      const mp = await c.get(EventCenterProvider, { plugin: "example.mail" });
+      const ka = await c.get(EventCenterAvailability, { plugin: "myroam.kanban" });
+      const ma = await c.get(EventCenterAvailability, { plugin: "example.mail" });
+      try {
+        assert.deepEqual(await kp.ensureConsumer({}, c), { consumerId: kId });
+        assert.deepEqual(await mp.ensureConsumer({}, c), { consumerId: mId });
+        const wk = ka.waitForChange({ after: "" }, c);
+        const wm = ma.waitForChange({ after: "" }, c);
+        await waitFor(() => {
+          const fresh = streamAuths.slice(priorAuths);
+          const hasKanban = fresh.some((s) => s.auth === "Bearer rotated-secret" && s.consumerId === kId);
+          const hasMail = fresh.some((s) => s.auth === "Bearer rotated-secret" && s.consumerId === mId);
+          return hasKanban && hasMail ? true : undefined;
+        }, "credential rotation streams");
+        assert.ok(streamAuths.slice(priorAuths).every((s) => s.auth === "Bearer rotated-secret"));
+        emitHint(kId);
+        emitHint(mId);
+        assert.ok((await wk).revision.length > 0);
+        assert.ok((await wm).revision.length > 0);
+      } finally {
+        ka.release();
+        ma.release();
+        kp.release();
+        mp.release();
+      }
+    }, ctx);
+    assert.ok(streamOpens >= opensBeforeRotation + 2);
+    assert.equal(consumers.length, 2);
+    assert.equal(keyAttempts.length, 0);
+    await waitFor(() => (streamCloses === streamOpens ? true : undefined), "all SSE streams closed", 5000);
+
+    // A revoked credential rejects waiters without leaking the credential.
+    activeKey = "revoked-secret";
+    await host.host.root(async (c) => {
+      const ka = await c.get(EventCenterAvailability, { plugin: "myroam.kanban" });
+      try {
+        await assert.rejects(ka.waitForChange({ after: "" }, c), (err) => {
+          assert.doesNotMatch(String(err), /secret/);
+          return true;
+        });
+      } finally { ka.release(); }
+    }, ctx);
+    assert.equal(keyAttempts.length, 0);
+    assert.equal(consumers.length, 2);
   } finally {
     await host?.close(ctx);
     http.closeAllConnections();

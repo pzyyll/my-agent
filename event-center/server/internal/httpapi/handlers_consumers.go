@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/czllo/event-center/server/internal/auth"
 	"github.com/czllo/event-center/server/internal/filter"
 	gen "github.com/czllo/event-center/server/internal/httpapi/generated"
 	"github.com/czllo/event-center/server/internal/store"
@@ -111,48 +110,6 @@ func (s *Server) DeleteConsumer(ctx context.Context, req gen.DeleteConsumerReque
 		return nil, err
 	}
 	return gen.DeleteConsumer204Response{}, nil
-}
-
-// CreateConsumerKey implements POST /api/v1/consumers/{id}/keys.
-func (s *Server) CreateConsumerKey(ctx context.Context, req gen.CreateConsumerKeyRequestObject) (gen.CreateConsumerKeyResponseObject, error) {
-	id, err := pathID(req.Id)
-	if err != nil {
-		p := newProblem(404, "", "Not Found", "consumer not found")
-		return gen.CreateConsumerKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
-	}
-	if _, err := s.store.GetConsumer(ctx, id); err != nil {
-		if isNotFound(err) {
-			p := newProblem(404, "", "Not Found", "consumer not found")
-			return gen.CreateConsumerKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
-		}
-		return nil, err
-	}
-	name := "consumer-key"
-	if req.Body != nil && req.Body.Name != nil && strings.TrimSpace(*req.Body.Name) != "" {
-		name = strings.TrimSpace(*req.Body.Name)
-	}
-	key, row, err := auth.CreateKey(ctx, s.store, name, []string{"deliveries:consume"}, &id)
-	if err != nil {
-		return nil, err
-	}
-	return gen.CreateConsumerKey201JSONResponse(apiKeyCreated(key, row)), nil
-}
-
-// RevokeApiKey implements DELETE /api/v1/keys/{id}.
-func (s *Server) RevokeApiKey(ctx context.Context, req gen.RevokeApiKeyRequestObject) (gen.RevokeApiKeyResponseObject, error) {
-	id, err := pathID(req.Id)
-	if err != nil {
-		p := newProblem(404, "", "Not Found", "api key not found")
-		return gen.RevokeApiKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
-	}
-	if err := s.store.RevokeAPIKey(ctx, id); err != nil {
-		if isNotFound(err) {
-			p := newProblem(404, "", "Not Found", "api key not found")
-			return gen.RevokeApiKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
-		}
-		return nil, err
-	}
-	return gen.RevokeApiKey204Response{}, nil
 }
 
 func subscription404() gen.GetSubscriptionResponseObject {

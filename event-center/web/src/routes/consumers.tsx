@@ -1,24 +1,26 @@
 import {
   createConsumer,
-  createConsumerKey,
   deleteConsumer,
   listConsumers,
   patchConsumer,
 } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
   ConfirmDialog,
   Modal,
   ProblemAlert,
-  SecretRevealModal,
   StatusBadge,
   ToggleSwitch,
   useToast,
 } from "../components/ui/primitives.tsx";
 import { unwrap } from "../lib/api.ts";
 import { formatTime } from "../lib/format.ts";
+
+export function consumerDeleteMessage(name: string): string {
+  return `确认删除 Consumer “${name}” 吗？其关联的订阅和投递记录将一并删除（API Key 不受影响），且不可恢复。`;
+}
 
 export function ConsumersPage() {
   const qc = useQueryClient();
@@ -30,13 +32,9 @@ export function ConsumersPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
-  const [keyFor, setKeyFor] = useState<{ id: string; name: string } | null>(null);
-  const [keyName, setKeyName] = useState("");
-  const [issuedKey, setIssuedKey] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [createError, setCreateError] = useState<unknown>(null);
-  const [keyError, setKeyError] = useState<unknown>(null);
 
   const openCreate = () => {
     setError(null);
@@ -47,20 +45,6 @@ export function ConsumersPage() {
   const handleCreateOpenChange = (open: boolean) => {
     setCreateOpen(open);
     if (!open) setCreateError(null);
-  };
-
-  const openIssueKey = (consumer: { id: string; name: string }) => {
-    setError(null);
-    setKeyError(null);
-    setKeyFor(consumer);
-    setKeyName(`${consumer.name}-key`);
-  };
-
-  const handleKeyOpenChange = (open: boolean) => {
-    if (!open) {
-      setKeyFor(null);
-      setKeyError(null);
-    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -98,26 +82,9 @@ export function ConsumersPage() {
       await qc.invalidateQueries({ queryKey: ["consumers"] });
       await qc.invalidateQueries({ queryKey: ["overview"] });
       await qc.invalidateQueries({ queryKey: ["subscriptions"] });
-      await qc.invalidateQueries({ queryKey: ["api-keys"] });
       await qc.invalidateQueries({ queryKey: ["deliveries"] });
     } catch (err) {
       setError(err);
-    }
-  };
-
-  const handleIssueKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!keyFor) return;
-    setKeyError(null);
-    try {
-      const res = unwrap(await createConsumerKey({ path: { id: keyFor.id }, body: { name: keyName.trim() || "consumer-key" } }));
-      setKeyFor(null);
-      setKeyError(null);
-      setKeyName("");
-      setIssuedKey(res.key);
-      await qc.invalidateQueries({ queryKey: ["api-keys"] });
-    } catch (err) {
-      setKeyError(err);
     }
   };
 
@@ -125,7 +92,7 @@ export function ConsumersPage() {
     <div className="space-y-4">
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-[var(--color-muted)]">每个 Consumer 拥有独立的订阅关系、长轮询租约与消费凭据。</p>
+        <p className="text-xs text-[var(--color-muted)]">每个 Consumer 拥有独立的订阅关系与投递队列；消费请求通过 consumer_id 选择目标，API Key 在 API Keys 中统一按 Scopes 授权。</p>
         <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           创建 Consumer
@@ -153,14 +120,6 @@ export function ConsumersPage() {
                   <span>{c.status === "active" ? "启用" : "已禁用"}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    className="ec-btn ec-btn-sm"
-                    onClick={() => openIssueKey({ id: c.id, name: c.name })}
-                  >
-                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                    签发 Key
-                  </button>
                   <button
                     type="button"
                     className="ec-btn ec-btn-sm ec-btn-error"
@@ -195,42 +154,16 @@ export function ConsumersPage() {
         </form>
       </Modal>
 
-      <Modal
-        open={keyFor !== null}
-        onOpenChange={handleKeyOpenChange}
-        title={`为 ${keyFor?.name ?? ""} 签发消费凭据`}
-      >
-        <form className="space-y-4" onSubmit={handleIssueKey}>
-          <div>
-            <label className="text-xs font-bold block mb-1" htmlFor="con-key-name">Key 名称</label>
-            <input id="con-key-name" className="ec-input" required value={keyName} onChange={(e) => setKeyName(e.target.value)} />
-          </div>
-          <ProblemAlert error={keyError} onDismiss={() => setKeyError(null)} />
-          <div className="flex justify-end gap-2">
-            <button type="button" className="ec-btn" onClick={() => handleKeyOpenChange(false)}>取消</button>
-            <button type="submit" className="ec-btn ec-btn-primary">签发</button>
-          </div>
-        </form>
-      </Modal>
-
       <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
         title="删除 Consumer"
-        message={`确认删除 Consumer “${deleteTarget?.name ?? ""}” 吗？其关联的订阅、投递记录和 API Key 将一并删除，且不可恢复。`}
+        message={consumerDeleteMessage(deleteTarget?.name ?? "")}
         confirmLabel="确认删除"
         destructive
         onConfirm={() => {
           if (deleteTarget) void handleDelete(deleteTarget.id);
         }}
-      />
-
-      <SecretRevealModal
-        secret={issuedKey}
-        title="Consumer API Key 已签发"
-        warning="该 Key 仅具备 deliveries:consume 权限，无法登录 Web Admin 后台；明文仅展示一次。"
-        label="Bearer API Key"
-        onClose={() => setIssuedKey(null)}
       />
     </div>
   );

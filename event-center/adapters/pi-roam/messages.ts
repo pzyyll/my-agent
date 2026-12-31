@@ -27,6 +27,7 @@ export const messages = eventCenterPlugin.messages({
     settingsHint: "Now create or open any session and ask it to monitor repositories. No session ids or approvals are needed.",
     tokenLocked: "The Event Center token belongs to this server. Remove the Event Center token before changing the URL. Current URL:",
     vaultNote: "Credentials are stored in Pi Vault and never shown again.",
+    tokenScopeHint: "Use one Event Center API key with the management scopes and deliveries:consume. The plugin does not create per-session keys.",
     eventCenterToken: "Event Center token",
     githubToken: "GitHub token (optional)",
     setToken: "Set Event Center token",

@@ -17,7 +17,13 @@ import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 type FakeDelivery = { delivery_id: string; lease_token: string; lease_expires_at: string; event: any; acked: boolean };
-const state = { deliveries: [] as FakeDelivery[], offline: false, ackFailures: 0, ackAttempts: new Map<string, number>() };
+const CONSUMER_ID = "11111111-1111-1111-1111-111111111111";
+const GLOBAL_KEY = "ec_global_delivery_test_key";
+const state = {
+  deliveries: [] as FakeDelivery[], offline: false, ackFailures: 0,
+  ackAttempts: new Map<string, number>(), claimBodies: [] as any[], ackBodies: [] as any[], nackBodies: [] as any[],
+  auths: [] as (string | undefined)[],
+};
 
 async function waitFor<T>(probe: () => T | undefined | Promise<T | undefined>, what: string, timeoutMs = 25000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -47,13 +53,18 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    state.auths.push(req.headers.authorization);
     if (req.method === "POST" && url.pathname === "/api/v1/deliveries/claim") {
+      state.claimBodies.push(body);
+      if (body.consumer_id !== CONSUMER_ID) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ detail: "consumer_id is required" })); return; }
       if (state.offline) { res.writeHead(503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ title: "offline" })); return; }
       const items = state.deliveries.filter((d) => !d.acked).slice(0, Math.min(body.limit ?? 10, 10)).map(({ acked, ...rest }) => rest);
       res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ items })); return;
     }
     const ack = /^\/api\/v1\/deliveries\/([^/]+)\/ack$/.exec(url.pathname);
     if (req.method === "POST" && ack) {
+      state.ackBodies.push(body);
+      if (body.consumer_id !== CONSUMER_ID) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ detail: "consumer_id is required" })); return; }
       const id = decodeURIComponent(ack[1]!);
       state.ackAttempts.set(id, (state.ackAttempts.get(id) ?? 0) + 1);
       if (state.ackFailures > 0) { state.ackFailures--; res.writeHead(503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ title: "ack temporarily unavailable" })); return; }
@@ -61,7 +72,11 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
       if (!d || d.lease_token !== body.lease_token) { res.writeHead(409, { "Content-Type": "application/json" }); res.end(JSON.stringify({ title: "lease conflict" })); return; }
       d.acked = true; res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status: "acknowledged" })); return;
     }
-    if (req.method === "POST" && /\/nack$/.test(url.pathname)) { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status: "retry" })); return; }
+    if (req.method === "POST" && /\/nack$/.test(url.pathname)) {
+      state.nackBodies.push(body);
+      if (body.consumer_id !== CONSUMER_ID) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ detail: "consumer_id is required" })); return; }
+      res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status: "retry" })); return;
+    }
     res.writeHead(404, { "Content-Type": "application/json" }); res.end(JSON.stringify({ title: "not found" }));
   });
   await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve));
@@ -70,7 +85,9 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "ec-pi-roam-")));
   let t: TestServer | undefined;
   process.env.EVENT_CENTER_URL = fakeUrl;
-  process.env.EVENT_CENTER_CONSUMER_KEY = "ec_consumer_test_key";
+  process.env.EVENT_CENTER_ADMIN_KEY = GLOBAL_KEY;
+  delete process.env.EVENT_CENTER_CONSUMER_KEY;
+  process.env.EVENT_CENTER_CONSUMER_ID = CONSUMER_ID;
   process.env.EVENT_CENTER_TRANSPORT = "long-poll";
   process.env.EVENT_CENTER_LIMIT = "10";
   process.env.EVENT_CENTER_WAIT_SECONDS = "0";
@@ -158,12 +175,23 @@ test("real Pi Roam plugin consumes Event Center deliveries with ACK retry, dedup
     state.offline = false;
     await waitFor(() => (d3.acked ? true : undefined), "offline recovery ack", 20000);
     await waitFor(async () => ((await countEntries("evt-pi-3")) === 1 ? true : undefined), "recovered input", 15000);
+    assert.ok(state.claimBodies.length > 0);
+    assert.ok(state.claimBodies.every((b) => b.consumer_id === CONSUMER_ID));
+    assert.ok(state.ackBodies.length > 0);
+    assert.ok(state.ackBodies.every((b) => b.consumer_id === CONSUMER_ID));
+    assert.ok(state.auths.length > 0);
+    assert.ok(state.auths.every((a) => a === `Bearer ${GLOBAL_KEY}`), "legacy delivery reuses the single global API key");
     conv.release();
   } finally {
     delete process.env.EVENT_CENTER_URL;
+    delete process.env.EVENT_CENTER_ADMIN_KEY;
     delete process.env.EVENT_CENTER_CONSUMER_KEY;
+    delete process.env.EVENT_CENTER_CONSUMER_ID;
     delete process.env.EVENT_CENTER_SESSION;
     delete process.env.EVENT_CENTER_TRANSPORT;
+    delete process.env.EVENT_CENTER_LIMIT;
+    delete process.env.EVENT_CENTER_WAIT_SECONDS;
+    delete process.env.EVENT_CENTER_POLL_INTERVAL_MS;
     await t?.close(context);
     await new Promise<void>((resolve) => fake.close(() => resolve()));
     try { rmSync(dir, { recursive: true, force: true }); } catch {}

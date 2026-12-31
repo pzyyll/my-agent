@@ -224,9 +224,10 @@ func TestPasswordLoginSessionAndIsolation(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("same-origin cookie write = %d %s, want 201", resp.StatusCode, data)
 	}
+	webConsumerID := decode(t, data)["id"].(string)
 
 	// Web session MUST NOT access consumer data plane (/deliveries/claim).
-	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", "", map[string]any{"limit": 1, "wait_seconds": 0},
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", "", map[string]any{"consumer_id": webConsumerID, "limit": 1, "wait_seconds": 0},
 		webHeaders(cookies, nil))
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("web session claim = %d, want 403", resp.StatusCode)

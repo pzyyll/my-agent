@@ -1,6 +1,6 @@
 # Event Center
 
-Event Center V0.1 is a self-hosted event hub for AI agents. It receives external events (GitHub and generic webhooks, GitHub release polling), stores them in PostgreSQL, matches subscriptions and delivers them to local agent clients over HTTPS long polling with leases and acknowledgements.
+Event Center V0.1 is a self-hosted event hub for AI agents. It receives external events (GitHub and generic webhooks, GitHub release polling), stores them in PostgreSQL, matches subscriptions and delivers them to local agent clients over HTTPS with SSE notifications, leases and acknowledgements.
 
 The implementation follows `docs/plans/` decisions: Go + Gin + oapi-codegen Strict Server with kin-openapi runtime request validation, PostgreSQL with pgx, sqlc-generated queries and Goose migrations, River background jobs, a Hey API-generated TypeScript SDK, a Pi Roam adapter, and the M7 Web Admin (`web/`, React + TypeScript 7 + Rsbuild + Base UI + TanStack Router/Query/Form, bundled into the single server Docker image with `bumblebee` light / `sunset` dark themes and password + TOTP/Passkey 2FA auth).
 
@@ -35,11 +35,23 @@ GitHub webhook sources store these events. Other actions receive HTTP 200 with s
 
 The GitHub release watcher polls repositories and emits `github.release.published`.
 
+## API keys and delivery queues
+
+Create keys in **API Keys** or with `POST /api/v1/keys`. Supply a name and a nonempty list of scopes. Save the returned secret immediately. The server only shows it once.
+
+A key with `deliveries:consume` can access **any active consumer**. The consumer ID selects a queue. It is not an access restriction. Share a key only within one trust boundary. Deleting a consumer does not revoke any keys.
+
+- Send `consumer_id` in the query for `GET /api/v1/deliveries/stream`.
+- Send `consumer_id` in the JSON body for `POST /api/v1/deliveries/claim`.
+- For `POST /api/v1/deliveries/{id}/ack` and `/nack`, send the same `consumer_id` and the `lease_token` from the claim.
+
+**Breaking change:** [Review the upgrade steps](docs/operations/deployment.md#upgrade-to-scope-only-api-keys) before starting the new server. Old keys do not gain global consumption rights.
+
 ## Pi Roam adapter
 
 The public server contract for other plugins is the [Pi Roam provider package](packages/pi-roam-provider/README.md), published from this repository to GitHub Packages as `@pzyyll/event-center-pi-roam-provider`.
 
-The native plugin in `adapters/pi-roam` installs into a Pi Roam plugins folder. Its server facet long-polls Event Center deliveries: it places each event in the target session's main conversation as an untrusted plugin input (`author.kind = plugin`, `requestId = event.id`) and ACKs only after Pi Roam accepts it.
+The native plugin in `adapters/pi-roam` installs into a Pi Roam plugins folder. Its server facet listens for SSE notifications and claims deliveries: it places each event in the target session's main conversation as an untrusted plugin input (`author.kind = plugin`, `requestId = event.id`) and ACKs only after Pi Roam accepts it.
 
 It registers callable management tools through Pi Roam's native tool-switch kind (`event__center__tools__*`). Each session gets its own Event Center consumer automatically, and notifications return to the session that asked for the monitor. The only global configuration is the Event Center URL and one Event Center token, plus an optional built-in GitHub token, stored in Pi Vault. There are no owner-approval or per-session setup steps. See the [setup guide](adapters/pi-roam/README.md#one-time-connection-setup).
 
@@ -49,7 +61,7 @@ Legacy environment variables remain only before the first global save (tests and
 
 | Variable | Meaning |
 | --- | --- |
-| `EVENT_CENTER_URL`, `EVENT_CENTER_ADMIN_KEY` | Event Center URL and single management token |
+| `EVENT_CENTER_URL`, `EVENT_CENTER_ADMIN_KEY` | Event Center URL and shared API key (include `deliveries:consume`) |
 | `EVENT_CENTER_GITHUB_TOKEN` | Optional built-in GitHub token |
 | `EVENT_CENTER_GITHUB_API_URL` | GitHub REST base URL override for tests |
 | `EVENT_CENTER_CONSUMER_KEY`, `EVENT_CENTER_CONSUMER_ID`, `EVENT_CENTER_SESSION` | Legacy pre-provisioned delivery path |

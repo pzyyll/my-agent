@@ -139,7 +139,7 @@ func (h *StreamHub) allowKey(ctx context.Context, keyID, consumerID uuid.UUID) (
 	if h.allowKeyFn != nil {
 		return h.allowKeyFn(ctx, keyID, consumerID)
 	}
-	return h.store.IsConsumerKeyActive(ctx, keyID, consumerID)
+	return h.store.CanStreamDeliveries(ctx, keyID, consumerID)
 }
 
 // SetAvailable updates listener readiness. Transitioning to false closes all active streams so clients reconnect.

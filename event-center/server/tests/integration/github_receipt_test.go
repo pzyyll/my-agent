@@ -41,7 +41,7 @@ func TestGitHubRawAdminAccess(t *testing.T) {
 		"name": "raw-readonly-" + suffix, "scopes": []string{"events:read"},
 	}, nil)
 	if roResp.StatusCode != http.StatusCreated {
-		t.Fatalf("create read-only key = %d %s, want 201", roResp.StatusCode, roData)
+		t.Fatalf("create read-only key = %d, want 201", roResp.StatusCode)
 	}
 	readOnlyKey := decode(t, roData)["key"].(string)
 	summaryResp, summaryData := call(t, http.MethodGet, "/api/v1/events/"+eventID, readOnlyKey, nil, nil)
@@ -61,7 +61,7 @@ func TestGitHubRawAdminAccess(t *testing.T) {
 		"name": "raw-admin-key-" + suffix, "scopes": auth.AdminManagementScopes,
 	}, nil)
 	if adminKeyResp.StatusCode != http.StatusCreated {
-		t.Fatalf("create admin-scope key = %d %s, want 201", adminKeyResp.StatusCode, adminKeyData)
+		t.Fatalf("create admin-scope key = %d, want 201", adminKeyResp.StatusCode)
 	}
 	adminScopedKey := decode(t, adminKeyData)["key"].(string)
 	allowedResp, allowedBody := giGetRaw(t, eventID, adminScopedKey)

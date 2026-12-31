@@ -258,7 +258,7 @@ export function SecuritySettingsPage() {
               )}
             </div>
             <div className="text-xs text-[var(--color-muted)]">
-              {user?.email || "未设置邮箱"} · 管理员会话独立于 Consumer API Key
+              {user?.email || "未设置邮箱"} · 管理员会话独立于 API Key
             </div>
           </div>
         </div>

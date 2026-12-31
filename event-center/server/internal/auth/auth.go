@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/czllo/event-center/server/internal/store"
 )
@@ -46,7 +45,6 @@ type Principal struct {
 	SessionKind string // "full" or "mfa_pending" (for admin_user)
 	Name        string
 	Scopes      map[string]bool
-	ConsumerID  *uuid.UUID
 }
 
 // Has reports whether the key carries scope.
@@ -83,8 +81,8 @@ func HashKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CreateKey stores a new API key.
-func CreateKey(ctx context.Context, st *store.Store, name string, scopes []string, consumerID *uuid.UUID) (apiKey string, created store.APIKey, err error) {
+// CreateKey stores a new API key. Authorization is scope-only; keys are not bound to a consumer.
+func CreateKey(ctx context.Context, st *store.Store, name string, scopes []string) (apiKey string, created store.APIKey, err error) {
 	if name == "" {
 		name = "api-key"
 	}
@@ -92,22 +90,11 @@ func CreateKey(ctx context.Context, st *store.Store, name string, scopes []strin
 	if err != nil {
 		return "", store.APIKey{}, err
 	}
-	row, err := st.CreateAPIKey(ctx, name, prefix, hash, scopes, consumerID)
+	row, err := st.CreateAPIKey(ctx, name, prefix, hash, scopes)
 	if err != nil {
 		return "", store.APIKey{}, err
 	}
 	return key, row, nil
-}
-
-// Created maps a stored key to the API response shown once.
-func Created(key string, row store.APIKey) map[string]any {
-	out := map[string]any{
-		"id": row.ID.String(), "name": row.Name, "prefix": row.Prefix, "key": key, "scopes": row.Scopes,
-	}
-	if row.ConsumerID != nil {
-		out["consumer_id"] = openapi_types.UUID(*row.ConsumerID)
-	}
-	return out
 }
 
 // Authenticate verifies a bearer key and returns its principal; revoked keys fail immediately.
@@ -125,7 +112,7 @@ func Authenticate(ctx context.Context, st *store.Store, raw string) (Principal, 
 	for _, s := range row.Scopes {
 		scopes[s] = true
 	}
-	return Principal{AuthKind: "api_key", KeyID: row.ID, Name: row.Name, Scopes: scopes, ConsumerID: row.ConsumerID}, nil
+	return Principal{AuthKind: "api_key", KeyID: row.ID, Name: row.Name, Scopes: scopes}, nil
 }
 
 // EncryptSecret seals plaintext with AES-256-GCM; the master key never enters the database.

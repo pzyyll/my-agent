@@ -156,26 +156,26 @@ func grNoDeliveries(t *testing.T, subID, context string) {
 	}
 }
 
-func grClaimOne(t *testing.T, consumerKey, wantID string) map[string]any {
+func grClaimOne(t *testing.T, consumerID, consumerKey, wantID string) map[string]any {
 	t.Helper()
-	items := ghClaim(t, baseURL, consumerKey)
+	items := ghClaim(t, baseURL, consumerID, consumerKey)
 	if len(items) != 1 || items[0]["delivery_id"] != wantID {
 		t.Fatalf("consumer claim = %v, want exactly delivery %s", items, wantID)
 	}
 	return items[0]
 }
 
-func grClaimNone(t *testing.T, consumerKey, context string) {
+func grClaimNone(t *testing.T, consumerID, consumerKey, context string) {
 	t.Helper()
-	if items := ghClaim(t, baseURL, consumerKey); len(items) != 0 {
+	if items := ghClaim(t, baseURL, consumerID, consumerKey); len(items) != 0 {
 		t.Fatalf("%s: consumer claimed %d deliveries, want 0", context, len(items))
 	}
 }
 
-func grAck(t *testing.T, consumerKey, deliveryID string, claimed map[string]any) {
+func grAck(t *testing.T, consumerID, consumerKey, deliveryID string, claimed map[string]any) {
 	t.Helper()
 	token, _ := claimed["lease_token"].(string)
-	resp, data := ghCall(t, baseURL, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", consumerKey, map[string]any{"lease_token": token}, nil)
+	resp, data := ghCall(t, baseURL, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", consumerKey, map[string]any{"consumer_id": consumerID, "lease_token": token}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("ack delivery %s = %d, want 200: %s", deliveryID, resp.StatusCode, data)
 	}
@@ -184,11 +184,11 @@ func grAck(t *testing.T, consumerKey, deliveryID string, claimed map[string]any)
 	}
 }
 
-func grOpenSSE(t *testing.T, consumerKey string) (*sseReader, func()) {
+func grOpenSSE(t *testing.T, consumerID, consumerKey string) (*sseReader, func()) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		resp, sr, cancel := openSSE(t, baseURL+"/api/v1/deliveries/stream", consumerKey)
+		resp, sr, cancel := openSSE(t, baseURL+streamPath(consumerID), consumerKey)
 		if resp.StatusCode == http.StatusOK {
 			return sr, func() {
 				cancel()
@@ -262,9 +262,9 @@ func TestGitHubTargetedReplay(t *testing.T) {
 		grNoDeliveries(t, sSub, "event never matched before subscription existed")
 		grNoDeliveries(t, tSub, "second subscriber has no historical delivery")
 
-		sStream, closeS := grOpenSSE(t, sKey)
+		sStream, closeS := grOpenSSE(t, sConsumer, sKey)
 		defer closeS()
-		tStream, closeT := grOpenSSE(t, tKey)
+		tStream, closeT := grOpenSSE(t, tConsumer, tKey)
 		defer closeT()
 
 		idemKey := "replay-zero-" + uuid.NewString()
@@ -295,9 +295,9 @@ func TestGitHubTargetedReplay(t *testing.T) {
 		}
 		grOneDelivery(t, sSub, deliveryID, "pending")
 
-		claimed := grClaimOne(t, sKey, deliveryID)
-		grClaimNone(t, tKey, "unselected subscriber")
-		grAck(t, sKey, deliveryID, claimed)
+		claimed := grClaimOne(t, sConsumer, sKey, deliveryID)
+		grClaimNone(t, tConsumer, tKey, "unselected subscriber")
+		grAck(t, sConsumer, sKey, deliveryID, claimed)
 
 		respAfter, dataAfter := grReplay(t, adminToken, eventID.String(), sSub, idemKey, nil)
 		if respAfter.StatusCode != http.StatusOK {
@@ -480,11 +480,11 @@ func TestGitHubTargetedReplay(t *testing.T) {
 		conflict("pending")
 		grOneDelivery(t, subID, deliveryID, "pending")
 
-		claim1 := grClaimOne(t, key, deliveryID)
+		claim1 := grClaimOne(t, consumerID, key, deliveryID)
 		conflict("leased")
 		grOneDelivery(t, subID, deliveryID, "leased")
 
-		nResp, nData := ghCall(t, baseURL, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/nack", key, map[string]any{"lease_token": claim1["lease_token"], "error": "first failure"}, nil)
+		nResp, nData := ghCall(t, baseURL, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/nack", key, map[string]any{"consumer_id": consumerID, "lease_token": claim1["lease_token"], "error": "first failure"}, nil)
 		if nResp.StatusCode != http.StatusOK {
 			t.Fatalf("first nack = %d, want 200: %s", nResp.StatusCode, nData)
 		}
@@ -497,7 +497,7 @@ func TestGitHubTargetedReplay(t *testing.T) {
 		var claim2 map[string]any
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if got := ghClaim(t, baseURL, key); len(got) > 0 {
+			if got := ghClaim(t, baseURL, consumerID, key); len(got) > 0 {
 				if len(got) != 1 {
 					t.Fatalf("second claim returned %d items, want 1", len(got))
 				}
@@ -509,7 +509,7 @@ func TestGitHubTargetedReplay(t *testing.T) {
 		if claim2 == nil {
 			t.Fatal("retry delivery did not become claimable")
 		}
-		nResp2, nData2 := ghCall(t, baseURL, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/nack", key, map[string]any{"lease_token": claim2["lease_token"], "error": "second failure"}, nil)
+		nResp2, nData2 := ghCall(t, baseURL, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/nack", key, map[string]any{"consumer_id": consumerID, "lease_token": claim2["lease_token"], "error": "second failure"}, nil)
 		if nResp2.StatusCode != http.StatusOK {
 			t.Fatalf("second nack = %d, want 200: %s", nResp2.StatusCode, nData2)
 		}
@@ -525,8 +525,8 @@ func TestGitHubTargetedReplay(t *testing.T) {
 		}
 		grOneDelivery(t, subID, deliveryID, "pending")
 
-		claim3 := grClaimOne(t, key, deliveryID)
-		grAck(t, key, deliveryID, claim3)
+		claim3 := grClaimOne(t, consumerID, key, deliveryID)
+		grAck(t, consumerID, key, deliveryID, claim3)
 		grOneDelivery(t, subID, deliveryID, "acknowledged")
 
 		resp, data = grReplay(t, adminToken, eventID.String(), subID, "replay-acked-"+uuid.NewString(), nil)
@@ -536,8 +536,8 @@ func TestGitHubTargetedReplay(t *testing.T) {
 		}
 		grOneDelivery(t, subID, deliveryID, "pending")
 
-		claim4 := grClaimOne(t, key, deliveryID)
-		grAck(t, key, deliveryID, claim4)
+		claim4 := grClaimOne(t, consumerID, key, deliveryID)
+		grAck(t, consumerID, key, deliveryID, claim4)
 
 		oldResp, oldData := ghCall(t, baseURL, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/replay", adminToken, nil, nil)
 		if oldResp.StatusCode != http.StatusOK {
@@ -547,7 +547,7 @@ func TestGitHubTargetedReplay(t *testing.T) {
 			t.Fatalf("legacy replay response = %v, want id %s pending", od, deliveryID)
 		}
 		grOneDelivery(t, subID, deliveryID, "pending")
-		grClaimOne(t, key, deliveryID)
+		grClaimOne(t, consumerID, key, deliveryID)
 	})
 
 	t.Run("enforces web admin session idempotency with CSRF and per-key isolation", func(t *testing.T) {
@@ -667,7 +667,7 @@ func TestGitHubTargetedReplay(t *testing.T) {
 			t.Fatalf("replay response exposed raw body data: %s", data)
 		}
 		grNoDeliveries(t, legacySub, "legacy scope after current replay")
-		grClaimOne(t, currentKey, d["id"].(string))
-		grClaimNone(t, legacyKey, "legacy scope consumer")
+		grClaimOne(t, currentConsumer, currentKey, d["id"].(string))
+		grClaimNone(t, legacyConsumer, legacyKey, "legacy scope consumer")
 	})
 }

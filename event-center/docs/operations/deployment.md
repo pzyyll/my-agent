@@ -26,6 +26,17 @@ Terminate TLS at a reverse proxy (Caddy, nginx, Traefik) and forward to `http://
 
 `docker compose -f deploy/compose.yaml restart event-center` (or `up -d --build`) sends SIGTERM; the process stops accepting requests, shuts the HTTP server down gracefully and stops River workers before closing the pool. Postgres keeps the `pgdata` volume, so events, subscriptions, deliveries and consumer progress survive rebuilds and restarts.
 
+### Upgrade to scope-only API keys
+
+Migration `00008_scope_only_api_keys.sql` runs at startup. It revokes keys bound to a consumer and keys with only `deliveries:consume`. It removes `deliveries:consume` from existing mixed-scope keys, including old CLI keys. Other permissions remain unchanged. It preserves queues, subscriptions and deliveries.
+
+1. Verify Web Admin access. Stop old clients and server replicas. Back up the database before you start the new release. Do not mix server versions.
+2. Start the new server. In **API Keys**, issue a new key for each trusted integration. `deliveries:consume` grants access to every active queue, even those created later. The server no longer supports `POST /api/v1/consumers/{id}/keys`.
+3. Upgrade the SDK and Pi Roam adapter together. Set the new key in Pi Roam. Include `consumers:read`, `consumers:write`, `subscriptions:read`, `subscriptions:write`, `sources:read`, `sources:write`, `events:read` and `deliveries:consume` for all monitoring tools. The adapter does not need `keys:manage`.
+4. Resume clients with explicit consumer IDs. Verify that each queue receives and acknowledges its own test event.
+
+For rollback, restore the backup and matching binaries together. The down migration cannot recover old key bindings. A backup can reactivate retired credentials. Review them before reconnecting clients.
+
 ## Retention and audit
 
 A River periodic job deletes acknowledged deliveries older than `EVENT_CENTER_ACKNOWLEDGED_RETENTION_DAYS` (default 30); unacknowledged deliveries, retry and dead-letter rows are retained. Management writes append redacted rows to `audit_logs` (actor key, method, resource, request id, status); Authorization headers, request bodies and webhook secrets are never logged.
@@ -56,7 +67,7 @@ The server validates requests against its embedded OpenAPI contract at runtime w
 
 `EVENT_CENTER_REQUEST_VALIDATION_ENABLED` defaults to `true`; disable it only for a controlled diagnostic comparison. Contract tests validate the embedded specification and HTTP tests cover missing fields, wrong types, length/range limits and malformed JSON.
 
-## Delivery SSE stream (`GET /api/v1/deliveries/stream`)
+## Delivery SSE stream (`GET /api/v1/deliveries/stream?consumer_id={uuid}`)
 
 Event Center sends empty `event: delivery.available` (`data: {}`) hints over HTTPS SSE so consumers stop idle long-polling. Existing `POST /api/v1/deliveries/claim` remains available for compatibility (`transport: "long-poll"`).
 
@@ -78,8 +89,8 @@ Configure the HTTPS reverse proxy for `GET /api/v1/deliveries/stream` with:
 
 Verify first-frame flush, `: ping` heartbeat visibility, slow-reader eviction, disconnect cleanup, and concurrent legacy long-poll clients through the **target production HTTPS proxy** before rollout. Unverified proxy behavior blocks production release.
 
-### Rollout and rollback
+### SSE rollout and rollback (same API version)
 
 1. Deploy migration `00005_delivery_signals.sql` and the updated server first. Confirm each replica logs no `signal_listener_*` errors.
 2. Migrate one test consumer, then remaining consumers in stages. Track aggregate SSE counters (`StreamHub.Metrics()`: active streams, hints sent, notifications, listener disconnects, listener errors) without per-consumer labels, payloads, or credentials.
-3. To roll back, switch clients back to explicit `transport: "long-poll"` (or previous version) first. Keep durable rows, subscriptions, and leases intact. Remove the trigger (`goose down`) only after all SSE clients are disconnected and the previous server binary is restored.
+3. To roll back, switch clients back to explicit `transport: "long-poll"` first. Keep durable rows, subscriptions, and leases intact. Remove the trigger (`goose down`) only after all SSE clients are disconnected and the previous server binary is restored.

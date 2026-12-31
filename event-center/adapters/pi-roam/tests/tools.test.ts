@@ -1,6 +1,7 @@
 // Natural-language repository monitoring end to end on Pi Roam's host: no owner approval, consumer id, or consumer key
-// is supplied. The plugin provisions the session's consumer in Event Center, registers the GitHub hook with the
-// built-in GitHub token, creates the subscription, and returns no credential to the model.
+// is supplied. The plugin provisions the session's consumer in Event Center, reuses the single global API key for
+// management and delivery, registers the GitHub hook with the built-in GitHub token, creates the subscription, and
+// returns no credential to the model.
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -19,17 +20,40 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 async function body(req: any) { const chunks: Buffer[] = []; for await (const c of req) chunks.push(c); return chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}; }
 const listen = (s: Server) => new Promise<string>((resolve) => s.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(s.address() as any).port}`)));
 
+async function waitFor<T>(probe: () => T | undefined | Promise<T | undefined>, what: string, timeoutMs = 10000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await probe();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error("timed out waiting for " + what);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 test("a session watches a repository with one instruction, automatic identity and no grants", { timeout: 45000 }, async () => {
-  const ec = { consumers: [] as any[], sources: [] as any[], subscriptions: [] as any[], seq: 0, adminAuth: [] as string[] };
+  const ec = {
+    consumers: [] as any[], sources: [] as any[], subscriptions: [] as any[], seq: 0,
+    adminAuth: [] as string[], keyRequests: 0, streams: [] as { auth?: string; consumerId: string | null }[],
+  };
   const gh = { hooks: [] as any[], posts: 0, auth: [] as string[] };
   const ecServer = createServer(async (req, res) => {
-    const u = new URL(req.url ?? "/", "http://127.0.0.1"), b = await body(req);
+    const u = new URL(req.url ?? "/", "http://127.0.0.1");
     const send = (status: number, value: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
     ec.adminAuth.push(String(req.headers.authorization));
+    if (req.method === "GET" && u.pathname === "/api/v1/deliveries/stream") {
+      ec.streams.push({ auth: req.headers.authorization, consumerId: u.searchParams.get("consumer_id") });
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform" });
+      res.write(": connected\n\n");
+      req.on("close", () => res.end());
+      return;
+    }
+    const b = await body(req);
+    if (u.pathname === "/api/v1/keys" || /^\/api\/v1\/consumers\/[^/]+\/keys$/.test(u.pathname)) {
+      ec.keyRequests++;
+      return send(404, { detail: "per-consumer keys are not used" });
+    }
     if (req.method === "GET" && u.pathname === "/api/v1/consumers") return send(200, { items: ec.consumers });
     if (req.method === "POST" && u.pathname === "/api/v1/consumers") { if (ec.consumers.some((c) => c.name === b.name)) return send(409, {}); const c = { id: crypto.randomUUID(), name: b.name, status: "active" }; ec.consumers.push(c); return send(201, c); }
-    const key = /^\/api\/v1\/consumers\/([^/]+)\/keys$/.exec(u.pathname);
-    if (req.method === "POST" && key) return send(201, { id: crypto.randomUUID(), key: `ec_session_secret_${key[1]}`, scopes: ["deliveries:consume"] });
     if (req.method === "POST" && u.pathname === "/api/v1/sources") { const id = `src-${++ec.seq}`; const source = { id, name: b.name, kind: b.kind, provider: b.provider, external_id: b.external_id, status: "active", metadata: {} }; const webhook = { source_id: id, url: `https://events.test/hooks/wh_${id}`, verification_type: "hmac_sha256" }; ec.sources.push({ source, webhook }); return send(201, { source, webhook, webhook_secret: "once_secret" }); }
     if (req.method === "GET" && u.pathname === "/api/v1/sources") return send(200, { items: ec.sources });
     const patch = /^\/api\/v1\/sources\/([^/]+)$/.exec(u.pathname);
@@ -69,8 +93,12 @@ test("a session watches a repository with one instruction, automatic identity an
     assert.deepEqual(result.subscription.filter.types, ["github.issue.opened", "github.pull_request.*"]);
     assert.equal(gh.posts, 1); assert.ok(gh.auth.every((a) => a === "Bearer gh_token_test"));
     assert.deepEqual(ec.sources[0].source.metadata, { github_hook_id: 9001 });
-    assert.ok(ec.adminAuth.includes("Bearer ec_manage_test"));
-    assert.ok(ec.adminAuth.some((a) => a.startsWith("Bearer ec_session_secret_")), "automatic session consumer polls deliveries");
+    assert.ok(ec.adminAuth.length > 0);
+    assert.ok(ec.adminAuth.every((a) => a === "Bearer ec_manage_test"), "every Event Center request reuses the single global key");
+    const stream = await waitFor(() => ec.streams[0], "session consumer availability stream");
+    assert.equal(stream.auth, "Bearer ec_manage_test");
+    assert.equal(stream.consumerId, ec.consumers[0].id);
+    assert.equal(ec.keyRequests, 0);
     assert.ok(!JSON.stringify(result).includes("secret"));
   } finally {
     await h?.close(context).catch(() => {}); await t?.close(context).catch(() => {});

@@ -24,18 +24,17 @@ func (q *Queries) APIKeyExists(ctx context.Context, id uuid.UUID) (bool, error) 
 }
 
 const createAPIKey = `-- name: CreateAPIKey :one
-INSERT INTO api_keys(id, name, prefix, key_hash, scopes, consumer_id)
-VALUES($1, $2, $3, $4, $5, $6)
+INSERT INTO api_keys(id, name, prefix, key_hash, scopes)
+VALUES($1, $2, $3, $4, $5)
 RETURNING created_at
 `
 
 type CreateAPIKeyParams struct {
-	ID         uuid.UUID
-	Name       string
-	Prefix     string
-	KeyHash    string
-	Scopes     []string
-	ConsumerID *uuid.UUID
+	ID      uuid.UUID
+	Name    string
+	Prefix  string
+	KeyHash string
+	Scopes  []string
 }
 
 func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (time.Time, error) {
@@ -45,7 +44,6 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (tim
 		arg.Prefix,
 		arg.KeyHash,
 		arg.Scopes,
-		arg.ConsumerID,
 	)
 	var created_at time.Time
 	err := row.Scan(&created_at)
@@ -53,20 +51,19 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (tim
 }
 
 const findAPIKeyByHash = `-- name: FindAPIKeyByHash :one
-SELECT id, name, prefix, key_hash, scopes, consumer_id, revoked_at, created_at
+SELECT id, name, prefix, key_hash, scopes, revoked_at, created_at
 FROM api_keys
 WHERE key_hash = $1
 `
 
 type FindAPIKeyByHashRow struct {
-	ID         uuid.UUID
-	Name       string
-	Prefix     string
-	KeyHash    string
-	Scopes     []string
-	ConsumerID *uuid.UUID
-	RevokedAt  *time.Time
-	CreatedAt  time.Time
+	ID        uuid.UUID
+	Name      string
+	Prefix    string
+	KeyHash   string
+	Scopes    []string
+	RevokedAt *time.Time
+	CreatedAt time.Time
 }
 
 func (q *Queries) FindAPIKeyByHash(ctx context.Context, keyHash string) (FindAPIKeyByHashRow, error) {
@@ -78,7 +75,6 @@ func (q *Queries) FindAPIKeyByHash(ctx context.Context, keyHash string) (FindAPI
 		&i.Prefix,
 		&i.KeyHash,
 		&i.Scopes,
-		&i.ConsumerID,
 		&i.RevokedAt,
 		&i.CreatedAt,
 	)

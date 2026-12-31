@@ -95,7 +95,7 @@ func adminCommand(cfg config.Config, args []string) error {
 			return err
 		}
 		defer closeDB()
-		key, row, err := auth.CreateKey(ctx, st, name, auth.AllScopes, nil)
+		key, row, err := auth.CreateKey(ctx, st, name, auth.AllScopes)
 		if err != nil {
 			return err
 		}

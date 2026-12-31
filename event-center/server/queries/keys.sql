@@ -1,10 +1,10 @@
 -- name: CreateAPIKey :one
-INSERT INTO api_keys(id, name, prefix, key_hash, scopes, consumer_id)
-VALUES(sqlc.arg('id'), sqlc.arg('name'), sqlc.arg('prefix'), sqlc.arg('key_hash'), sqlc.arg('scopes'), sqlc.arg('consumer_id'))
+INSERT INTO api_keys(id, name, prefix, key_hash, scopes)
+VALUES(sqlc.arg('id'), sqlc.arg('name'), sqlc.arg('prefix'), sqlc.arg('key_hash'), sqlc.arg('scopes'))
 RETURNING created_at;
 
 -- name: FindAPIKeyByHash :one
-SELECT id, name, prefix, key_hash, scopes, consumer_id, revoked_at, created_at
+SELECT id, name, prefix, key_hash, scopes, revoked_at, created_at
 FROM api_keys
 WHERE key_hash = sqlc.arg('key_hash');
 

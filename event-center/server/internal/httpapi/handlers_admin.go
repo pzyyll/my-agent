@@ -35,14 +35,9 @@ func (s *Server) ListApiKeys(ctx context.Context, req gen.ListApiKeysRequestObje
 	}
 	items := make([]gen.APIKeySummary, 0, len(rows))
 	for _, r := range rows {
-		var cid *openapi_types.UUID
-		if r.ConsumerID != nil {
-			u := uid(*r.ConsumerID)
-			cid = &u
-		}
 		items = append(items, gen.APIKeySummary{
 			Id: uid(r.ID), Name: r.Name, Prefix: r.Prefix, Scopes: append([]string(nil), r.Scopes...),
-			ConsumerId: cid, Revoked: r.RevokedAt != nil, RevokedAt: r.RevokedAt,
+			Revoked: r.RevokedAt != nil, RevokedAt: r.RevokedAt,
 			CreatedAt: r.CreatedAt, LastUsedAt: r.LastUsedAt,
 		})
 	}
@@ -67,11 +62,28 @@ func (s *Server) CreateApiKey(ctx context.Context, req gen.CreateApiKeyRequestOb
 			scopes = append(scopes, sc)
 		}
 	}
-	key, row, err := auth.CreateKey(ctx, s.store, strings.TrimSpace(req.Body.Name), scopes, nil)
+	key, row, err := auth.CreateKey(ctx, s.store, strings.TrimSpace(req.Body.Name), scopes)
 	if err != nil {
 		return nil, err
 	}
 	return gen.CreateApiKey201JSONResponse(apiKeyCreated(key, row)), nil
+}
+
+// RevokeApiKey implements DELETE /api/v1/keys/{id}.
+func (s *Server) RevokeApiKey(ctx context.Context, req gen.RevokeApiKeyRequestObject) (gen.RevokeApiKeyResponseObject, error) {
+	id, err := pathID(req.Id)
+	if err != nil {
+		p := newProblem(404, "", "Not Found", "api key not found")
+		return gen.RevokeApiKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+	}
+	if err := s.store.RevokeAPIKey(ctx, id); err != nil {
+		if isNotFound(err) {
+			p := newProblem(404, "", "Not Found", "api key not found")
+			return gen.RevokeApiKey404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+		}
+		return nil, err
+	}
+	return gen.RevokeApiKey204Response{}, nil
 }
 
 // ListAuditLogs implements GET /api/v1/audit-logs.

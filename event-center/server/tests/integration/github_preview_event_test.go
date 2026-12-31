@@ -77,11 +77,11 @@ func TestGitHubFilterPreviewByEventID(t *testing.T) {
 
 	genericSource := ghSeedSource(t, inst.Pool(), "preview-event-generic-source", "webhook", "generic", "")
 	consumerKey := ghIssueKey(t, base, admin, legacyConsumer.String())
-	subscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-event-subscription-manager", []string{"subscriptions:read", "subscriptions:write"}, nil)
+	subscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-event-subscription-manager", []string{"subscriptions:read", "subscriptions:write"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	nonSubscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-event-no-subscription-scope", []string{"events:read", "sources:read", "deliveries:consume"}, nil)
+	nonSubscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-event-no-subscription-scope", []string{"events:read", "sources:read", "deliveries:consume"})
 	if err != nil {
 		t.Fatal(err)
 	}

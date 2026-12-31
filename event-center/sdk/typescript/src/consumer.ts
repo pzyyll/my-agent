@@ -1,6 +1,7 @@
 // At-least-once consumer loop. Defaults to HTTPS SSE availability hints triggering immediate wait_seconds=0 drains.
 // Explicit transport: "long-poll" remains available for compatibility with legacy installations.
 import { EventCenterError, type ClaimedDelivery, type EventCenterClient } from "./client.ts";
+import { MissingConsumerIdError } from "./errors.ts";
 import { StreamRetryableError, StreamUnsupportedError } from "./stream.ts";
 
 export type EventHandler = (event: ClaimedDelivery["event"], delivery: ClaimedDelivery, signal: AbortSignal) => Promise<void>;
@@ -80,7 +81,10 @@ export class EventConsumer {
             } catch (error) {
               if (loopAc.signal.aborted) return;
               this.opts.onError?.(error);
-              if (error instanceof EventCenterError && (error.status === 401 || error.status === 403)) {
+              if (
+                error instanceof MissingConsumerIdError ||
+                (error instanceof EventCenterError && (error.status === 401 || error.status === 403))
+              ) {
                 stopFatal = true;
                 loopAc.abort(error);
                 return;
@@ -130,6 +134,7 @@ export class EventConsumer {
           if (loopAc.signal.aborted || stopFatal) break;
           this.opts.onError?.(error);
           if (
+            error instanceof MissingConsumerIdError ||
             error instanceof StreamUnsupportedError ||
             (error instanceof EventCenterError && (error.status === 401 || error.status === 403))
           ) {
@@ -166,6 +171,7 @@ export class EventConsumer {
       } catch (error) {
         if (signal?.aborted) return;
         this.opts.onError?.(error);
+        if (error instanceof MissingConsumerIdError) return;
         await this.sleep(backoff, signal);
         backoff = Math.min(backoff * 2, maxBackoff);
       }

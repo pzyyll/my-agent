@@ -1,0 +1,122 @@
+import { describe, expect, test } from "bun:test";
+import type { ApiKeySummary } from "@event-center/sdk/generated";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ToastProvider } from "../src/components/ui/primitives.tsx";
+import { ConsumersPage, consumerDeleteMessage } from "../src/routes/consumers.tsx";
+import {
+  ApiKeyCreateForm,
+  ApiKeysPage,
+} from "../src/routes/settings/api-keys.tsx";
+
+function seededClient(key: string, data: unknown) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData([key], data);
+  return client;
+}
+
+function renderWithProviders(client: QueryClient, page: React.ReactElement) {
+  return renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(ToastProvider, null, page),
+    ),
+  );
+}
+
+const sixScopes = [
+  "sources:read",
+  "events:read",
+  "deliveries:consume",
+  "keys:manage",
+  "audit:read",
+  "settings:read",
+];
+
+describe("scope-only API keys", () => {
+  test("renders one API key list without key types and shows every scope", () => {
+    const key: ApiKeySummary = {
+      id: "key-1",
+      name: "automation-agent",
+      prefix: "ec_live_abcd",
+      scopes: sixScopes,
+      revoked: false,
+      revoked_at: null,
+      created_at: "2026-12-31T00:00:00Z",
+      last_used_at: null,
+    };
+    const client = seededClient("api-keys", { items: [key] });
+    const html = renderWithProviders(client, createElement(ApiKeysPage));
+
+    expect(html).toContain("automation-agent");
+    for (const scope of sixScopes) {
+      expect(html).toContain(scope);
+    }
+    expect(html).not.toContain("类型");
+    expect(html).not.toContain("Admin / Agent");
+    expect(html).not.toContain("创建管理 / Agent");
+    expect(html).toContain("全局消费权限");
+    expect(html).toContain("任意启用中的 Consumer");
+    expect(html).toContain("consumer_id");
+  });
+
+  test("warns when deliveries:consume is selected in the create form", () => {
+    const props = {
+      name: "",
+      onNameChange: () => {},
+      scopes: ["events:read"],
+      onToggleScope: () => {},
+      createError: null,
+      onDismissError: () => {},
+      onCancel: () => {},
+      onSubmit: () => {},
+    };
+    const withoutConsume = renderToStaticMarkup(
+      createElement(ApiKeyCreateForm, props),
+    );
+    expect(withoutConsume).not.toContain("全局消费权限");
+
+    const withConsume = renderToStaticMarkup(
+      createElement(ApiKeyCreateForm, {
+        ...props,
+        scopes: ["events:read", "deliveries:consume"],
+      }),
+    );
+    expect(withConsume).toContain("全局消费权限");
+    expect(withConsume).toContain("任意启用中的 Consumer");
+    expect(withConsume).toContain("consumer_id");
+  });
+
+  test("Consumers page has no key issuance and explains consumer_id selection", () => {
+    const client = seededClient("consumers", {
+      items: [
+        {
+          id: "con-1",
+          name: "repo-inbox",
+          status: "active",
+          created_at: "2026-12-31T00:00:00Z",
+          updated_at: "2026-12-31T00:00:00Z",
+        },
+      ],
+    });
+    const html = renderWithProviders(client, createElement(ConsumersPage));
+
+    expect(html).toContain("repo-inbox");
+    expect(html).not.toContain("签发 Key");
+    expect(html).not.toContain("签发消费凭据");
+    expect(html).not.toContain("Consumer API Key");
+    expect(html).not.toContain("消费凭据");
+    expect(html).toContain("consumer_id");
+  });
+
+  test("consumer deletion message does not claim API keys are deleted", () => {
+    const message = consumerDeleteMessage("repo-inbox");
+    expect(message).toContain("repo-inbox");
+    expect(message).toContain("API Key 不受影响");
+    expect(message).not.toContain("API Key 将一并删除");
+  });
+});

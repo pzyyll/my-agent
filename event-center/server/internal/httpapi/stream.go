@@ -21,9 +21,12 @@ const (
 )
 
 // StreamDeliveries implements GET /api/v1/deliveries/stream.
-func (s *Server) StreamDeliveries(ctx context.Context, _ gen.StreamDeliveriesRequestObject) (gen.StreamDeliveriesResponseObject, error) {
-	consumerID, errProb := s.authorizeConsumer(ctx)
-	if errProb != nil {
+func (s *Server) StreamDeliveries(ctx context.Context, req gen.StreamDeliveriesRequestObject) (gen.StreamDeliveriesResponseObject, error) {
+	consumerID := uuid.UUID(req.Params.ConsumerId)
+	if errProb := s.checkConsumer(ctx, consumerID); errProb != nil {
+		if errProb.Status == 400 {
+			return gen.StreamDeliveries400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(*errProb)}, nil
+		}
 		return gen.StreamDeliveries403ApplicationProblemPlusJSONResponse(*errProb), nil
 	}
 	principal, _ := principalFromCtx(ctx)

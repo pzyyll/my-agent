@@ -16,9 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/czllo/event-center/server/internal/app"
-	"github.com/czllo/event-center/server/internal/auth"
 	"github.com/czllo/event-center/server/internal/config"
-	"github.com/czllo/event-center/server/internal/store"
 )
 
 type sseFrame struct {
@@ -166,7 +164,6 @@ func TestStreamOpen(t *testing.T) {
 	c2IDStr, c2Key := createConsumer(t, "stream-open-c2-"+suffix)
 	cDisIDStr, cDisKey := createConsumer(t, "stream-open-dis-"+suffix)
 	c1ID := uuid.MustParse(c1IDStr)
-	cDisID := uuid.MustParse(cDisIDStr)
 
 	// Disable cDis consumer.
 	resp, data := call(t, http.MethodPatch, "/api/v1/consumers/"+cDisIDStr, adminToken, map[string]any{"status": "disabled"}, nil)
@@ -174,25 +171,25 @@ func TestStreamOpen(t *testing.T) {
 		t.Fatalf("disable consumer: %d %s", resp.StatusCode, data)
 	}
 
-	// Consumer key without deliveries:consume scope.
-	noScopeKey, _, err := auth.CreateKey(t.Context(), store.New(testApp.Pool()), "no-scope-"+suffix, []string{"events:read"}, &c1ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Keys without deliveries:consume scope.
+	_, noScopeKey := issueAPIKey(t, "no-scope-"+suffix, "events:read")
+	_, managementKey := issueAPIKey(t, "management-only-"+suffix, "events:read", "keys:manage")
 
-	// Denial checks: missing credentials, admin-only key, disabled consumer, insufficient scope.
+	// Denial checks: missing credentials, missing consumer_id, management-only key, disabled consumer, insufficient scope.
 	denials := []struct {
 		name string
+		path string
 		tok  string
 		want int
 	}{
-		{"missing credentials", "", http.StatusUnauthorized},
-		{"admin-only key", adminToken, http.StatusForbidden},
-		{"disabled consumer", cDisKey, http.StatusForbidden},
-		{"insufficient scope", noScopeKey, http.StatusForbidden},
+		{"missing credentials", streamPath(c1IDStr), "", http.StatusUnauthorized},
+		{"missing consumer_id", "/api/v1/deliveries/stream", c1Key, http.StatusBadRequest},
+		{"management-only key", streamPath(c1IDStr), managementKey, http.StatusForbidden},
+		{"disabled consumer", streamPath(cDisIDStr), cDisKey, http.StatusForbidden},
+		{"insufficient scope", streamPath(c1IDStr), noScopeKey, http.StatusForbidden},
 	}
 	for _, tc := range denials {
-		r, body := call(t, http.MethodGet, "/api/v1/deliveries/stream", tc.tok, nil, nil)
+		r, body := call(t, http.MethodGet, tc.path, tc.tok, nil, nil)
 		if r.StatusCode != tc.want {
 			t.Fatalf("%s: got %d (%s), want %d", tc.name, r.StatusCode, body, tc.want)
 		}
@@ -204,22 +201,31 @@ func TestStreamOpen(t *testing.T) {
 	_, _, dRetry := seedStreamDelivery(t, c1ID, "retry", 1, 3, past, nil, "src-retry-"+suffix)
 	expired := time.Now().UTC().Add(-10 * time.Second)
 	_, _, dExpired := seedStreamDelivery(t, c1ID, "leased", 1, 3, past, &expired, "src-expired-"+suffix)
-	_ = cDisID
 
-	// c2 spoofing ?consumer_id=c1ID must still receive no hint.
-	r2, br2, cancel2 := openSSE(t, baseURL+"/api/v1/deliveries/stream?consumer_id="+c1IDStr, c2Key)
-	defer cancel2()
-	defer r2.Body.Close()
+	// Selecting c2's queue does not expose c1's backlog.
+	r2, br2, cancel2 := openSSE(t, baseURL+streamPath(c2IDStr), c2Key)
 	if r2.StatusCode != http.StatusOK {
 		t.Fatalf("c2 stream status = %d, want 200", r2.StatusCode)
 	}
 	if frame, ok := readNextSSEEvent(t, br2, 300*time.Millisecond); ok {
-		t.Fatalf("c2 must receive no hint even with consumer_id query param, got %+v", frame)
+		t.Fatalf("c2 queue must receive no c1 hint, got %+v", frame)
 	}
-	_ = c2IDStr
+	cancel2()
+	_ = r2.Body.Close()
+
+	// Any deliveries:consume key can select any active consumer, including another consumer's queue.
+	rCross, brCross, cancelCross := openSSE(t, baseURL+streamPath(c1IDStr), c2Key)
+	if rCross.StatusCode != http.StatusOK {
+		t.Fatalf("cross-consumer stream status = %d, want 200", rCross.StatusCode)
+	}
+	if f, ok := readNextSSEEvent(t, brCross, 2*time.Second); !ok || f.Event != "delivery.available" {
+		t.Fatalf("c2 key selecting c1 queue missed backlog hint, got ok=%v frame=%+v", ok, f)
+	}
+	cancelCross()
+	_ = rCross.Body.Close()
 
 	// c1 opens stream and immediately gets opening comment + delivery.available with empty JSON data.
-	r1, br1, cancel1 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c1Key)
+	r1, br1, cancel1 := openSSE(t, baseURL+streamPath(c1IDStr), c1Key)
 	defer cancel1()
 	defer r1.Body.Close()
 	if r1.StatusCode != http.StatusOK {
@@ -270,7 +276,7 @@ func TestStreamOpen(t *testing.T) {
 	// Also verify due retry and expired lease independently trigger readiness when pending is absent.
 	c3IDStr, c3Key := createConsumer(t, "stream-open-retry-"+suffix)
 	seedStreamDelivery(t, uuid.MustParse(c3IDStr), "retry", 1, 3, past, nil, "src-only-retry-"+suffix)
-	r3, br3, cancel3 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c3Key)
+	r3, br3, cancel3 := openSSE(t, baseURL+streamPath(c3IDStr), c3Key)
 	defer cancel3()
 	defer r3.Body.Close()
 	if f, ok := readNextSSEEvent(t, br3, 2*time.Second); !ok || f.Event != "delivery.available" {
@@ -279,11 +285,44 @@ func TestStreamOpen(t *testing.T) {
 
 	c4IDStr, c4Key := createConsumer(t, "stream-open-expired-"+suffix)
 	seedStreamDelivery(t, uuid.MustParse(c4IDStr), "leased", 1, 3, past, &expired, "src-only-exp-"+suffix)
-	r4, br4, cancel4 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c4Key)
+	r4, br4, cancel4 := openSSE(t, baseURL+streamPath(c4IDStr), c4Key)
 	defer cancel4()
 	defer r4.Body.Close()
 	if f, ok := readNextSSEEvent(t, br4, 2*time.Second); !ok || f.Event != "delivery.available" {
 		t.Fatalf("expected hint for expired lease backlog, got ok=%v frame=%+v", ok, f)
+	}
+}
+
+func TestStreamSameKeySelectsMultipleConsumers(t *testing.T) {
+	suffix := uuid.NewString()[:8]
+	c1IDStr := createConsumerResource(t, "stream-shared-c1-"+suffix)
+	c2IDStr := createConsumerResource(t, "stream-shared-c2-"+suffix)
+	_, sharedKey := issueAPIKey(t, "stream-shared-"+suffix, "deliveries:consume")
+
+	past := time.Now().UTC().Add(-time.Minute)
+	seedStreamDelivery(t, uuid.MustParse(c1IDStr), "pending", 0, 3, past, nil, "src-shared-c1-"+suffix)
+	seedStreamDelivery(t, uuid.MustParse(c2IDStr), "pending", 0, 3, past, nil, "src-shared-c2-"+suffix)
+
+	for _, tc := range []struct {
+		name       string
+		consumerID string
+	}{
+		{"c1", c1IDStr},
+		{"c2", c2IDStr},
+	} {
+		r, br, cancel := openSSE(t, baseURL+streamPath(tc.consumerID), sharedKey)
+		if r.StatusCode != http.StatusOK {
+			cancel()
+			_ = r.Body.Close()
+			t.Fatalf("%s stream with shared key = %d, want 200", tc.name, r.StatusCode)
+		}
+		if f, ok := readNextSSEEvent(t, br, 2*time.Second); !ok || f.Event != "delivery.available" {
+			cancel()
+			_ = r.Body.Close()
+			t.Fatalf("%s stream with shared key missed hint, got ok=%v frame=%+v", tc.name, ok, f)
+		}
+		cancel()
+		_ = r.Body.Close()
 	}
 }
 
@@ -342,10 +381,10 @@ func TestStreamCommit(t *testing.T) {
 	}
 
 	// Open empty streams for c1 and c2 on instance A.
-	r1, br1, cancel1 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c1Key)
+	r1, br1, cancel1 := openSSE(t, baseURL+streamPath(c1IDStr), c1Key)
 	defer r1.Body.Close()
 	defer cancel1()
-	r2, br2, cancel2 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c2Key)
+	r2, br2, cancel2 := openSSE(t, baseURL+streamPath(c2IDStr), c2Key)
 	defer r2.Body.Close()
 	defer cancel2()
 	if r1.StatusCode != http.StatusOK || r2.StatusCode != http.StatusOK {
@@ -392,7 +431,7 @@ func TestStreamCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Drain any prior hint by claiming first so stream has no backlog.
-	cr, cdata := call(t, http.MethodPost, "/api/v1/deliveries/claim", c1Key, map[string]any{"wait_seconds": 0, "limit": 10}, nil)
+	cr, cdata := call(t, http.MethodPost, "/api/v1/deliveries/claim", c1Key, map[string]any{"consumer_id": c1IDStr, "wait_seconds": 0, "limit": 10}, nil)
 	if cr.StatusCode != http.StatusOK {
 		t.Fatalf("claim = %d %s", cr.StatusCode, cdata)
 	}
@@ -403,7 +442,7 @@ func TestStreamCommit(t *testing.T) {
 	dID := claimed[0].(map[string]any)["delivery_id"].(string)
 	tok := claimed[0].(map[string]any)["lease_token"].(string)
 	// Ack it cleanly so queue is empty.
-	ar, _ := call(t, http.MethodPost, "/api/v1/deliveries/"+dID+"/ack", c1Key, map[string]any{"lease_token": tok}, nil)
+	ar, _ := call(t, http.MethodPost, "/api/v1/deliveries/"+dID+"/ack", c1Key, map[string]any{"consumer_id": c1IDStr, "lease_token": tok}, nil)
 	if ar.StatusCode != http.StatusOK {
 		t.Fatalf("ack = %d", ar.StatusCode)
 	}
@@ -452,7 +491,7 @@ func TestStreamCommit(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 		seedStreamDelivery(t, cConcID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-conc-"+suffix)
 	}()
-	rc, brc, cancelc := openSSE(t, baseURL+"/api/v1/deliveries/stream", cConcKey)
+	rc, brc, cancelc := openSSE(t, baseURL+streamPath(cConcIDStr), cConcKey)
 	defer rc.Body.Close()
 	defer cancelc()
 	if rc.StatusCode != http.StatusOK {
@@ -470,7 +509,7 @@ func TestStreamCommit(t *testing.T) {
 	instRec.SetSignalReconnectGate(gate)
 	cRecIDStr, cRecKey := createConsumer(t, "stream-commit-rec-"+suffix)
 	cRecID := uuid.MustParse(cRecIDStr)
-	rRec, brRec, cancelRec := openSSE(t, srvRec.URL+"/api/v1/deliveries/stream", cRecKey)
+	rRec, brRec, cancelRec := openSSE(t, srvRec.URL+streamPath(cRecIDStr), cRecKey)
 	defer rRec.Body.Close()
 	defer cancelRec()
 	if rRec.StatusCode != http.StatusOK {
@@ -497,7 +536,7 @@ func TestStreamCommit(t *testing.T) {
 		t.Fatal("affected stream did not close after listener disconnect")
 	}
 	// Deterministic HTTP 503 while reconnect is held at gate.
-	pr503, _, pc503 := openSSE(t, srvRec.URL+"/api/v1/deliveries/stream", cRecKey)
+	pr503, _, pc503 := openSSE(t, srvRec.URL+streamPath(cRecIDStr), cRecKey)
 	status503 := pr503.StatusCode
 	pr503.Body.Close()
 	pc503()
@@ -513,7 +552,7 @@ func TestStreamCommit(t *testing.T) {
 	var cancelRec2 context.CancelFunc
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		rRec2, brRec2, cancelRec2 = openSSE(t, srvRec.URL+"/api/v1/deliveries/stream", cRecKey)
+		rRec2, brRec2, cancelRec2 = openSSE(t, srvRec.URL+streamPath(cRecIDStr), cRecKey)
 		if rRec2.StatusCode == http.StatusOK {
 			break
 		}
@@ -533,14 +572,11 @@ func TestStreamCommit(t *testing.T) {
 		t.Fatalf("recovered stream did not see missed delivery, got ok=%v frame=%+v", ok, f)
 	}
 
-	// Revoking consumer API key closes an active stream before sending another hint.
-	cRevIDStr, cRevKey := createConsumer(t, "stream-commit-rev-"+suffix)
+	// Revoking the consume API key closes an active stream before sending another hint.
+	cRevIDStr := createConsumerResource(t, "stream-commit-rev-"+suffix)
 	cRevID := uuid.MustParse(cRevIDStr)
-	var revKeyID string
-	if err := testApp.Pool().QueryRow(t.Context(), `SELECT id::text FROM api_keys WHERE consumer_id = $1`, cRevID).Scan(&revKeyID); err != nil {
-		t.Fatal(err)
-	}
-	rRev, brRev, cancelRev := openSSE(t, baseURL+"/api/v1/deliveries/stream", cRevKey)
+	revKeyID, cRevKey := issueAPIKey(t, "stream-commit-rev-"+suffix+"-key", "deliveries:consume")
+	rRev, brRev, cancelRev := openSSE(t, baseURL+streamPath(cRevIDStr), cRevKey)
 	defer rRev.Body.Close()
 	defer cancelRev()
 	if rRev.StatusCode != http.StatusOK {
@@ -557,7 +593,6 @@ func TestStreamCommit(t *testing.T) {
 
 	// Per-consumer stream limit returns 429 before writing SSE headers.
 	cLimIDStr, cLimKey := createConsumer(t, "stream-commit-lim-"+suffix)
-	_ = cLimIDStr
 	var cleanups []func()
 	defer func() {
 		for _, fn := range cleanups {
@@ -566,7 +601,7 @@ func TestStreamCommit(t *testing.T) {
 	}()
 	hit429 := false
 	for i := 0; i < 12; i++ {
-		rl, _, cl := openSSE(t, baseURL+"/api/v1/deliveries/stream", cLimKey)
+		rl, _, cl := openSSE(t, baseURL+streamPath(cLimIDStr), cLimKey)
 		if rl.StatusCode == http.StatusTooManyRequests {
 			hit429 = true
 			rl.Body.Close()
@@ -592,20 +627,20 @@ func TestStreamDeadline(t *testing.T) {
 	c1IDStr, c1Key := createConsumer(t, "stream-dl-nack-"+suffix)
 	c1ID := uuid.MustParse(c1IDStr)
 	seedStreamDelivery(t, c1ID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-dl-nack-"+suffix)
-	r1, br1, cancel1 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c1Key)
+	r1, br1, cancel1 := openSSE(t, baseURL+streamPath(c1IDStr), c1Key)
 	defer r1.Body.Close()
 	defer cancel1()
 	if f, ok := readNextSSEEvent(t, br1, 2*time.Second); !ok || f.Event != "delivery.available" {
 		t.Fatalf("initial hint missing: %v %+v", ok, f)
 	}
-	cr, cdata := call(t, http.MethodPost, "/api/v1/deliveries/claim", c1Key, map[string]any{"wait_seconds": 0, "limit": 5}, nil)
+	cr, cdata := call(t, http.MethodPost, "/api/v1/deliveries/claim", c1Key, map[string]any{"consumer_id": c1IDStr, "wait_seconds": 0, "limit": 5}, nil)
 	if cr.StatusCode != http.StatusOK {
 		t.Fatalf("claim = %d %s", cr.StatusCode, cdata)
 	}
 	item := decode(t, cdata)["items"].([]any)[0].(map[string]any)
 	dID := item["delivery_id"].(string)
 	tok := item["lease_token"].(string)
-	nr, ndata := call(t, http.MethodPost, "/api/v1/deliveries/"+dID+"/nack", c1Key, map[string]any{"lease_token": tok, "error": "temp"}, nil)
+	nr, ndata := call(t, http.MethodPost, "/api/v1/deliveries/"+dID+"/nack", c1Key, map[string]any{"consumer_id": c1IDStr, "lease_token": tok, "error": "temp"}, nil)
 	if nr.StatusCode != http.StatusOK {
 		t.Fatalf("nack = %d %s", nr.StatusCode, ndata)
 	}
@@ -619,7 +654,7 @@ func TestStreamDeadline(t *testing.T) {
 	c2ID := uuid.MustParse(c2IDStr)
 	futureLease := time.Now().UTC().Add(350 * time.Millisecond)
 	_, _, dLease := seedStreamDelivery(t, c2ID, "leased", 1, 3, time.Now().UTC().Add(-time.Second), &futureLease, "src-dl-lease-"+suffix)
-	r2, br2, cancel2 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c2Key)
+	r2, br2, cancel2 := openSSE(t, baseURL+streamPath(c2IDStr), c2Key)
 	defer r2.Body.Close()
 	defer cancel2()
 	if f, ok := readNextSSEEvent(t, br2, 150*time.Millisecond); ok {
@@ -629,12 +664,12 @@ func TestStreamDeadline(t *testing.T) {
 		t.Fatalf("expected lease expiry wake, got ok=%v frame=%+v", ok, f)
 	}
 	// Claim + ACK should leave no further wake.
-	cr2, cdata2 := call(t, http.MethodPost, "/api/v1/deliveries/claim", c2Key, map[string]any{"wait_seconds": 0, "limit": 5}, nil)
+	cr2, cdata2 := call(t, http.MethodPost, "/api/v1/deliveries/claim", c2Key, map[string]any{"consumer_id": c2IDStr, "wait_seconds": 0, "limit": 5}, nil)
 	if cr2.StatusCode != http.StatusOK {
 		t.Fatalf("claim2 = %d %s", cr2.StatusCode, cdata2)
 	}
 	item2 := decode(t, cdata2)["items"].([]any)[0].(map[string]any)
-	ar2, adata2 := call(t, http.MethodPost, "/api/v1/deliveries/"+item2["delivery_id"].(string)+"/ack", c2Key, map[string]any{"lease_token": item2["lease_token"].(string)}, nil)
+	ar2, adata2 := call(t, http.MethodPost, "/api/v1/deliveries/"+item2["delivery_id"].(string)+"/ack", c2Key, map[string]any{"consumer_id": c2IDStr, "lease_token": item2["lease_token"].(string)}, nil)
 	if ar2.StatusCode != http.StatusOK {
 		t.Fatalf("ack2 = %d %s", ar2.StatusCode, adata2)
 	}
@@ -648,11 +683,11 @@ func TestStreamDeadline(t *testing.T) {
 	c2bID := uuid.MustParse(c2bIDStr)
 	origLease := time.Now().UTC().Add(450 * time.Millisecond)
 	_, _, dAckCancel := seedStreamDelivery(t, c2bID, "leased", 1, 3, time.Now().UTC().Add(-time.Second), &origLease, "src-dl-ack-cancel-"+suffix)
-	r2b, br2b, cancel2b := openSSE(t, baseURL+"/api/v1/deliveries/stream", c2bKey)
+	r2b, br2b, cancel2b := openSSE(t, baseURL+streamPath(c2bIDStr), c2bKey)
 	defer r2b.Body.Close()
 	defer cancel2b()
 	time.Sleep(80 * time.Millisecond)
-	arCancel, adataCancel := call(t, http.MethodPost, "/api/v1/deliveries/"+dAckCancel.String()+"/ack", c2bKey, map[string]any{"lease_token": "lease-secret-token"}, nil)
+	arCancel, adataCancel := call(t, http.MethodPost, "/api/v1/deliveries/"+dAckCancel.String()+"/ack", c2bKey, map[string]any{"consumer_id": c2bIDStr, "lease_token": "lease-secret-token"}, nil)
 	if arCancel.StatusCode != http.StatusOK {
 		t.Fatalf("ack cancel = %d %s", arCancel.StatusCode, adataCancel)
 	}
@@ -665,13 +700,13 @@ func TestStreamDeadline(t *testing.T) {
 	c3ID := uuid.MustParse(c3IDStr)
 	deadLease := time.Now().UTC().Add(300 * time.Millisecond)
 	_, _, dDead := seedStreamDelivery(t, c3ID, "leased", 2, 2, time.Now().UTC().Add(-time.Second), &deadLease, "src-dl-dead-"+suffix)
-	r3, br3, cancel3 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c3Key)
+	r3, br3, cancel3 := openSSE(t, baseURL+streamPath(c3IDStr), c3Key)
 	defer r3.Body.Close()
 	defer cancel3()
 	if f, ok := readNextSSEEvent(t, br3, 1500*time.Millisecond); !ok || f.Event != "delivery.available" {
 		t.Fatalf("expected wake for exhausted lease, got ok=%v frame=%+v", ok, f)
 	}
-	cr3, cdata3 := call(t, http.MethodPost, "/api/v1/deliveries/claim", c3Key, map[string]any{"wait_seconds": 0, "limit": 5}, nil)
+	cr3, cdata3 := call(t, http.MethodPost, "/api/v1/deliveries/claim", c3Key, map[string]any{"consumer_id": c3IDStr, "wait_seconds": 0, "limit": 5}, nil)
 	if cr3.StatusCode != http.StatusOK || len(decode(t, cdata3)["items"].([]any)) != 0 {
 		t.Fatalf("expected empty claim when exhausted lease dead-letters, got %d %s", cr3.StatusCode, cdata3)
 	}
@@ -692,7 +727,7 @@ func TestStreamDeadline(t *testing.T) {
 	restartDue := time.Now().UTC().Add(450 * time.Millisecond)
 	seedStreamDelivery(t, c4ID, "retry", 1, 3, restartDue, nil, "src-dl-restart-"+suffix)
 	_, srvB := startSecondAppInstance(t)
-	r4, br4, cancel4 := openSSE(t, srvB.URL+"/api/v1/deliveries/stream", c4Key)
+	r4, br4, cancel4 := openSSE(t, srvB.URL+streamPath(c4IDStr), c4Key)
 	defer r4.Body.Close()
 	defer cancel4()
 	if f, ok := readNextSSEEvent(t, br4, 1500*time.Millisecond); !ok || f.Event != "delivery.available" {
@@ -703,7 +738,7 @@ func TestStreamDeadline(t *testing.T) {
 	c5IDStr, c5Key := createConsumer(t, "stream-dl-replace-"+suffix)
 	c5ID := uuid.MustParse(c5IDStr)
 	seedStreamDelivery(t, c5ID, "retry", 1, 3, time.Now().UTC().Add(5*time.Second), nil, "src-dl-late-"+suffix)
-	r5, br5, cancel5 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c5Key)
+	r5, br5, cancel5 := openSSE(t, baseURL+streamPath(c5IDStr), c5Key)
 	defer r5.Body.Close()
 	defer cancel5()
 	if f, ok := readNextSSEEvent(t, br5, 150*time.Millisecond); ok {
@@ -718,7 +753,7 @@ func TestStreamDeadline(t *testing.T) {
 	c6IDStr, c6Key := createConsumer(t, "stream-dl-lock-"+suffix)
 	c6ID := uuid.MustParse(c6IDStr)
 	_, _, dLock := seedStreamDelivery(t, c6ID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-dl-lock-"+suffix)
-	r6, br6, cancel6 := openSSE(t, baseURL+"/api/v1/deliveries/stream", c6Key)
+	r6, br6, cancel6 := openSSE(t, baseURL+streamPath(c6IDStr), c6Key)
 	defer r6.Body.Close()
 	defer cancel6()
 	if f, ok := readNextSSEEvent(t, br6, 1500*time.Millisecond); !ok || f.Event != "delivery.available" {
@@ -733,7 +768,7 @@ func TestStreamDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Immediate claim skips the locked row and schedules bounded contention retry.
-	cr6, cdata6 := call(t, http.MethodPost, "/api/v1/deliveries/claim", c6Key, map[string]any{"wait_seconds": 0, "limit": 5}, nil)
+	cr6, cdata6 := call(t, http.MethodPost, "/api/v1/deliveries/claim", c6Key, map[string]any{"consumer_id": c6IDStr, "wait_seconds": 0, "limit": 5}, nil)
 	if cr6.StatusCode != http.StatusOK || len(decode(t, cdata6)["items"].([]any)) != 0 {
 		_ = lockTx.Rollback(t.Context())
 		t.Fatalf("expected empty claim while locked, got %d %s", cr6.StatusCode, cdata6)
@@ -742,7 +777,7 @@ func TestStreamDeadline(t *testing.T) {
 	if f, ok := readNextSSEEvent(t, br6, 1500*time.Millisecond); !ok || f.Event != "delivery.available" {
 		t.Fatalf("expected contention retry wake after lock rollback, got ok=%v frame=%+v", ok, f)
 	}
-	cr6b, cdata6b := call(t, http.MethodPost, "/api/v1/deliveries/claim", c6Key, map[string]any{"wait_seconds": 0, "limit": 5}, nil)
+	cr6b, cdata6b := call(t, http.MethodPost, "/api/v1/deliveries/claim", c6Key, map[string]any{"consumer_id": c6IDStr, "wait_seconds": 0, "limit": 5}, nil)
 	if cr6b.StatusCode != http.StatusOK || len(decode(t, cdata6b)["items"].([]any)) != 1 {
 		t.Fatalf("expected 1 claimed item after lock rollback, got %d %s", cr6b.StatusCode, cdata6b)
 	}
@@ -757,7 +792,7 @@ func TestStreamContentionCrossInstance(t *testing.T) {
 	_, _, dLock := seedStreamDelivery(t, cID, "pending", 0, 3, time.Now().UTC().Add(-time.Second), nil, "src-xinst-lock-"+suffix)
 
 	// SSE stream lives on instance A.
-	rA, brA, cancelA := openSSE(t, baseURL+"/api/v1/deliveries/stream", cKey)
+	rA, brA, cancelA := openSSE(t, baseURL+streamPath(cIDStr), cKey)
 	defer rA.Body.Close()
 	defer cancelA()
 	if f, ok := readNextSSEEvent(t, brA, 1500*time.Millisecond); !ok || f.Event != "delivery.available" {
@@ -780,7 +815,7 @@ func TestStreamContentionCrossInstance(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			body, _ := jsonMarshal(map[string]any{"wait_seconds": 0, "limit": 5})
+			body, _ := jsonMarshal(map[string]any{"consumer_id": cIDStr, "wait_seconds": 0, "limit": 5})
 			req, err := http.NewRequest(http.MethodPost, srvB.URL+"/api/v1/deliveries/claim", bytes.NewReader(body))
 			if err != nil {
 				t.Errorf("build req: %v", err)
@@ -811,7 +846,7 @@ func TestStreamContentionCrossInstance(t *testing.T) {
 	if f, ok := readNextSSEEvent(t, brA, 2*time.Second); !ok || f.Event != "delivery.available" {
 		t.Fatalf("expected cross-instance contention wake on A after lock rollback on B, got ok=%v frame=%+v", ok, f)
 	}
-	cr, cdata := call(t, http.MethodPost, "/api/v1/deliveries/claim", cKey, map[string]any{"wait_seconds": 0, "limit": 5}, nil)
+	cr, cdata := call(t, http.MethodPost, "/api/v1/deliveries/claim", cKey, map[string]any{"consumer_id": cIDStr, "wait_seconds": 0, "limit": 5}, nil)
 	if cr.StatusCode != http.StatusOK || len(decode(t, cdata)["items"].([]any)) != 1 {
 		t.Fatalf("expected 1 claimed item after cross-instance wake, got %d %s", cr.StatusCode, cdata)
 	}

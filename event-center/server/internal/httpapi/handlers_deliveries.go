@@ -16,7 +16,12 @@ import (
 
 func ack404() gen.AckDeliveryResponseObject {
 	p := newProblem(404, "", "Not Found", "delivery not found")
-	return gen.AckDelivery404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}
+	return gen.AckDelivery404ApplicationProblemPlusJSONResponse(p)
+}
+
+func ack400(detail string) gen.AckDeliveryResponseObject {
+	p := newProblem(400, "bad_request", "Bad Request", detail)
+	return gen.AckDelivery400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}
 }
 
 func ack409(detail string) gen.AckDeliveryResponseObject {
@@ -26,7 +31,12 @@ func ack409(detail string) gen.AckDeliveryResponseObject {
 
 func nack404() gen.NackDeliveryResponseObject {
 	p := newProblem(404, "", "Not Found", "delivery not found")
-	return gen.NackDelivery404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}
+	return gen.NackDelivery404ApplicationProblemPlusJSONResponse(p)
+}
+
+func nack400(detail string) gen.NackDeliveryResponseObject {
+	p := newProblem(400, "bad_request", "Bad Request", detail)
+	return gen.NackDelivery400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}
 }
 
 func nack409(detail string) gen.NackDeliveryResponseObject {
@@ -77,26 +87,30 @@ func (s *Server) ListDeliveries(ctx context.Context, req gen.ListDeliveriesReque
 	return gen.ListDeliveries200JSONResponse(out), nil
 }
 
-func (s *Server) authorizeConsumer(ctx context.Context) (uuid.UUID, *gen.Problem) {
-	principal, ok := principalFromCtx(ctx)
-	if !ok || principal.ConsumerID == nil {
-		p := newProblem(403, "forbidden", "Forbidden", "a consumer API key is required to claim deliveries")
-		return uuid.Nil, &p
+func (s *Server) checkConsumer(ctx context.Context, consumerID uuid.UUID) *gen.Problem {
+	if consumerID == uuid.Nil {
+		p := newProblem(400, "bad_request", "Bad Request", "consumer_id is required")
+		return &p
 	}
-	consumerID := *principal.ConsumerID
 	consumer, err := s.store.GetConsumer(ctx, consumerID)
 	if err != nil || consumer.Status != "active" {
 		p := newProblem(403, "forbidden", "Forbidden", "consumer is disabled or missing")
-		return uuid.Nil, &p
+		return &p
 	}
-	return consumerID, nil
+	return nil
 }
 
 // ClaimDeliveries implements POST /api/v1/deliveries/claim with HTTPS long polling.
 func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesRequestObject) (gen.ClaimDeliveriesResponseObject, error) {
-	consumerID, errProb := s.authorizeConsumer(ctx)
-	if errProb != nil {
-		return gen.ClaimDeliveries403ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(*errProb)}, nil
+	var consumerID uuid.UUID
+	if req.Body != nil {
+		consumerID = uuid.UUID(req.Body.ConsumerId)
+	}
+	if errProb := s.checkConsumer(ctx, consumerID); errProb != nil {
+		if errProb.Status == 400 {
+			return gen.ClaimDeliveries400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(*errProb)}, nil
+		}
+		return gen.ClaimDeliveries403ApplicationProblemPlusJSONResponse(*errProb), nil
 	}
 	limit := s.cfg.ClaimDefaultLimit
 	wait := s.cfg.ClaimDefaultWait
@@ -170,14 +184,13 @@ func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesReq
 // AckDelivery implements POST /api/v1/deliveries/{id}/ack.
 func (s *Server) AckDelivery(ctx context.Context, req gen.AckDeliveryRequestObject) (gen.AckDeliveryResponseObject, error) {
 	id, err := pathID(req.Id)
-	if err != nil || req.Body == nil {
+	if err != nil {
 		return ack404(), nil
 	}
-	principal, ok := principalFromCtx(ctx)
-	if !ok || principal.ConsumerID == nil {
-		return ack409("a consumer API key is required"), nil
+	if req.Body == nil || uuid.UUID(req.Body.ConsumerId) == uuid.Nil {
+		return ack400("consumer_id is required"), nil
 	}
-	row, err := s.store.AckDelivery(ctx, id, *principal.ConsumerID, req.Body.LeaseToken)
+	row, err := s.store.AckDelivery(ctx, id, uuid.UUID(req.Body.ConsumerId), req.Body.LeaseToken)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ack404(), nil
@@ -193,18 +206,17 @@ func (s *Server) AckDelivery(ctx context.Context, req gen.AckDeliveryRequestObje
 // NackDelivery implements POST /api/v1/deliveries/{id}/nack.
 func (s *Server) NackDelivery(ctx context.Context, req gen.NackDeliveryRequestObject) (gen.NackDeliveryResponseObject, error) {
 	id, err := pathID(req.Id)
-	if err != nil || req.Body == nil {
+	if err != nil {
 		return nack404(), nil
 	}
-	principal, ok := principalFromCtx(ctx)
-	if !ok || principal.ConsumerID == nil {
-		return nack409("a consumer API key is required"), nil
+	if req.Body == nil || uuid.UUID(req.Body.ConsumerId) == uuid.Nil {
+		return nack400("consumer_id is required"), nil
 	}
 	errText := ""
 	if req.Body.Error != nil {
 		errText = *req.Body.Error
 	}
-	row, err := s.store.NackDelivery(ctx, id, *principal.ConsumerID, req.Body.LeaseToken, errText, s.backoff)
+	row, err := s.store.NackDelivery(ctx, id, uuid.UUID(req.Body.ConsumerId), req.Body.LeaseToken, errText, s.backoff)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nack404(), nil

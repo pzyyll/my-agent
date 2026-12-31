@@ -1,6 +1,6 @@
 import { createApiKey, listApiKeys, revokeApiKey } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { AlertTriangle, Plus } from "lucide-react";
 import { useState } from "react";
 import {
   ConfirmDialog,
@@ -13,6 +13,8 @@ import {
 import { unwrap } from "../../lib/api.ts";
 import { formatTime } from "../../lib/format.ts";
 
+const GLOBAL_CONSUME_SCOPE = "deliveries:consume";
+
 const ALL_SCOPES = [
   "sources:read",
   "sources:write",
@@ -21,12 +23,104 @@ const ALL_SCOPES = [
   "consumers:read",
   "consumers:write",
   "events:read",
-  "deliveries:consume",
+  GLOBAL_CONSUME_SCOPE,
   "deliveries:replay",
   "keys:manage",
   "audit:read",
   "settings:read",
 ];
+
+function GlobalConsumeNotice() {
+  return (
+    <span className="text-xs leading-relaxed">
+      <strong>全局消费权限：</strong>
+      勾选 <code>deliveries:consume</code> 后，持有此 Key 的客户端可通过 <code>consumer_id</code> 选择任意启用中的 Consumer，接收和确认投递。
+    </span>
+  );
+}
+
+function ApiKeyScopes({ scopes }: { scopes: readonly string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1 max-w-[420px]">
+      {scopes.map((scope) => {
+        const globalConsume = scope === GLOBAL_CONSUME_SCOPE;
+        return (
+          <span
+            key={scope}
+            className={`ec-badge font-mono-code ${globalConsume ? "ec-badge-outline-warning" : "ec-badge-soft"}`}
+            title={globalConsume ? "全局消费权限：可选择任意启用中的 Consumer" : undefined}
+          >
+            {globalConsume && <AlertTriangle className="w-3 h-3" aria-hidden="true" />}
+            <span>{scope}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ApiKeyCreateForm({
+  name,
+  onNameChange,
+  scopes,
+  onToggleScope,
+  createError,
+  onDismissError,
+  onCancel,
+  onSubmit,
+}: {
+  name: string;
+  onNameChange: (value: string) => void;
+  scopes: readonly string[];
+  onToggleScope: (scope: string) => void;
+  createError: unknown;
+  onDismissError: () => void;
+  onCancel: () => void;
+  onSubmit: (event: React.FormEvent) => void;
+}) {
+  return (
+    <form className="space-y-3.5" onSubmit={onSubmit}>
+      <div>
+        <label className="text-xs font-bold block mb-1" htmlFor="key-name">名称</label>
+        <input
+          id="key-name"
+          className="ec-input"
+          required
+          placeholder="automation-agent-key"
+          value={name}
+          onChange={(e) => onNameChange(e.target.value)}
+        />
+      </div>
+      <div>
+        <div className="text-xs font-bold mb-1.5">授予 Scopes</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs p-3 ec-card-soft">
+          {ALL_SCOPES.map((scope) => (
+            <label key={scope} className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                className="ec-check"
+                checked={scopes.includes(scope)}
+                onChange={() => onToggleScope(scope)}
+              />
+              <span className="font-mono-code">{scope}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+      {scopes.includes(GLOBAL_CONSUME_SCOPE) && (
+        <div className="ec-alert ec-alert-warning-dashed" role="alert">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          <GlobalConsumeNotice />
+        </div>
+      )}
+      <ProblemAlert error={createError} onDismiss={onDismissError} />
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" className="ec-btn" onClick={onCancel}>取消</button>
+        <button type="submit" className="ec-btn ec-btn-primary" disabled={scopes.length === 0}>签发 API Key</button>
+      </div>
+    </form>
+  );
+}
 
 export function ApiKeysPage() {
   const qc = useQueryClient();
@@ -38,7 +132,7 @@ export function ApiKeysPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
-  const [scopes, setScopes] = useState<string[]>(ALL_SCOPES.filter((s) => s !== "deliveries:consume"));
+  const [scopes, setScopes] = useState<string[]>(ALL_SCOPES.filter((s) => s !== GLOBAL_CONSUME_SCOPE));
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -51,6 +145,7 @@ export function ApiKeysPage() {
   const openCreate = () => {
     setError(null);
     setCreateError(null);
+    setScopes((prev) => prev.filter((scope) => scope !== GLOBAL_CONSUME_SCOPE));
     setCreateOpen(true);
   };
 
@@ -88,10 +183,16 @@ export function ApiKeysPage() {
   return (
     <div className="space-y-4">
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-[var(--color-muted)]">
-          API Key 明文仅在创建时返回一次；列表接口永远不返回明文或 <code className="font-mono-code">key_hash</code>。
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="ec-alert ec-alert-warning-dashed flex-1 min-w-[280px]">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          <div className="text-xs leading-relaxed space-y-1">
+            <GlobalConsumeNotice />
+            <p>
+              API Key 统一按 Scopes 授权，不绑定 Consumer；明文仅在创建时返回一次，列表接口永远不返回明文或 <code className="font-mono-code">key_hash</code>。
+            </p>
+          </div>
+        </div>
         <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           创建 API Key
@@ -104,7 +205,6 @@ export function ApiKeysPage() {
             <thead>
               <tr>
                 <th>名称 / 前缀</th>
-                <th>类型</th>
                 <th>Scopes</th>
                 <th>最近使用</th>
                 <th>状态</th>
@@ -119,20 +219,8 @@ export function ApiKeysPage() {
                       <div className="font-bold text-xs">{k.name}</div>
                       <div className="font-mono-code text-xs text-[var(--color-muted)]">{k.prefix}••••••••</div>
                     </td>
-                    <td data-label="类型">
-                      {k.consumer_id ? (
-                        <span className="ec-badge ec-badge-outline-info"><span>Consumer</span></span>
-                      ) : (
-                        <span className="ec-badge ec-badge-neutral"><span>Admin / Agent</span></span>
-                      )}
-                    </td>
                     <td data-label="Scopes">
-                      <div className="flex flex-wrap gap-1 max-w-[280px]">
-                        {k.scopes.slice(0, 3).map((sc) => (
-                          <span key={sc} className="ec-badge ec-badge-soft font-mono-code"><span>{sc}</span></span>
-                        ))}
-                        {k.scopes.length > 3 && <span className="ec-badge ec-badge-soft"><span>+{k.scopes.length - 3}</span></span>}
-                      </div>
+                      <ApiKeyScopes scopes={k.scopes} />
                     </td>
                     <td data-label="最近使用" className="text-xs font-mono-code text-[var(--color-muted)]">{formatTime(k.last_used_at)}</td>
                     <td data-label="状态"><StatusBadge status={k.revoked ? "revoked" : "active"} /></td>
@@ -150,7 +238,7 @@ export function ApiKeysPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6} className="text-center py-8 text-xs text-[var(--color-muted)]">
+                  <td colSpan={5} className="text-center py-8 text-xs text-[var(--color-muted)]">
                     {query.isLoading ? "加载中…" : "暂无 API Key"}
                   </td>
                 </tr>
@@ -160,29 +248,17 @@ export function ApiKeysPage() {
         </div>
       </div>
 
-      <Modal open={createOpen} onOpenChange={handleCreateOpenChange} title="创建管理 / Agent API Key" wide>
-        <form className="space-y-3.5" onSubmit={handleCreate}>
-          <div>
-            <label className="text-xs font-bold block mb-1" htmlFor="key-name">名称</label>
-            <input id="key-name" className="ec-input" required placeholder="automation-agent-key" value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
-          <div>
-            <div className="text-xs font-bold mb-1.5">授予 Scopes</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs p-3 ec-card-soft">
-              {ALL_SCOPES.map((sc) => (
-                <label key={sc} className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" className="ec-check" checked={scopes.includes(sc)} onChange={() => toggleScope(sc)} />
-                  <span className="font-mono-code">{sc}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-          <ProblemAlert error={createError} onDismiss={() => setCreateError(null)} />
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="ec-btn" onClick={() => handleCreateOpenChange(false)}>取消</button>
-            <button type="submit" className="ec-btn ec-btn-primary" disabled={scopes.length === 0}>签发 API Key</button>
-          </div>
-        </form>
+      <Modal open={createOpen} onOpenChange={handleCreateOpenChange} title="创建 API Key" wide>
+        <ApiKeyCreateForm
+          name={name}
+          onNameChange={setName}
+          scopes={scopes}
+          onToggleScope={toggleScope}
+          createError={createError}
+          onDismissError={() => setCreateError(null)}
+          onCancel={() => handleCreateOpenChange(false)}
+          onSubmit={handleCreate}
+        />
       </Modal>
 
       <ConfirmDialog

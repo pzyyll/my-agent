@@ -17,3 +17,12 @@ export class EventCenterError extends Error {
     this.problem = problem;
   }
 }
+
+export class MissingConsumerIdError extends Error {
+  readonly operation: string;
+  constructor(operation: string) {
+    super(`event-center: consumerId is required for ${operation}; configure it in the EventCenterClient constructor`);
+    this.name = "MissingConsumerIdError";
+    this.operation = operation;
+  }
+}

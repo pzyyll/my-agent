@@ -19,7 +19,6 @@ type APIKeySummaryRow struct {
 	Name       string
 	Prefix     string
 	Scopes     []string
-	ConsumerID *uuid.UUID
 	RevokedAt  *time.Time
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
@@ -49,7 +48,7 @@ func (s *Store) ListAPIKeys(ctx context.Context, limit int, cursor string) ([]AP
 	for _, r := range rows {
 		out = append(out, APIKeySummaryRow{
 			ID: r.ID, Name: r.Name, Prefix: r.Prefix, Scopes: r.Scopes,
-			ConsumerID: r.ConsumerID, RevokedAt: r.RevokedAt, CreatedAt: r.CreatedAt, LastUsedAt: r.LastUsedAt,
+			RevokedAt: r.RevokedAt, CreatedAt: r.CreatedAt, LastUsedAt: r.LastUsedAt,
 		})
 	}
 	items, next := encodeNextCursor(out, limit, func(k APIKeySummaryRow) (time.Time, uuid.UUID) { return k.CreatedAt, k.ID })

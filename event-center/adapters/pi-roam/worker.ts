@@ -9,8 +9,9 @@ import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from ".
 const DESCRIPTION = "Event Center: subscribe agents to external GitHub and webhook events and manage local subscriptions.";
 const INSTRUCTIONS =
   "Tools: watch_github_repository sets up a GitHub webhook and this session's subscription in one call; " +
-  "watch_github_releases adds a release watcher and subscribes this session. The Event Center consumer and its " +
-  "delivery credentials are provisioned automatically for this session. Every tool can be switched off in native settings.";
+  "watch_github_releases adds a release watcher and subscribes this session. The Event Center consumer is " +
+  "provisioned automatically for this session; deliveries reuse the server's single Event Center API key with " +
+  "that consumer id. Every tool can be switched off in native settings.";
 
 async function forward(method: string, args: Record<string, unknown>, context: any) {
   return answered(await chord(async (ctx: any) => {

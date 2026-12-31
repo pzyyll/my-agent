@@ -41,14 +41,14 @@ export function serveProvider(host: FacetHost<PiRoamPrincipal>, settings: Settin
   host.serve(EventCenterProvider, ({ plugin }) => {
     const identity = (ctx: Ctx<PiRoamPrincipal>) => request(() => settings.pluginConsumer(ctx, plugin));
     const deliveries = async (ctx: Ctx<PiRoamPrincipal>) => {
-      const { baseUrl, key } = await identity(ctx);
-      return new EventCenterClient({ baseUrl, apiKey: key });
+      const { baseUrl, apiKey, consumerId } = await identity(ctx);
+      return new EventCenterClient({ baseUrl, apiKey, consumerId });
     };
     return {
       ensureConsumer: async (_, ctx) => ({ consumerId: (await identity(ctx)).consumerId }),
       subscribe: async ({ sourceId, filter }, ctx) => {
-        const { baseUrl, admin, consumerId } = await identity(ctx);
-        const client = new EventCenterClient({ baseUrl, apiKey: admin });
+        const { baseUrl, apiKey, consumerId } = await identity(ctx);
+        const client = new EventCenterClient({ baseUrl, apiKey });
         const tools = createAgentTools({ client, consumerId });
         const sub = await request(() => tools.events_subscribe({ consumer_id: consumerId, source_id: sourceId, filter }));
         if (sub.pending_repair) throw invalid("args", sub.pending_repair.reason);

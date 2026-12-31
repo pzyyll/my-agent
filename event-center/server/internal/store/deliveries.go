@@ -356,11 +356,11 @@ func (s *Store) NotifyDeliveryContention(ctx context.Context, consumerID uuid.UU
 	return s.queries.NotifyDeliveryContention(ctx, consumerID.String())
 }
 
-// IsConsumerKeyActive revalidates that keyID is unrevoked, scoped for consumption, and belongs to an active consumer.
-func (s *Store) IsConsumerKeyActive(ctx context.Context, keyID, consumerID uuid.UUID) (bool, error) {
-	return s.queries.IsConsumerKeyActive(ctx, generated.IsConsumerKeyActiveParams{
+// CanStreamDeliveries revalidates that keyID is unrevoked and scoped for consumption, and that consumerID is active.
+func (s *Store) CanStreamDeliveries(ctx context.Context, keyID, consumerID uuid.UUID) (bool, error) {
+	return s.queries.CanStreamDeliveries(ctx, generated.CanStreamDeliveriesParams{
 		KeyID:      keyID,
-		ConsumerID: &consumerID,
+		ConsumerID: consumerID,
 	})
 }
 

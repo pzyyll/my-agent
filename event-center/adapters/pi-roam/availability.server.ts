@@ -27,7 +27,7 @@ class PluginAvailabilityReader {
   private loopPromise: Promise<void> | null = null;
   private readonly waiters = new Set<Waiter>();
 
-  constructor(private readonly resolveIdentity: (signal: AbortSignal) => Promise<{ baseUrl: string; key: string }>) {}
+  constructor(private readonly resolveIdentity: (signal: AbortSignal) => Promise<{ baseUrl: string; apiKey: string; consumerId: string }>) {}
 
   private revision(): string {
     return `${this.epoch}:${this.counter}`;
@@ -94,8 +94,8 @@ class PluginAvailabilityReader {
     while (!signal.aborted) {
       let client: EventCenterClient;
       try {
-        const { baseUrl, key } = await this.resolveIdentity(signal);
-        client = new EventCenterClient({ baseUrl, apiKey: key });
+        const { baseUrl, apiKey, consumerId } = await this.resolveIdentity(signal);
+        client = new EventCenterClient({ baseUrl, apiKey, consumerId });
       } catch (error) {
         if (signal.aborted) return;
         this.failAll(sanitizeError(error));
@@ -201,7 +201,7 @@ export function serveAvailability(host: FacetHost<PiRoamPrincipal>, settings: Se
             (root) => settings.pluginConsumer(root, plugin),
             withAbortSignal(signal, BACKGROUND_CONTEXT),
           );
-          return { baseUrl: id.baseUrl, key: id.key };
+          return { baseUrl: id.baseUrl, apiKey: id.apiKey, consumerId: id.consumerId };
         });
         entry = { reader, refs: 0 };
         readers.set(plugin, entry);

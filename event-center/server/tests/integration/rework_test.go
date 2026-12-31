@@ -15,7 +15,7 @@ import (
 
 func newAdminKey(t *testing.T, name string) string {
 	t.Helper()
-	key, _, err := auth.CreateKey(context.Background(), store.New(testApp.Pool()), name, auth.AllScopes, nil)
+	key, _, err := auth.CreateKey(context.Background(), store.New(testApp.Pool()), name, auth.AllScopes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,17 +60,17 @@ func TestReworkIdempotencyIsolationAndSecretSafety(t *testing.T) {
 	if leaked != 0 {
 		t.Fatalf("plaintext webhook secret found in idempotency cache")
 	}
-	// Consumer key creation with Idempotency-Key must issue a fresh key, not replay a cached one.
-	consumerID, _ := createConsumer(t, "idem-key-consumer")
+	// API key creation with Idempotency-Key must issue a fresh key, not replay a cached one.
 	h3 := map[string]string{"Idempotency-Key": "one-time-key-rework"}
-	resp, data = call(t, http.MethodPost, "/api/v1/consumers/"+consumerID+"/keys", adminToken, map[string]any{"name": "one-time"}, h3)
+	keyBody := map[string]any{"name": "one-time", "scopes": []string{"deliveries:consume"}}
+	resp, data = call(t, http.MethodPost, "/api/v1/keys", adminToken, keyBody, h3)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create key 1: %d %s", resp.StatusCode, data)
+		t.Fatalf("create key 1: status %d, want 201", resp.StatusCode)
 	}
 	key1 := decode(t, data)["key"].(string)
-	resp, data = call(t, http.MethodPost, "/api/v1/consumers/"+consumerID+"/keys", adminToken, map[string]any{"name": "one-time"}, h3)
+	resp, data = call(t, http.MethodPost, "/api/v1/keys", adminToken, keyBody, h3)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create key 2: %d %s", resp.StatusCode, data)
+		t.Fatalf("create key 2: status %d, want 201", resp.StatusCode)
 	}
 	if decode(t, data)["key"].(string) == key1 {
 		t.Fatalf("one-time API key was replayed from idempotency cache")
@@ -79,7 +79,7 @@ func TestReworkIdempotencyIsolationAndSecretSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	if count != 0 {
-		t.Fatalf("consumer key response was cached")
+		t.Fatalf("API key response was cached")
 	}
 
 	// 3) Consumer endpoints (claim/ack/nack) are excluded from idempotency replay.
@@ -109,7 +109,7 @@ func TestReworkIdempotencyIsolationAndSecretSafety(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	claimBody := []byte(`{"limit":1,"wait_seconds":0}`)
+	claimBody := map[string]any{"consumer_id": consumerA, "limit": 1, "wait_seconds": 0}
 	h4 := map[string]string{"Idempotency-Key": "claim-key-rework"}
 	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyA, claimBody, h4)
 	if resp.StatusCode != http.StatusOK || len(decode(t, data)["items"].([]any)) != 1 {
@@ -142,7 +142,7 @@ func TestReworkAckNackValidLeaseAtomic(t *testing.T) {
 		t.Fatalf("send: %d %s", resp.StatusCode, data)
 	}
 	claim := func() (string, string) {
-		resp, data := call(t, http.MethodPost, "/api/v1/deliveries/claim", key, []byte(`{"limit":1,"wait_seconds":2}`), nil)
+		resp, data := call(t, http.MethodPost, "/api/v1/deliveries/claim", key, map[string]any{"consumer_id": consumerID, "limit": 1, "wait_seconds": 2}, nil)
 		if resp.StatusCode != http.StatusOK || len(decode(t, data)["items"].([]any)) != 1 {
 			t.Fatalf("claim: %d %s", resp.StatusCode, data)
 		}
@@ -154,11 +154,11 @@ func TestReworkAckNackValidLeaseAtomic(t *testing.T) {
 	if _, err := testApp.Pool().Exec(ctx, `UPDATE deliveries SET lease_expires_at = now() - interval '1 second' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/ack", key, map[string]any{"lease_token": lease}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/ack", key, map[string]any{"consumer_id": consumerID, "lease_token": lease}, nil)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("ACK on expired lease = %d, want 409: %s", resp.StatusCode, data)
 	}
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/nack", key, map[string]any{"lease_token": lease, "error": "late"}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/nack", key, map[string]any{"consumer_id": consumerID, "lease_token": lease, "error": "late"}, nil)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("NACK on expired lease = %d, want 409: %s", resp.StatusCode, data)
 	}
@@ -167,14 +167,14 @@ func TestReworkAckNackValidLeaseAtomic(t *testing.T) {
 	if id2 != id || lease2 == lease {
 		t.Fatalf("re-claim expected new lease for same delivery, id=%s/%s lease same=%v", id, id2, lease2 == lease)
 	}
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/nack", key, map[string]any{"lease_token": lease, "error": "stale"}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/nack", key, map[string]any{"consumer_id": consumerID, "lease_token": lease, "error": "stale"}, nil)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("stale NACK = %d, want 409: %s", resp.StatusCode, data)
 	}
 	resp, data = call(t, http.MethodGet, "/api/v1/deliveries?subscription_id="+srcID, adminToken, nil, nil)
 	_ = data
 	// New lease is still valid and can be ACKed.
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/ack", key, map[string]any{"lease_token": lease2}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id+"/ack", key, map[string]any{"consumer_id": consumerID, "lease_token": lease2}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("ACK new lease = %d: %s", resp.StatusCode, data)
 	}

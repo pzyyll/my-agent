@@ -170,12 +170,7 @@ func deliveryAPI(d store.DeliveryRow) gen.Delivery {
 
 // apiKeyCreated maps a newly issued key to its one-time API response.
 func apiKeyCreated(key string, row store.APIKey) gen.APIKeyCreated {
-	out := gen.APIKeyCreated{Id: uid(row.ID), Name: row.Name, Prefix: row.Prefix, Key: key, Scopes: append([]string(nil), row.Scopes...)}
-	if row.ConsumerID != nil {
-		cid := uid(*row.ConsumerID)
-		out.ConsumerId = &cid
-	}
-	return out
+	return gen.APIKeyCreated{Id: uid(row.ID), Name: row.Name, Prefix: row.Prefix, Key: key, Scopes: append([]string(nil), row.Scopes...)}
 }
 
 // FilterView mirrors the structured subscription filter stored as JSON.

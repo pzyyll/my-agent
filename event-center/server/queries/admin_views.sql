@@ -1,5 +1,5 @@
 -- name: ListAPIKeys :many
-SELECT id, name, prefix, scopes, consumer_id, revoked_at, created_at, last_used_at
+SELECT id, name, prefix, scopes, revoked_at, created_at, last_used_at
 FROM api_keys
 WHERE (sqlc.narg('cursor_at')::timestamptz IS NULL
        OR (created_at, id) < (sqlc.narg('cursor_at')::timestamptz, sqlc.narg('cursor_id')::uuid))

@@ -1,4 +1,4 @@
-import { EventCenterError } from "./errors.ts";
+import { EventCenterError, MissingConsumerIdError } from "./errors.ts";
 
 export const DEFAULT_MAX_FRAME_BYTES = 16 * 1024;
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 45_000;
@@ -73,10 +73,13 @@ function combineSignals(parent: AbortSignal, child: AbortSignal): { signal: Abor
 export async function* openAvailabilityStream(params: {
   baseUrl: string;
   apiKey?: string;
+  consumerId: string;
   fetchImpl: typeof fetch;
   signal: AbortSignal;
   options?: StreamOptions;
 }): AsyncGenerator<AvailabilityEvent, void, void> {
+  const consumerId = params.consumerId.trim();
+  if (!consumerId) throw new MissingConsumerIdError("watchAvailability");
   const maxFrameBytes = params.options?.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
   const heartbeatTimeoutMs = params.options?.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
   const timeoutAc = new AbortController();
@@ -97,7 +100,7 @@ export async function* openAvailabilityStream(params: {
 
   try {
     resetWatchdog();
-    const url = `${params.baseUrl.replace(/\/+$/, "")}/api/v1/deliveries/stream`;
+    const url = `${params.baseUrl.replace(/\/+$/, "")}/api/v1/deliveries/stream?consumer_id=${encodeURIComponent(consumerId)}`;
     const resp = await params.fetchImpl(url, {
       method: "GET",
       headers,

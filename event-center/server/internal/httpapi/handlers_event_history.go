@@ -60,12 +60,9 @@ func (r rawDownloadResponse) VisitGetEventRawResponse(w http.ResponseWriter) err
 	return r.GetEventRaw200ApplicationoctetStreamResponse.VisitGetEventRawResponse(w)
 }
 
-// isManagementAdmin allows only full administrator sessions or non-consumer management keys that carry every
-// AdminManagementScopes entry. A consumer key (even with extra scopes) and a partial read-only key are denied.
+// isManagementAdmin allows only full administrator sessions or API keys that carry every AdminManagementScopes
+// entry. A key with partial or read-only scopes is denied.
 func isManagementAdmin(p auth.Principal) bool {
-	if p.ConsumerID != nil {
-		return false
-	}
 	if p.AuthKind == "admin_user" {
 		return p.SessionKind == "full" && p.UserID != nil
 	}

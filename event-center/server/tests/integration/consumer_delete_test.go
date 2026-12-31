@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestDeleteConsumerCascadesSubscriptionsDeliveriesAndKeys(t *testing.T) {
+func TestDeleteConsumerCascadesSubscriptionsAndDeliveries(t *testing.T) {
 	src := createSource(t, map[string]any{
 		"name": "delete-consumer-source", "kind": "webhook", "provider": "generic",
 		"config": map[string]any{"verification_type": "bearer"},
@@ -44,7 +44,7 @@ func TestDeleteConsumerCascadesSubscriptionsDeliveriesAndKeys(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// A consumer key lacks consumers:write and cannot delete a consumer.
+	// A deliveries:consume key lacks consumers:write and cannot delete a consumer.
 	resp, _ = call(t, http.MethodDelete, "/api/v1/consumers/"+consumerID, consumerKey, nil, nil)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("consumer key delete = %d, want 403", resp.StatusCode)
@@ -74,9 +74,9 @@ func TestDeleteConsumerCascadesSubscriptionsDeliveriesAndKeys(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || len(decode(t, data)["items"].([]any)) != 0 {
 		t.Fatalf("cascaded deliveries remain: %d %s", resp.StatusCode, data)
 	}
-	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", consumerKey, []byte(`{"limit":1,"wait_seconds":0}`), nil)
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("deleted consumer key claim = %d, want 401", resp.StatusCode)
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", consumerKey, map[string]any{"consumer_id": consumerID, "limit": 1, "wait_seconds": 0}, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("claim for deleted consumer = %d, want 403", resp.StatusCode)
 	}
 
 	// The deleted consumer name is available again.

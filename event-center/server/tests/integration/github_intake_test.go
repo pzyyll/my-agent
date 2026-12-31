@@ -343,7 +343,7 @@ func TestGitHubDurableReceipt(t *testing.T) {
 	}
 
 	// Consumer notifications, summaries and audit output never include raw-only fields.
-	claimResp, claimData := call(t, http.MethodPost, "/api/v1/deliveries/claim", consumerKey, []byte(`{"limit":10,"wait_seconds":0}`), nil)
+	claimResp, claimData := call(t, http.MethodPost, "/api/v1/deliveries/claim", consumerKey, map[string]any{"consumer_id": consumerID, "limit": 10, "wait_seconds": 0}, nil)
 	if claimResp.StatusCode != http.StatusOK {
 		t.Fatalf("consumer claim = %d %s, want 200", claimResp.StatusCode, claimData)
 	}

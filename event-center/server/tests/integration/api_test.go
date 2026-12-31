@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -80,7 +81,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "app:", err)
 		os.Exit(1)
 	}
-	key, _, err := auth.CreateKey(ctx, store.New(a.Pool()), "admin", auth.AllScopes, nil)
+	key, _, err := auth.CreateKey(ctx, store.New(a.Pool()), "admin", auth.AllScopes)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "admin key:", err)
 		os.Exit(1)
@@ -160,20 +161,37 @@ func createSource(t *testing.T, body map[string]any) map[string]any {
 	return decode(t, data)
 }
 
-func createConsumer(t *testing.T, name string) (id, key string) {
+func createConsumerResource(t *testing.T, name string) string {
 	t.Helper()
 	resp, data := call(t, http.MethodPost, "/api/v1/consumers", adminToken, map[string]any{"name": name}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create consumer: %d %s", resp.StatusCode, data)
 	}
-	c := decode(t, data)
-	id = c["id"].(string)
-	resp, data = call(t, http.MethodPost, "/api/v1/consumers/"+id+"/keys", adminToken, map[string]any{"name": name + "-key"}, nil)
+	return decode(t, data)["id"].(string)
+}
+
+func issueAPIKey(t *testing.T, name string, scopes ...string) (id, key string) {
+	t.Helper()
+	resp, data := call(t, http.MethodPost, "/api/v1/keys", adminToken, map[string]any{"name": name, "scopes": scopes}, nil)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create key: %d %s", resp.StatusCode, data)
+		t.Fatalf("create key: status %d, want 201", resp.StatusCode)
 	}
-	k := decode(t, data)
-	return id, k["key"].(string)
+	created := decode(t, data)
+	if _, ok := created["consumer_id"]; ok {
+		t.Fatal("scope-only key creation returned consumer_id")
+	}
+	return created["id"].(string), created["key"].(string)
+}
+
+func createConsumer(t *testing.T, name string) (id, key string) {
+	t.Helper()
+	id = createConsumerResource(t, name)
+	_, key = issueAPIKey(t, name+"-key", "deliveries:consume")
+	return id, key
+}
+
+func streamPath(consumerID string) string {
+	return "/api/v1/deliveries/stream?consumer_id=" + consumerID
 }
 
 func TestM2AuthSourcesAndWebhooks(t *testing.T) {
@@ -372,8 +390,7 @@ func TestM3SubscriptionsAndDeliveries(t *testing.T) {
 		t.Fatalf("dispatch did not create delivery for subscription B (got %d)", len(deliveriesB))
 	}
 	// Consumer B claims the delivery; empty claim eventually times out quickly.
-	bodyB, _ := json.Marshal(map[string]any{"limit": 5, "wait_seconds": 1})
-	resp, data := call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, bodyB, nil)
+	resp, data := call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, map[string]any{"consumer_id": consumerB, "limit": 5, "wait_seconds": 1}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("claim: %d %s", resp.StatusCode, data)
 	}
@@ -387,18 +404,18 @@ func TestM3SubscriptionsAndDeliveries(t *testing.T) {
 	if item["event"].(map[string]any)["type"] != "deploy.finished" {
 		t.Fatalf("claimed event type: %v", item["event"])
 	}
-	// Consumer A cannot ACK B's delivery (different consumer -> not found).
-	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", keyA, map[string]any{"lease_token": lease}, nil)
+	// Selecting consumer A cannot ACK a delivery owned by consumer B.
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", keyA, map[string]any{"consumer_id": consumerA, "lease_token": lease}, nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("cross-consumer ack = %d, want 404", resp.StatusCode)
 	}
 	// Wrong token is 409; correct ACK succeeds and is idempotent.
-	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", keyB, map[string]any{"lease_token": "wrong"}, nil)
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", keyB, map[string]any{"consumer_id": consumerB, "lease_token": "wrong"}, nil)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("wrong lease ack = %d, want 409", resp.StatusCode)
 	}
 	for i := 0; i < 2; i++ {
-		resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", keyB, map[string]any{"lease_token": lease}, nil)
+		resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryID+"/ack", keyB, map[string]any{"consumer_id": consumerB, "lease_token": lease}, nil)
 		if resp.StatusCode != http.StatusOK || decode(t, data)["status"] != "acknowledged" {
 			t.Fatalf("ack #%d: %d %s", i, resp.StatusCode, data)
 		}
@@ -406,24 +423,24 @@ func TestM3SubscriptionsAndDeliveries(t *testing.T) {
 	// NACK retry -> dead letter after max attempts (MaxAttempts=2), then manual replay.
 	post("e2", "deploy.finished", "bob")
 	time.Sleep(800 * time.Millisecond)
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, []byte(`{"limit":5,"wait_seconds":2}`), nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, map[string]any{"consumer_id": consumerB, "limit": 5, "wait_seconds": 2}, nil)
 	if resp.StatusCode != http.StatusOK || len(decode(t, data)["items"].([]any)) != 1 {
 		t.Fatalf("claim e2: %d %s", resp.StatusCode, data)
 	}
 	it2 := decode(t, data)["items"].([]any)[0].(map[string]any)
 	id2, lease2 := it2["delivery_id"].(string), it2["lease_token"].(string)
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id2+"/nack", keyB, map[string]any{"lease_token": lease2, "error": "busy"}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id2+"/nack", keyB, map[string]any{"consumer_id": consumerB, "lease_token": lease2, "error": "busy"}, nil)
 	if resp.StatusCode != http.StatusOK || decode(t, data)["status"] != "retry" {
 		t.Fatalf("nack e2: %d %s", resp.StatusCode, data)
 	}
 	time.Sleep(300 * time.Millisecond)
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, []byte(`{"limit":5,"wait_seconds":2}`), nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, map[string]any{"consumer_id": consumerB, "limit": 5, "wait_seconds": 2}, nil)
 	if resp.StatusCode != http.StatusOK || len(decode(t, data)["items"].([]any)) != 1 {
 		t.Fatalf("re-claim e2: %d %s", resp.StatusCode, data)
 	}
 	it2 = decode(t, data)["items"].([]any)[0].(map[string]any)
 	id2, lease2 = it2["delivery_id"].(string), it2["lease_token"].(string)
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id2+"/nack", keyB, map[string]any{"lease_token": lease2, "error": "still busy"}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+id2+"/nack", keyB, map[string]any{"consumer_id": consumerB, "lease_token": lease2, "error": "still busy"}, nil)
 	if resp.StatusCode != http.StatusOK || decode(t, data)["status"] != "dead_letter" {
 		t.Fatalf("dead letter e2: %d %s", resp.StatusCode, data)
 	}
@@ -437,12 +454,12 @@ func TestM3SubscriptionsAndDeliveries(t *testing.T) {
 		t.Fatalf("admin replay: %d %s", resp.StatusCode, data)
 	}
 	// Lease expiry: claim a replayed delivery, wait past lease TTL, another claim recovers it.
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, []byte(`{"limit":5,"wait_seconds":1}`), nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, map[string]any{"consumer_id": consumerB, "limit": 5, "wait_seconds": 1}, nil)
 	if resp.StatusCode != http.StatusOK || len(decode(t, data)["items"].([]any)) != 1 {
 		t.Fatalf("claim replayed: %d %s", resp.StatusCode, data)
 	}
 	time.Sleep(3200 * time.Millisecond)
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, []byte(`{"limit":5,"wait_seconds":1}`), nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyB, map[string]any{"consumer_id": consumerB, "limit": 5, "wait_seconds": 1}, nil)
 	if resp.StatusCode != http.StatusOK || len(decode(t, data)["items"].([]any)) != 1 {
 		t.Fatalf("claim after lease expiry: %d %s", resp.StatusCode, data)
 	}
@@ -458,22 +475,17 @@ func TestM3SubscriptionsAndDeliveries(t *testing.T) {
 		t.Fatalf("disabled subscription received a delivery: %s", data)
 	}
 	// Revoked key fails immediately (401).
-	resp, data = call(t, http.MethodPost, "/api/v1/consumers/"+consumerA+"/keys", adminToken, map[string]any{"name": "temp"}, nil)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create temp key: %d", resp.StatusCode)
-	}
-	tempKeyID := decode(t, data)["id"].(string)
-	tempKey := decode(t, data)["key"].(string)
+	tempKeyID, tempKey := issueAPIKey(t, "temp", "deliveries:consume")
 	resp, _ = call(t, http.MethodDelete, "/api/v1/keys/"+tempKeyID, adminToken, nil, nil)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("revoke key: %d", resp.StatusCode)
 	}
-	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", tempKey, []byte(`{"limit":1,"wait_seconds":0}`), nil)
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", tempKey, map[string]any{"consumer_id": consumerA, "limit": 1, "wait_seconds": 0}, nil)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked key claim = %d, want 401", resp.StatusCode)
 	}
 	// Two consumers never steal each other's deliveries: A gets e1? A excluded only bots; e1/e2/e3 from alice/bob/carol all match A, check A's claim only returns A's events.
-	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyA, []byte(`{"limit":10,"wait_seconds":2}`), nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/claim", keyA, map[string]any{"consumer_id": consumerA, "limit": 10, "wait_seconds": 2}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("claim A: %d %s", resp.StatusCode, data)
 	}
@@ -481,6 +493,122 @@ func TestM3SubscriptionsAndDeliveries(t *testing.T) {
 		if it.(map[string]any)["delivery_id"] == deliveryID {
 			t.Fatalf("consumer A claimed consumer B's delivery")
 		}
+	}
+}
+
+func TestScopeOnlyKeyClaimsMultipleConsumers(t *testing.T) {
+	suffix := uuid.NewString()[:8]
+	src := createSource(t, map[string]any{
+		"name": "shared-key-" + suffix, "kind": "webhook", "provider": "generic",
+		"config": map[string]any{"verification_type": "bearer"},
+	})
+	srcID := src["source"].(map[string]any)["id"].(string)
+	token := src["webhook_secret"].(string)
+	path := strings.TrimPrefix(src["webhook"].(map[string]any)["url"].(string), "https://events.test")
+
+	consumerA := createConsumerResource(t, "shared-key-a-"+suffix)
+	consumerB := createConsumerResource(t, "shared-key-b-"+suffix)
+	mkSub := func(consumerID string) string {
+		resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
+			"consumer_id": consumerID, "source_id": srcID,
+		}, nil)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create subscription: %d %s", resp.StatusCode, data)
+		}
+		return decode(t, data)["id"].(string)
+	}
+	subA := mkSub(consumerA)
+	subB := mkSub(consumerB)
+	_, sharedKey := issueAPIKey(t, "shared-key-"+suffix, "deliveries:consume")
+
+	body := []byte(fmt.Sprintf(`{"id":%q,"type":"deploy.finished","actor":"alice"}`, "shared-key-ev-"+suffix))
+	resp, data := call(t, http.MethodPost, path, "", body, map[string]string{"Authorization": "Bearer " + token})
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("deliver webhook: %d %s", resp.StatusCode, data)
+	}
+	eventID := decode(t, data)["event_id"].(string)
+	deliveryFor := func(subID string) string {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			resp, data := call(t, http.MethodGet, "/api/v1/deliveries?subscription_id="+subID+"&event_id="+eventID, adminToken, nil, nil)
+			if resp.StatusCode == http.StatusOK {
+				items := decode(t, data)["items"].([]any)
+				if len(items) == 1 {
+					return items[0].(map[string]any)["id"].(string)
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("delivery for subscription %s not created: %d %s", subID, resp.StatusCode, data)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	deliveryA := deliveryFor(subA)
+	deliveryB := deliveryFor(subB)
+
+	claim := func(consumerID, wantDelivery string) string {
+		t.Helper()
+		resp, data := call(t, http.MethodPost, "/api/v1/deliveries/claim", sharedKey, map[string]any{
+			"consumer_id": consumerID, "limit": 10, "wait_seconds": 1,
+		}, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("claim consumer %s: %d %s", consumerID, resp.StatusCode, data)
+		}
+		items := decode(t, data)["items"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("claim consumer %s returned %d deliveries, want 1: %s", consumerID, len(items), data)
+		}
+		item := items[0].(map[string]any)
+		if item["delivery_id"] != wantDelivery {
+			t.Fatalf("claim consumer %s returned delivery %v, want %s", consumerID, item["delivery_id"], wantDelivery)
+		}
+		return item["lease_token"].(string)
+	}
+	leaseA := claim(consumerA, deliveryA)
+	leaseB := claim(consumerB, deliveryB)
+	if leaseA == "" || leaseB == "" {
+		t.Fatal("claimed delivery returned an empty lease token")
+	}
+
+	// consumer_id is required by claim, ack and nack even with a valid consume key.
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", sharedKey, map[string]any{"limit": 1, "wait_seconds": 0}, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("claim without consumer_id = %d, want 400", resp.StatusCode)
+	}
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryA+"/ack", sharedKey, map[string]any{"lease_token": leaseA}, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ack without consumer_id = %d, want 400", resp.StatusCode)
+	}
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryB+"/nack", sharedKey, map[string]any{"lease_token": leaseB}, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("nack without consumer_id = %d, want 400", resp.StatusCode)
+	}
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/claim", sharedKey, map[string]any{
+		"consumer_id": uuid.NewString(), "limit": 1, "wait_seconds": 0,
+	}, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("claim for unknown consumer = %d, want 403", resp.StatusCode)
+	}
+
+	// The same key acts on each queue only through the selected active consumer.
+	resp, _ = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryA+"/ack", sharedKey, map[string]any{
+		"consumer_id": consumerB, "lease_token": leaseA,
+	}, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("ack delivery A as consumer B = %d, want 404", resp.StatusCode)
+	}
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryA+"/ack", sharedKey, map[string]any{
+		"consumer_id": consumerA, "lease_token": leaseA,
+	}, nil)
+	if resp.StatusCode != http.StatusOK || decode(t, data)["status"] != "acknowledged" {
+		t.Fatalf("ack delivery A as consumer A: %d %s", resp.StatusCode, data)
+	}
+	resp, data = call(t, http.MethodPost, "/api/v1/deliveries/"+deliveryB+"/nack", sharedKey, map[string]any{
+		"consumer_id": consumerB, "lease_token": leaseB, "error": "retry",
+	}, nil)
+	if resp.StatusCode != http.StatusOK || decode(t, data)["status"] != "retry" {
+		t.Fatalf("nack delivery B as consumer B: %d %s", resp.StatusCode, data)
 	}
 }
 

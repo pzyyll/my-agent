@@ -133,7 +133,7 @@ func (q *Queries) CountSubscriptionsSummary(ctx context.Context) (CountSubscript
 }
 
 const listAPIKeys = `-- name: ListAPIKeys :many
-SELECT id, name, prefix, scopes, consumer_id, revoked_at, created_at, last_used_at
+SELECT id, name, prefix, scopes, revoked_at, created_at, last_used_at
 FROM api_keys
 WHERE ($1::timestamptz IS NULL
        OR (created_at, id) < ($1::timestamptz, $2::uuid))
@@ -152,7 +152,6 @@ type ListAPIKeysRow struct {
 	Name       string
 	Prefix     string
 	Scopes     []string
-	ConsumerID *uuid.UUID
 	RevokedAt  *time.Time
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
@@ -172,7 +171,6 @@ func (q *Queries) ListAPIKeys(ctx context.Context, arg ListAPIKeysParams) ([]Lis
 			&i.Name,
 			&i.Prefix,
 			&i.Scopes,
-			&i.ConsumerID,
 			&i.RevokedAt,
 			&i.CreatedAt,
 			&i.LastUsedAt,

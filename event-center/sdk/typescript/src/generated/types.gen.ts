@@ -139,17 +139,12 @@ export type ConsumerList = {
     next_cursor?: string;
 };
 
-export type CreateConsumerKeyRequest = {
-    name?: string;
-};
-
 export type ApiKeyCreated = {
     id: string;
     name: string;
     prefix: string;
     key: string;
     scopes: Array<string>;
-    consumer_id?: string | null;
 };
 
 export type SubscriptionFilter = {
@@ -291,15 +286,27 @@ export type DeliveryList = {
 };
 
 export type ClaimRequest = {
+    /**
+     * Consumer whose pending deliveries are claimed.
+     */
+    consumer_id: string;
     limit?: number;
     wait_seconds?: number;
 };
 
 export type LeaseRequest = {
+    /**
+     * Consumer that owns the leased delivery.
+     */
+    consumer_id: string;
     lease_token: string;
 };
 
 export type NackRequest = {
+    /**
+     * Consumer that owns the leased delivery.
+     */
+    consumer_id: string;
     lease_token: string;
     error?: string;
 };
@@ -430,6 +437,9 @@ export type WebAuthnFinishRequest = {
 
 export type CreateApiKeyRequest = {
     name: string;
+    /**
+     * Capabilities granted to the key. Every API key uses the same scope-based authorization, including deliveries:consume for delivery claim, stream, ack and nack.
+     */
     scopes: Array<string>;
 };
 
@@ -438,7 +448,6 @@ export type ApiKeySummary = {
     name: string;
     prefix: string;
     scopes: Array<string>;
-    consumer_id?: string | null;
     revoked: boolean;
     revoked_at?: string | null;
     created_at: string;
@@ -1636,33 +1645,6 @@ export type PatchConsumerResponses = {
 
 export type PatchConsumerResponse = PatchConsumerResponses[keyof PatchConsumerResponses];
 
-export type CreateConsumerKeyData = {
-    body: CreateConsumerKeyRequest;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/v1/consumers/{id}/keys';
-};
-
-export type CreateConsumerKeyErrors = {
-    /**
-     * RFC 9457 Problem Details
-     */
-    404: Problem;
-};
-
-export type CreateConsumerKeyError = CreateConsumerKeyErrors[keyof CreateConsumerKeyErrors];
-
-export type CreateConsumerKeyResponses = {
-    /**
-     * Consumer API key (plaintext shown once)
-     */
-    201: ApiKeyCreated;
-};
-
-export type CreateConsumerKeyResponse = CreateConsumerKeyResponses[keyof CreateConsumerKeyResponses];
-
 export type ListApiKeysData = {
     body?: never;
     path?: never;
@@ -2065,13 +2047,17 @@ export type ListDeliveriesResponses = {
 export type ListDeliveriesResponse = ListDeliveriesResponses[keyof ListDeliveriesResponses];
 
 export type ClaimDeliveriesData = {
-    body?: ClaimRequest;
+    body: ClaimRequest;
     path?: never;
     query?: never;
     url: '/api/v1/deliveries/claim';
 };
 
 export type ClaimDeliveriesErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
     /**
      * RFC 9457 Problem Details
      */
@@ -2092,11 +2078,20 @@ export type ClaimDeliveriesResponse = ClaimDeliveriesResponses[keyof ClaimDelive
 export type StreamDeliveriesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query: {
+        /**
+         * Consumer whose delivery hints are streamed.
+         */
+        consumer_id: string;
+    };
     url: '/api/v1/deliveries/stream';
 };
 
 export type StreamDeliveriesErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
     /**
      * RFC 9457 Problem Details
      */
@@ -2139,6 +2134,10 @@ export type AckDeliveryErrors = {
     /**
      * RFC 9457 Problem Details
      */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
     404: Problem;
     /**
      * RFC 9457 Problem Details
@@ -2167,6 +2166,10 @@ export type NackDeliveryData = {
 };
 
 export type NackDeliveryErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
     /**
      * RFC 9457 Problem Details
      */

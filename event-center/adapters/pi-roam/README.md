@@ -1,16 +1,24 @@
 # Event Center
 
-Native Pi Roam adapter for Event Center. Each session owns an automatically provisioned Event Center consumer. Ask any session in natural language to monitor a repository: the model calls the Event Center tools, the server creates or reuses the session's consumer and key, registers the GitHub webhook, subscribes the consumer, and streams `delivery.available` hints over HTTPS SSE (`GET /api/v1/deliveries/stream`) to trigger immediate claims back into that same session as untrusted plugin input. Legacy `EVENT_CENTER_TRANSPORT=long-poll` remains available only for explicit compatibility mode. Credentials are read on the server and never reach the model or worker.
+Native Pi Roam adapter for Event Center. Each session and each consuming server plugin owns an automatically provisioned Event Center consumer. The plugin stores only the consumer id and reuses the single global Event Center API key for management and delivery: it creates no per-consumer keys. Ask any session in natural language to monitor a repository: the model calls the Event Center tools, the server creates or reuses the session's consumer, registers the GitHub webhook, subscribes the consumer, and streams `delivery.available` hints over HTTPS SSE (`GET /api/v1/deliveries/stream?consumer_id=<id>`) to trigger immediate claims back into that same session as untrusted plugin input. Claim, ACK and NACK JSON include the same `consumer_id`. Legacy `EVENT_CENTER_TRANSPORT=long-poll` remains available only for explicit compatibility mode. Credentials are read on the server and never reach the model or worker.
 
 ## One-time connection setup
 
 Open **Settings → Things → Event Center** as the Pi owner and set:
 
 - **Event Center URL**: the HTTPS origin, for example `https://events.llmtech.de`.
-- **Event Center token**: one management API key with permission to create consumers, subscribe, and manage sources. The plugin creates each session's consumer and delivery key automatically and stores them in Vault.
+- **Event Center token**: one Event Center API key that grants both management and delivery consumption. Give it `sources:read`, `sources:write`, `consumers:read`, `consumers:write`, `subscriptions:read`, `subscriptions:write`, `events:read`, and `deliveries:consume`. The default `event-center admin create-key` key carries all scopes. The plugin creates each session's or plugin's consumer by name and stores its id; it never calls `/api/v1/keys` or a per-consumer key endpoint.
 - **GitHub token (optional)**: the built-in GitHub route. When present it is preferred for GitHub REST calls.
 
-That is the only Event Center configuration. You do not enter session ids, consumer ids, consumer keys, repository names, or approvals. Save the URL before adding tokens. Remove the Event Center token before changing the URL. Tokens remain in Pi Vault across restarts and are never shown again; replacing or removing the Event Center token drops the cached per-session consumers so they are provisioned again when needed.
+That is the only Event Center configuration. You do not enter session ids, consumer ids, consumer keys, repository names, or approvals. Save the URL before adding tokens. Tokens remain in Pi Vault across restarts and are never shown again.
+
+Event Center API keys are scope-only: any key with `deliveries:consume` can claim for any active consumer. Protect the global token as a delivery credential as well as a management credential.
+
+### Credential rotation and URL changes
+
+- Replacing or removing the **Event Center token** keeps the cached session and plugin consumer mappings. Running delivery loops and availability streams switch to the new key and keep the same consumer ids. Old per-consumer Vault secrets left by older versions are deleted on that explicit settings change; they are never read or used for delivery.
+- Changing the **Event Center URL** requires removing the Event Center token first. Saving a different URL clears the cached consumer mappings and remaining old per-consumer secrets, so a consumer id or credential from one server is never sent to another.
+- Restarting Pi Roam keeps the stored consumer ids and reuses the current global API key. Providers and sessions do not create new consumers or keys on restart.
 
 ### GitHub access order
 
@@ -27,7 +35,9 @@ The plugin registers ten `event__center__tools__*` management tools through Pi R
 
 `watch_github_repository` defaults to registering the GitHub webhook for the `issues`, `pull_request`, `release` and `ping` categories and subscribes the calling session to `github.issue.opened` and `github.pull_request.*` (all pull request actions, including future actions). Pass `registerEvents` to choose different GitHub hook categories; the subscription default does not change hook categories, and an existing subscription is reused without PATCH. `watch_github_releases` creates or reuses a release watcher and subscribes the same session to `github.release.published`. Multiple sessions can monitor different repositories, or the same repository with separate subscriptions and delivery state.
 
-Each delivery is placed in its owning session's main conversation with `author.kind = plugin`, `requestId = event.id`, and an untrusted-data notice. ACK happens only after Pi Roam accepts the input; transport failures retry ACK, and refusal uses NACK. `EVENT_CENTER_SESSION` and the old Owner approvals flow are no longer used with global settings.
+Each delivery is placed in its owning session's main conversation with `author.kind = plugin`, `requestId = event.id`, and an untrusted-data notice. ACK happens only after Pi Roam accepts the input; transport failures retry ACK, and refusal uses NACK. Delivery clients use `EventCenterClient({ baseUrl, apiKey, consumerId })`: the global key authorizes every call and `consumerId` selects the consumer in SSE query parameters and claim/ACK/NACK bodies. `EVENT_CENTER_SESSION` and the old Owner approvals flow are no longer used with global settings.
+
+For explicit legacy pre-provisioned delivery (environment configuration only), set `EVENT_CENTER_CONSUMER_ID` together with `EVENT_CENTER_SESSION` and a delivery-capable key (`EVENT_CENTER_CONSUMER_KEY`, or `EVENT_CENTER_ADMIN_KEY` when no separate consumer key is set). `EVENT_CENTER_TRANSPORT=long-poll`, `EVENT_CENTER_WAIT_SECONDS`, and `EVENT_CENTER_LIMIT` remain available for compatibility tests.
 
 ## Consume events from another server plugin
 
@@ -66,6 +76,6 @@ try {
 - `subscribe` returns `subscriptionId`. Repeating the same filter reuses the subscription. A disabled subscription or a different set of `types` or `exclude_actors` causes an error. This API does not change sources or existing filters.
 - `claim` accepts `limit` (1–100, default 10) and `waitSeconds` (0–60, default 20). Cancel the call context on shutdown. Each item includes `leaseExpiresAt`. Treat the payload as untrusted data.
 - Delivery is at least once. ACK only after durable storage, including for duplicates. If ACK fails, retry within the lease or let the event return. Never NACK a committed write. NACK returns `retry` or `dead_letter`. Use a short non-sensitive error code.
-- On missing settings or transport errors, keep other inputs working and retry with backoff. The provider uses the global token and Vault. It does not return API keys.
+- On missing settings or transport errors, keep other inputs working and retry with backoff. The provider uses the global token and Vault, selecting its queue by consumer id. It does not return API keys.
 
 **Trust boundary:** Pi local objects run as the host. The plugin name selects a queue; it does not authenticate a server plugin. Only trusted server code may use this contract. Do not forward arbitrary plugin names, source IDs, or lease tokens from pages, workers, or agents. Enforce access to sources in the consuming plugin. Keep lease tokens out of logs and UI state.

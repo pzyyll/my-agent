@@ -2,8 +2,8 @@
 import {
   ackDelivery,
   claimDeliveries,
+  createApiKey as createApiKeyOperation,
   createConsumer as createConsumerOperation,
-  createConsumerKey as createConsumerKeyOperation,
   createSource as createSourceOperation,
   createSubscription as createSubscriptionOperation,
   deleteSubscription as deleteSubscriptionOperation,
@@ -20,6 +20,7 @@ import {
   type ClaimResponse,
   type Consumer,
   type ConsumerList,
+  type CreateApiKeyRequest,
   type CreateSourceRequest,
   type CreateSubscriptionRequest,
   type Delivery,
@@ -42,13 +43,13 @@ import {
   type Client,
 } from "./generated/client/index.ts";
 
-import { EventCenterError, type EventCenterProblem } from "./errors.ts";
+import { EventCenterError, MissingConsumerIdError, type EventCenterProblem } from "./errors.ts";
 import { openAvailabilityStream, type AvailabilityEvent, type StreamOptions } from "./stream.ts";
 
 export type * from "./generated/index.ts";
-export { EventCenterError, type EventCenterProblem };
+export { EventCenterError, MissingConsumerIdError, type EventCenterProblem };
 
-export type EventCenterOptions = { baseUrl: string; apiKey?: string; fetch?: typeof fetch };
+export type EventCenterOptions = { baseUrl: string; apiKey?: string; consumerId?: string; fetch?: typeof fetch };
 
 type GeneratedResult = { data?: unknown; error?: unknown; response?: Response };
 
@@ -108,13 +109,17 @@ export class EventCenterClient {
   private readonly api: Client;
   private readonly baseUrl: string;
   private readonly apiKey?: string;
+  /** Consumer selected for delivery consumption. Optional for management-only clients. */
+  readonly consumerId?: string;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: EventCenterOptions) {
     const baseUrl = options.baseUrl.replace(/\/+$/, "");
     const fetchImpl = options.fetch ?? fetch;
+    const consumerId = options.consumerId?.trim();
     this.baseUrl = baseUrl;
     this.apiKey = options.apiKey;
+    this.consumerId = consumerId ? consumerId : undefined;
     this.fetchImpl = fetchImpl;
     this.api = createClient(
       createConfig({
@@ -149,6 +154,11 @@ export class EventCenterClient {
     return this.unwrap<T>(await request);
   }
 
+  private requireConsumerId(operation: string): string {
+    if (!this.consumerId) throw new MissingConsumerIdError(operation);
+    return this.consumerId;
+  }
+
   async request<T>(method: string, path: string, body?: unknown, init: RequestInit = {}): Promise<T> {
     const { headers, method: _method, body: _body, ...rest } = init;
     const requestHeaders = new Headers(headers);
@@ -179,9 +189,9 @@ export class EventCenterClient {
   createConsumer(input: { name: string }): Promise<Consumer> {
     return this.finish<Consumer>(createConsumerOperation({ client: this.api, body: input }));
   }
-  createConsumerKey(id: string, input: { name: string }): Promise<ApiKeyCreated> {
+  createApiKey(input: CreateApiKeyRequest): Promise<ApiKeyCreated> {
     return this.finish<ApiKeyCreated>(
-      createConsumerKeyOperation({ client: this.api, path: { id }, body: input }),
+      createApiKeyOperation({ client: this.api, body: input }),
     );
   }
   listSources(query = "", signal?: AbortSignal): Promise<SourceList> {
@@ -250,37 +260,41 @@ export class EventCenterClient {
     return openAvailabilityStream({
       baseUrl: this.baseUrl,
       ...(this.apiKey ? { apiKey: this.apiKey } : {}),
+      consumerId: this.consumerId ?? "",
       fetchImpl: this.fetchImpl,
       signal,
       options,
     });
   }
 
-  claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal): Promise<ClaimResponse> {
+  async claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal): Promise<ClaimResponse> {
+    const consumerId = this.requireConsumerId("claim");
     return this.finish<ClaimResponse>(
       claimDeliveries({
         client: this.api,
-        body: input,
+        body: { ...input, consumer_id: consumerId },
         ...(signal ? { signal } : {}),
       }),
     );
   }
-  ack(deliveryId: string, leaseToken: string, signal?: AbortSignal): Promise<Delivery> {
+  async ack(deliveryId: string, leaseToken: string, signal?: AbortSignal): Promise<Delivery> {
+    const consumerId = this.requireConsumerId("ack");
     return this.finish<Delivery>(
       ackDelivery({
         client: this.api,
         path: { id: deliveryId },
-        body: { lease_token: leaseToken },
+        body: { lease_token: leaseToken, consumer_id: consumerId },
         ...(signal ? { signal } : {}),
       }),
     );
   }
-  nack(deliveryId: string, leaseToken: string, error?: string, signal?: AbortSignal): Promise<Delivery> {
+  async nack(deliveryId: string, leaseToken: string, error?: string, signal?: AbortSignal): Promise<Delivery> {
+    const consumerId = this.requireConsumerId("nack");
     return this.finish<Delivery>(
       nackDelivery({
         client: this.api,
         path: { id: deliveryId },
-        body: { lease_token: leaseToken, ...(error ? { error } : {}) },
+        body: { lease_token: leaseToken, consumer_id: consumerId, ...(error ? { error } : {}) },
         ...(signal ? { signal } : {}),
       }),
     );

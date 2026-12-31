@@ -261,11 +261,11 @@ func TestGitHubFilterPreview(t *testing.T) {
 			map[string]any{"actor": "alice"}).String()
 	}
 
-	subscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-subscription-manager", []string{"subscriptions:read", "subscriptions:write"}, nil)
+	subscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-subscription-manager", []string{"subscriptions:read", "subscriptions:write"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	nonSubscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-no-subscription-scope", []string{"events:read", "sources:read", "deliveries:consume"}, nil)
+	nonSubscriptionKey, _, err := auth.CreateKey(ctx, store.New(inst.Pool()), "preview-no-subscription-scope", []string{"events:read", "sources:read", "deliveries:consume"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,8 +448,8 @@ func TestGitHubFilterPreview(t *testing.T) {
 	}
 
 	// Preview matches agree with deliveries actually claimed by each consumer.
-	legacyClaimed := ghClaimedEventIDs(ghClaim(t, base, legacyKey))
-	currentClaimed := ghClaimedEventIDs(ghClaim(t, base, currentKey))
+	legacyClaimed := ghClaimedEventIDs(ghClaim(t, base, legacyConsumer.String(), legacyKey))
+	currentClaimed := ghClaimedEventIDs(ghClaim(t, base, currentConsumer, currentKey))
 	if !maps.Equal(legacyClaimed, ghPreviewMatchedIDs(gotLegacyStored)) {
 		t.Fatalf("legacy claim = %v, preview matched = %v", legacyClaimed, ghPreviewMatchedIDs(gotLegacyStored))
 	}

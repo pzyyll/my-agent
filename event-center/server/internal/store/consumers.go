@@ -102,7 +102,7 @@ func (s *Store) PatchConsumer(ctx context.Context, id uuid.UUID, name, status *s
 	return c, err
 }
 
-// DeleteConsumer removes a consumer (subscriptions, deliveries and API keys cascade).
+// DeleteConsumer removes a consumer (subscriptions and deliveries cascade).
 func (s *Store) DeleteConsumer(ctx context.Context, id uuid.UUID) error {
 	rows, err := s.queries.DeleteConsumer(ctx, id)
 	if err != nil {

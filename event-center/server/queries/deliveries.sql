@@ -108,13 +108,12 @@ SELECT
 -- name: NotifyDeliveryContention :exec
 SELECT pg_notify('delivery_contention', sqlc.arg('consumer_id')::text);
 
--- name: IsConsumerKeyActive :one
+-- name: CanStreamDeliveries :one
 SELECT EXISTS (
     SELECT 1
     FROM api_keys k
-    JOIN consumers c ON c.id = k.consumer_id
+    JOIN consumers c ON c.id = sqlc.arg('consumer_id')
     WHERE k.id = sqlc.arg('key_id')
-      AND k.consumer_id = sqlc.arg('consumer_id')
       AND k.revoked_at IS NULL
       AND 'deliveries:consume' = ANY(k.scopes)
       AND c.status = 'active'

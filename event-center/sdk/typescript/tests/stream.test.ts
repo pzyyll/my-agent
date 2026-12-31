@@ -2,26 +2,40 @@ import { describe, expect, test } from "bun:test";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { EventCenterClient, EventConsumer } from "../src/index.ts";
 
+type ClaimBody = { consumer_id?: string; limit?: number; wait_seconds?: number };
+type AckBody = { consumer_id?: string; lease_token?: string };
+type NackBody = { consumer_id?: string; lease_token?: string; error?: string };
+
 type MockSSEHandler = {
   url: string;
-  claims: Array<{ limit?: number; wait_seconds?: number }>;
+  claims: ClaimBody[];
   streamRequests: number;
+  streamConsumerIds: string[];
   acks: string[];
+  ackBodies: Array<{ id: string; body: AckBody }>;
   nacks: string[];
+  nackBodies: Array<{ id: string; body: NackBody }>;
   send: (chunk: string | Uint8Array) => void;
   closeStream: () => void;
   close: () => Promise<void>;
   setOnStream: (fn: (req: IncomingMessage, res: ServerResponse) => void) => void;
-  setOnClaim: (fn: (body: { limit?: number; wait_seconds?: number }, req: IncomingMessage, res: ServerResponse) => void) => void;
+  setOnClaim: (fn: (body: ClaimBody, req: IncomingMessage, res: ServerResponse) => void) => void;
 };
 
 async function startMockServer(): Promise<MockSSEHandler> {
-  const claims: Array<{ limit?: number; wait_seconds?: number }> = [];
+  const claims: ClaimBody[] = [];
+  const streamConsumerIds: string[] = [];
   const acks: string[] = [];
+  const ackBodies: Array<{ id: string; body: AckBody }> = [];
   const nacks: string[] = [];
+  const nackBodies: Array<{ id: string; body: NackBody }> = [];
   const activeRes = new Set<ServerResponse>();
   let streamRequests = 0;
 
+  const missingConsumer = (res: ServerResponse) => {
+    res.writeHead(400, { "Content-Type": "application/problem+json" });
+    res.end(JSON.stringify({ status: 400, detail: "consumer_id is required" }));
+  };
   let onStream: (req: IncomingMessage, res: ServerResponse) => void = (_req, res) => {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -30,7 +44,7 @@ async function startMockServer(): Promise<MockSSEHandler> {
     res.write(": connected\n\n");
   };
 
-  let onClaim: (body: { limit?: number; wait_seconds?: number }, req: IncomingMessage, res: ServerResponse) => void = (_body, _req, res) => {
+  let onClaim: (body: ClaimBody, req: IncomingMessage, res: ServerResponse) => void = (_body, _req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ items: [] }));
   };
@@ -39,6 +53,12 @@ async function startMockServer(): Promise<MockSSEHandler> {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (req.method === "GET" && url.pathname === "/api/v1/deliveries/stream") {
       streamRequests++;
+      const consumerId = url.searchParams.get("consumer_id") ?? "";
+      streamConsumerIds.push(consumerId);
+      if (!consumerId) {
+        missingConsumer(res);
+        return;
+      }
       activeRes.add(res);
       res.on("close", () => activeRes.delete(res));
       onStream(req, res);
@@ -51,19 +71,35 @@ async function startMockServer(): Promise<MockSSEHandler> {
       const body = raw ? JSON.parse(raw) : {};
       if (req.method === "POST" && url.pathname === "/api/v1/deliveries/claim") {
         claims.push(body);
+        if (typeof body.consumer_id !== "string" || !body.consumer_id) {
+          missingConsumer(res);
+          return;
+        }
         onClaim(body, req, res);
         return;
       }
       if (req.method === "POST" && url.pathname.endsWith("/ack")) {
-        acks.push(url.pathname.split("/")[4]!);
+        const id = url.pathname.split("/")[4]!;
+        ackBodies.push({ id, body });
+        if (typeof body.consumer_id !== "string" || !body.consumer_id) {
+          missingConsumer(res);
+          return;
+        }
+        acks.push(id);
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ id: acks.at(-1), status: "acknowledged" }));
+        res.end(JSON.stringify({ id, status: "acknowledged" }));
         return;
       }
       if (req.method === "POST" && url.pathname.endsWith("/nack")) {
-        nacks.push(url.pathname.split("/")[4]!);
+        const id = url.pathname.split("/")[4]!;
+        nackBodies.push({ id, body });
+        if (typeof body.consumer_id !== "string" || !body.consumer_id) {
+          missingConsumer(res);
+          return;
+        }
+        nacks.push(id);
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ id: nacks.at(-1), status: "retry" }));
+        res.end(JSON.stringify({ id, status: "retry" }));
         return;
       }
       res.writeHead(404, { "Content-Type": "application/problem+json" });
@@ -81,8 +117,11 @@ async function startMockServer(): Promise<MockSSEHandler> {
     get streamRequests() {
       return streamRequests;
     },
+    streamConsumerIds,
     acks,
+    ackBodies,
     nacks,
+    nackBodies,
     send(chunk) {
       for (const r of activeRes) r.write(chunk);
     },
@@ -138,7 +177,7 @@ describe("Event Center SDK SSE stream", () => {
     const srv = await startMockServer();
     const ac = new AbortController();
     try {
-      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
       const consumer = new EventConsumer({
         client,
         onEvent: async () => {},
@@ -150,6 +189,8 @@ describe("Event Center SDK SSE stream", () => {
       srv.send(": ping\n\n");
       await delay(120);
       expect(srv.streamRequests).toBeGreaterThanOrEqual(1);
+      expect(srv.streamConsumerIds.length).toBeGreaterThanOrEqual(1);
+      expect(srv.streamConsumerIds.every((id) => id === "cons-1")).toBe(true);
       expect(srv.claims.length).toBe(0);
       ac.abort();
       await runP;
@@ -163,7 +204,7 @@ describe("Event Center SDK SSE stream", () => {
     const srv = await startMockServer();
     const ac = new AbortController();
     try {
-      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
       const received: Array<{ event: string; data: string }> = [];
       const watch = (client as unknown as {
         watchAvailability: (signal: AbortSignal, opts?: { maxFrameBytes?: number }) => AsyncIterable<{ event: string; data: string }>;
@@ -233,7 +274,7 @@ describe("Event Center SDK SSE stream", () => {
       res.end(JSON.stringify({ items }));
     });
     try {
-      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
       const consumer = new EventConsumer({
         client,
         limit: 2,
@@ -250,7 +291,9 @@ describe("Event Center SDK SSE stream", () => {
       await delay(250);
       expect(seen).toEqual(["d1", "d2", "d3", "d4", "d5", "d6"]);
       expect(srv.acks).toEqual(["d1", "d2", "d3", "d4", "d5", "d6"]);
+      expect(srv.ackBodies).toEqual(["d1", "d2", "d3", "d4", "d5", "d6"].map((id) => ({ id, body: { lease_token: `tok-${id}`, consumer_id: "cons-1" } })));
       expect(srv.claims.length).toBe(4);
+      expect(srv.claims.every((body) => body.consumer_id === "cons-1")).toBe(true);
       ac.abort();
       await runP;
     } finally {
@@ -277,7 +320,7 @@ describe("Event Center SDK SSE stream", () => {
     // 1. Transient claim failure retains wake and retries.
     const ac1 = new AbortController();
     try {
-      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" });
+      const client = new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" });
       const consumer = new EventConsumer({
         client,
         signal: ac1.signal,
@@ -290,6 +333,7 @@ describe("Event Center SDK SSE stream", () => {
       await delay(220);
       expect(seen).toEqual(["rec-1"]);
       expect(srv.claims.length).toBe(2);
+      expect(srv.claims.every((body) => body.consumer_id === "cons-1")).toBe(true);
       ac1.abort();
       await p1;
     } finally {
@@ -312,7 +356,7 @@ describe("Event Center SDK SSE stream", () => {
     });
     const ac2 = new AbortController();
     const c2 = new EventConsumer({
-      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" }),
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" }),
       signal: ac2.signal,
       backoffBaseMs: 20,
       onEvent: async () => {},
@@ -332,7 +376,7 @@ describe("Event Center SDK SSE stream", () => {
     });
     const errs401: unknown[] = [];
     const c3 = new EventConsumer({
-      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_bad" }),
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_bad", consumerId: "cons-1" }),
       onError: (e) => errs401.push(e),
       onEvent: async () => {},
     });
@@ -348,7 +392,7 @@ describe("Event Center SDK SSE stream", () => {
     });
     const errs404: unknown[] = [];
     const c4 = new EventConsumer({
-      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" }),
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" }),
       onError: (e) => errs404.push(e),
       onEvent: async () => {},
     });
@@ -360,7 +404,7 @@ describe("Event Center SDK SSE stream", () => {
     const ac5 = new AbortController();
     const claimsBeforeLP = srv.claims.length;
     const c5 = new EventConsumer({
-      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test" }),
+      client: new EventCenterClient({ baseUrl: srv.url, apiKey: "ec_test", consumerId: "cons-1" }),
       transport: "long-poll",
       waitSeconds: 0,
       backoffBaseMs: 30,
@@ -382,6 +426,8 @@ describe("Event Center SDK SSE stream", () => {
     let nackRequested = false;
     let ackClosed = false;
     let nackClosed = false;
+    let ackBody: any;
+    let nackBody: any;
     let mode: "ack" | "nack" = "ack";
     let claimServed = false;
     const server = createServer((req, res) => {
@@ -393,8 +439,11 @@ describe("Event Center SDK SSE stream", () => {
         res.on("close", () => hangResponses.delete(res));
         return;
       }
-      req.resume();
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(Buffer.from(c)));
       req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        const body = raw ? JSON.parse(raw) : {};
         if (req.method === "POST" && url.pathname === "/api/v1/deliveries/claim") {
           res.writeHead(200, { "Content-Type": "application/json" });
           if (!claimServed) {
@@ -406,12 +455,14 @@ describe("Event Center SDK SSE stream", () => {
           return;
         }
         if (req.method === "POST" && url.pathname.endsWith("/ack")) {
+          ackBody = body;
           ackRequested = true;
           hangResponses.add(res);
           res.on("close", () => { ackClosed = true; hangResponses.delete(res); });
           return;
         }
         if (req.method === "POST" && url.pathname.endsWith("/nack")) {
+          nackBody = body;
           nackRequested = true;
           hangResponses.add(res);
           res.on("close", () => { nackClosed = true; hangResponses.delete(res); });
@@ -428,7 +479,7 @@ describe("Event Center SDK SSE stream", () => {
       // 1. Hanging ACK aborts promptly when consumer signal aborts.
       const acAck = new AbortController();
       const ackConsumer = new EventConsumer({
-        client: new EventCenterClient({ baseUrl, apiKey: "ec_test" }),
+        client: new EventCenterClient({ baseUrl, apiKey: "ec_test", consumerId: "cons-1" }),
         signal: acAck.signal,
         backoffBaseMs: 20,
         onEvent: async () => {},
@@ -436,6 +487,7 @@ describe("Event Center SDK SSE stream", () => {
       const ackRun = ackConsumer.run();
       for (let i = 0; i < 40 && !ackRequested; i++) await delay(20);
       expect(ackRequested).toBe(true);
+      expect(ackBody).toEqual({ lease_token: "tok-hang-ack", consumer_id: "cons-1" });
       const t0 = Date.now();
       acAck.abort();
       const ackDone = await Promise.race([
@@ -452,7 +504,7 @@ describe("Event Center SDK SSE stream", () => {
       claimServed = false;
       const acNack = new AbortController();
       const nackConsumer = new EventConsumer({
-        client: new EventCenterClient({ baseUrl, apiKey: "ec_test" }),
+        client: new EventCenterClient({ baseUrl, apiKey: "ec_test", consumerId: "cons-1" }),
         signal: acNack.signal,
         backoffBaseMs: 20,
         onEvent: async () => { throw new Error("refused"); },
@@ -460,6 +512,7 @@ describe("Event Center SDK SSE stream", () => {
       const nackRun = nackConsumer.run();
       for (let i = 0; i < 40 && !nackRequested; i++) await delay(20);
       expect(nackRequested).toBe(true);
+      expect(nackBody).toEqual({ lease_token: "tok-hang-nack", consumer_id: "cons-1", error: "refused" });
       const t1 = Date.now();
       acNack.abort();
       const nackDone = await Promise.race([

@@ -79,7 +79,6 @@ type ApiKey struct {
 	Prefix     string
 	KeyHash    string
 	Scopes     []string
-	ConsumerID *uuid.UUID
 	RevokedAt  *time.Time
 	CreatedAt  time.Time
 	LastUsedAt *time.Time

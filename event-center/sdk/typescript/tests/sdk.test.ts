@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EventCenterClient, EventCenterError } from "../src/client.ts";
+import { EventCenterClient, EventCenterError, MissingConsumerIdError } from "../src/client.ts";
 import { EventConsumer, type ClaimedDelivery } from "../src/consumer.ts";
 import { createPiRoamAdapter, formatEventInput } from "../src/pi-roam-adapter.ts";
 import { createAgentTools, createGitHubRegistrar } from "../src/agent-tools.ts";
@@ -18,6 +18,84 @@ describe("Event Center SDK", () => {
     await expect(client.getSource("x")).rejects.toBeInstanceOf(EventCenterError);
     expect(calls[0].url).toBe("https://ec.test/api/v1/sources/x");
     expect(calls[0].init.headers.Authorization).toBe("Bearer tok");
+  });
+
+  test("createApiKey posts name and scopes to /api/v1/keys without a consumerId", async () => {
+    const calls: Array<{ method: string; url: string; body: unknown; auth: string | undefined }> = [];
+    const created = { id: "key-1", name: "manager", prefix: "ec_abc", key: "ec_secret", scopes: ["keys:manage", "consumers:read"] };
+    const client = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: (async (url: any, init: any) => {
+      calls.push({ method: init.method, url: String(url), body: init.body ? JSON.parse(init.body) : undefined, auth: init.headers.Authorization });
+      return Response.json(created, { status: 201 });
+    }) as any });
+    const result = await client.createApiKey({ name: "manager", scopes: ["keys:manage", "consumers:read"] });
+    expect(result).toEqual(created);
+    expect(calls).toEqual([{ method: "POST", url: "https://ec.test/api/v1/keys", body: { name: "manager", scopes: ["keys:manage", "consumers:read"] }, auth: "Bearer tok" }]);
+  });
+
+  test("consumption requires consumerId and sends it on claim, ack and nack", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const fetchMock = (async (url: any, init: any) => {
+      calls.push({ url: String(url), body: init.body ? JSON.parse(init.body) : undefined });
+      if (String(url).endsWith("/claim")) return Response.json({ items: [] });
+      return Response.json({ id: "d-1", status: "acknowledged" });
+    }) as any;
+
+    const management = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: fetchMock });
+    await expect(management.claim({ limit: 1, wait_seconds: 0 })).rejects.toBeInstanceOf(MissingConsumerIdError);
+    await expect(management.ack("d-1", "lease-1")).rejects.toBeInstanceOf(MissingConsumerIdError);
+    await expect(management.nack("d-1", "lease-1", "boom")).rejects.toBeInstanceOf(MissingConsumerIdError);
+    expect(calls).toEqual([]);
+
+    const client = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", consumerId: "cons-7", fetch: fetchMock });
+    await client.claim({ limit: 3, wait_seconds: 0 });
+    await client.ack("d-1", "lease-1");
+    await client.nack("d-1", "lease-1", "boom");
+    await client.nack("d-1", "lease-1");
+    expect(calls).toEqual([
+      { url: "https://ec.test/api/v1/deliveries/claim", body: { limit: 3, wait_seconds: 0, consumer_id: "cons-7" } },
+      { url: "https://ec.test/api/v1/deliveries/d-1/ack", body: { lease_token: "lease-1", consumer_id: "cons-7" } },
+      { url: "https://ec.test/api/v1/deliveries/d-1/nack", body: { lease_token: "lease-1", error: "boom", consumer_id: "cons-7" } },
+      { url: "https://ec.test/api/v1/deliveries/d-1/nack", body: { lease_token: "lease-1", consumer_id: "cons-7" } },
+    ]);
+  });
+
+  test("watchAvailability requires consumerId and puts it in the SSE query", async () => {
+    const urls: string[] = [];
+    const fetchMock = (async (url: any) => {
+      urls.push(String(url));
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }) as any;
+    const drain = async (iterable: AsyncIterable<unknown>) => { for await (const _ of iterable) { /* drain */ } };
+
+    const management = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: fetchMock });
+    await expect(drain(management.watchAvailability(new AbortController().signal))).rejects.toBeInstanceOf(MissingConsumerIdError);
+    expect(urls).toEqual([]);
+
+    const client = new EventCenterClient({ baseUrl: "https://ec.test/", apiKey: "tok", consumerId: "cons-7", fetch: fetchMock });
+    await drain(client.watchAvailability(new AbortController().signal));
+    expect(urls).toEqual(["https://ec.test/api/v1/deliveries/stream?consumer_id=cons-7"]);
+  });
+
+  test("EventConsumer stops with a clear error when the client has no consumerId", async () => {
+    let fetches = 0;
+    const client = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: (async () => {
+      fetches++;
+      throw new Error("must not fetch");
+    }) as any });
+    const sseErrors: unknown[] = [];
+    const sse = new EventConsumer({ client, onEvent: async () => {}, onError: (error) => sseErrors.push(error), sleep: async () => {} });
+    await sse.run();
+    expect(sseErrors).toHaveLength(1);
+    expect(sseErrors[0]).toBeInstanceOf(MissingConsumerIdError);
+    const longPollErrors: unknown[] = [];
+    const longPoll = new EventConsumer({ client, transport: "long-poll", waitSeconds: 0, onEvent: async () => {}, onError: (error) => longPollErrors.push(error), sleep: async () => {} });
+    await longPoll.run();
+    expect(longPollErrors).toHaveLength(1);
+    expect(longPollErrors[0]).toBeInstanceOf(MissingConsumerIdError);
+    expect(fetches).toBe(0);
   });
 
   test("consumer ACKs only accepted events and NACKs refused ones", async () => {

@@ -14,26 +14,24 @@ import (
 
 // APIKey is a stored API key (only its hash is kept).
 type APIKey struct {
-	ID         uuid.UUID
-	Name       string
-	Prefix     string
-	KeyHash    string
-	Scopes     []string
-	ConsumerID *uuid.UUID
-	RevokedAt  *time.Time
-	CreatedAt  time.Time
+	ID        uuid.UUID
+	Name      string
+	Prefix    string
+	KeyHash   string
+	Scopes    []string
+	RevokedAt *time.Time
+	CreatedAt time.Time
 }
 
 // CreateAPIKey inserts an API key.
-func (s *Store) CreateAPIKey(ctx context.Context, name, prefix, hash string, scopes []string, consumerID *uuid.UUID) (APIKey, error) {
-	key := APIKey{ID: uuid.New(), Name: name, Prefix: prefix, KeyHash: hash, Scopes: scopes, ConsumerID: consumerID}
+func (s *Store) CreateAPIKey(ctx context.Context, name, prefix, hash string, scopes []string) (APIKey, error) {
+	key := APIKey{ID: uuid.New(), Name: name, Prefix: prefix, KeyHash: hash, Scopes: scopes}
 	createdAt, err := s.queries.CreateAPIKey(ctx, generated.CreateAPIKeyParams{
-		ID:         key.ID,
-		Name:       key.Name,
-		Prefix:     key.Prefix,
-		KeyHash:    key.KeyHash,
-		Scopes:     key.Scopes,
-		ConsumerID: key.ConsumerID,
+		ID:      key.ID,
+		Name:    key.Name,
+		Prefix:  key.Prefix,
+		KeyHash: key.KeyHash,
+		Scopes:  key.Scopes,
 	})
 	if err != nil {
 		return APIKey{}, err
@@ -52,14 +50,13 @@ func (s *Store) FindAPIKeyByHash(ctx context.Context, hash string) (APIKey, erro
 		return APIKey{}, err
 	}
 	return APIKey{
-		ID:         row.ID,
-		Name:       row.Name,
-		Prefix:     row.Prefix,
-		KeyHash:    row.KeyHash,
-		Scopes:     row.Scopes,
-		ConsumerID: row.ConsumerID,
-		RevokedAt:  row.RevokedAt,
-		CreatedAt:  row.CreatedAt,
+		ID:        row.ID,
+		Name:      row.Name,
+		Prefix:    row.Prefix,
+		KeyHash:   row.KeyHash,
+		Scopes:    row.Scopes,
+		RevokedAt: row.RevokedAt,
+		CreatedAt: row.CreatedAt,
 	}, nil
 }
 

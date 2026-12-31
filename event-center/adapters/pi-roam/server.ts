@@ -1,5 +1,7 @@
-// Event Center on the Pi Roam server: one global token, one auto-provisioned Event Center consumer per Pi session, and
-// an SSE-driven delivery loop (with explicit EVENT_CENTER_TRANSPORT=long-poll compatibility) back to the session.
+// Event Center on the Pi Roam server: one global API key (management scopes plus deliveries:consume), one
+// auto-provisioned Event Center consumer per Pi session or server plugin, and an SSE-driven delivery loop (with
+// explicit EVENT_CENTER_TRANSPORT=long-poll compatibility) back to the session. Every delivery client passes the
+// consumer id and reuses the global key; no per-consumer key is created.
 import { type Admit, type Admission, allow, contribute, defineFacet, deny, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
@@ -27,9 +29,10 @@ const AUTHOR = { kind: "plugin" as const, plugin: eventCenterPlugin.name, name: 
 
 function legacyDelivery(): Target | undefined {
   const url = process.env.EVENT_CENTER_URL?.trim();
-  const apiKey = process.env.EVENT_CENTER_CONSUMER_KEY?.trim();
+  const apiKey = process.env.EVENT_CENTER_CONSUMER_KEY?.trim() || process.env.EVENT_CENTER_ADMIN_KEY?.trim();
   const session = process.env.EVENT_CENTER_SESSION?.trim();
-  if (!url || !apiKey || !session) return undefined;
+  const consumerId = process.env.EVENT_CENTER_CONSUMER_ID?.trim();
+  if (!url || !apiKey || !session || !consumerId) return undefined;
   const num = (key: string, fallback: number, min: number, max: number) => {
     const n = Number(process.env[key]);
     return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
@@ -42,7 +45,7 @@ function legacyDelivery(): Target | undefined {
     waitSeconds: num("EVENT_CENTER_WAIT_SECONDS", 20, 0, 60),
     limit: num("EVENT_CENTER_LIMIT", 10, 1, 100),
     transport,
-    consumerId: "legacy",
+    consumerId,
   };
 }
 
@@ -101,30 +104,37 @@ export default defineFacet((host) => {
   host.serve(EventCenterAdmin, (_params, principal, _admitted) => {
     if (principal.kind !== "worker") throw new Error("event-center: management tools are only available to a session worker");
     const session = principal.session as unknown as string;
-    const tools = async (ctx: Parameters<typeof settings.ensureConsumer>[0], github = false) => {
+    const sessionTools = async (ctx: Parameters<typeof settings.ensureConsumer>[0], github = false) => {
       const consumer = await settings.ensureConsumer(ctx, session);
       const config = await settings.connection(ctx, github ? ["token", "github"] : ["token"]);
       if (!config.baseUrl || !config.admin) throw new Error("event-center: configure the Event Center URL and token in global settings first");
-      return createAgentTools({
+      const tools = createAgentTools({
         client: new EventCenterClient({ baseUrl: config.baseUrl, apiKey: config.admin }),
         registerGitHubWebhook: github ? githubRegistrar({ github: config.github, githubUrl: config.githubUrl }) : undefined,
         consumerId: consumer.consumerId,
       });
+      return { tools, consumerId: consumer.consumerId };
     };
     return {
-      listSources: async ({ query }: { query?: string }, ctx) => (await tools(ctx)).events_list_sources(query ?? ""),
-      watchGithubRepository: async (args, ctx) => (await tools(ctx, true)).events_watch_github_repository({ ...args, register: args.register ?? true }),
-      watchGithubReleases: async (args, ctx) => (await tools(ctx)).events_watch_github_releases(args),
-      createWebhook: async (args, ctx) => (await tools(ctx)).events_create_webhook(args),
-      listSubscriptions: async ({ query }: { query?: string }, ctx) => (await tools(ctx)).events_list_subscriptions(query ?? ""),
-      subscribe: async ({ source_id, filter }, ctx) => {
-        const consumer = await settings.ensureConsumer(ctx, session);
-        return (await tools(ctx)).events_subscribe({ consumer_id: consumer.consumerId, source_id, ...(filter === undefined ? {} : { filter }) });
+      listSources: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? ""),
+      watchGithubRepository: async (args, ctx) => {
+        const { tools, consumerId } = await sessionTools(ctx, true);
+        return tools.events_watch_github_repository({ ...args, consumer_id: consumerId, register: args.register ?? true });
       },
-      unsubscribe: async ({ subscription_id }, ctx) => (await tools(ctx)).events_unsubscribe(subscription_id),
-      pause: async ({ source_id }, ctx) => (await tools(ctx)).events_pause(source_id),
-      resume: async ({ source_id }, ctx) => (await tools(ctx)).events_resume(source_id),
-      history: async ({ query }: { query?: string }, ctx) => (await tools(ctx)).events_history(query ?? ""),
+      watchGithubReleases: async (args, ctx) => {
+        const { tools, consumerId } = await sessionTools(ctx);
+        return tools.events_watch_github_releases({ ...args, consumer_id: consumerId });
+      },
+      createWebhook: async (args, ctx) => (await sessionTools(ctx)).tools.events_create_webhook(args),
+      listSubscriptions: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_subscriptions(query ?? ""),
+      subscribe: async ({ source_id, filter }, ctx) => {
+        const { tools, consumerId } = await sessionTools(ctx);
+        return tools.events_subscribe({ consumer_id: consumerId, source_id, ...(filter === undefined ? {} : { filter }) });
+      },
+      unsubscribe: async ({ subscription_id }, ctx) => (await sessionTools(ctx)).tools.events_unsubscribe(subscription_id),
+      pause: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_pause(source_id),
+      resume: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_resume(source_id),
+      history: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_history(query ?? ""),
     };
   }, { admit: admitWorker });
 
@@ -137,7 +147,7 @@ export default defineFacet((host) => {
           const targets: Target[] = [];
           try {
             for (const row of await runtime.value.host.root((root) => settings.listConsumers(root), ctx)) {
-              targets.push({ ...row, apiKey: row.key, waitSeconds: 20, limit: 10, transport: "sse" });
+              targets.push({ ...row, waitSeconds: 20, limit: 10, transport: "sse" });
             }
             const config = await runtime.value.host.root((root) => settings.connection(root, []), ctx);
             if (targets.length === 0 && !config.configured) {
@@ -152,7 +162,7 @@ export default defineFacet((host) => {
             continue;
           }
           const runners = targets.map((cfg) => {
-            const client = new EventCenterClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey });
+            const client = new EventCenterClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, consumerId: cfg.consumerId });
             const consumer = new EventConsumer({
               client,
               limit: cfg.limit,

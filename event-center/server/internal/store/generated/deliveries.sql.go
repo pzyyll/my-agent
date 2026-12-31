@@ -41,6 +41,30 @@ func (q *Queries) AckDelivery(ctx context.Context, id uuid.UUID) (Delivery, erro
 	return i, err
 }
 
+const canStreamDeliveries = `-- name: CanStreamDeliveries :one
+SELECT EXISTS (
+    SELECT 1
+    FROM api_keys k
+    JOIN consumers c ON c.id = $1
+    WHERE k.id = $2
+      AND k.revoked_at IS NULL
+      AND 'deliveries:consume' = ANY(k.scopes)
+      AND c.status = 'active'
+)
+`
+
+type CanStreamDeliveriesParams struct {
+	ConsumerID uuid.UUID
+	KeyID      uuid.UUID
+}
+
+func (q *Queries) CanStreamDeliveries(ctx context.Context, arg CanStreamDeliveriesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canStreamDeliveries, arg.ConsumerID, arg.KeyID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const deadLetterDelivery = `-- name: DeadLetterDelivery :one
 UPDATE deliveries
 SET status = 'dead_letter', lease_token = NULL, lease_expires_at = NULL, last_error = $1, updated_at = now()
@@ -216,31 +240,6 @@ func (q *Queries) InsertDeliveryIfAbsent(ctx context.Context, arg InsertDelivery
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
-}
-
-const isConsumerKeyActive = `-- name: IsConsumerKeyActive :one
-SELECT EXISTS (
-    SELECT 1
-    FROM api_keys k
-    JOIN consumers c ON c.id = k.consumer_id
-    WHERE k.id = $1
-      AND k.consumer_id = $2
-      AND k.revoked_at IS NULL
-      AND 'deliveries:consume' = ANY(k.scopes)
-      AND c.status = 'active'
-)
-`
-
-type IsConsumerKeyActiveParams struct {
-	KeyID      uuid.UUID
-	ConsumerID *uuid.UUID
-}
-
-func (q *Queries) IsConsumerKeyActive(ctx context.Context, arg IsConsumerKeyActiveParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isConsumerKeyActive, arg.KeyID, arg.ConsumerID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const leaseDelivery = `-- name: LeaseDelivery :one
