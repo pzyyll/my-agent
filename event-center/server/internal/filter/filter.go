@@ -1,4 +1,4 @@
-// Package filter evaluates structured subscription filters: type allowlists or grouped rules, actor exclusions and
+// Package filter evaluates structured subscription filters: type allowlists or event rules, actor exclusions and
 // summary conditions.
 package filter
 
@@ -20,9 +20,10 @@ type Filter struct {
 	Rules         []Rule      `json:"rules,omitempty"`
 }
 
-// Rule is one OR group of a grouped subscription filter: any listed type and every listed condition.
+// Rule is one event rule of a subscription filter: one event type and every listed condition. Rules are OR
+// alternatives.
 type Rule struct {
-	Types      []string    `json:"types"`
+	Type       string      `json:"type"`
 	Conditions []Condition `json:"conditions,omitempty"`
 }
 
@@ -48,8 +49,7 @@ const (
 
 const (
 	MaxConditions           = 16
-	MaxRules                = 16
-	MaxRuleTypes            = 64
+	MaxRules                = 64
 	MaxConditionValues      = 32
 	MaxConditionStringRunes = 256
 	maxSafeInteger          = int64(1<<53 - 1)
@@ -57,11 +57,12 @@ const (
 
 var conditionFieldPattern = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 
-// ValidateRaw validates the grouped rules and conditions of a filter JSON document before it is stored. Older
+// ValidateRaw validates the event rules and conditions of a filter JSON document before it is stored. Older
 // filters without rules and conditions stay valid. Missing or empty conditions are valid. Each condition must
 // contain exactly field, operator "in" and 1-32 values; values must be strings of 1-256 characters, booleans or
-// safe integers. A rules filter must contain 1-16 rules, each with 1-64 non-empty types and optional conditions,
-// and cannot be combined with top-level types or conditions even when those arrays are empty.
+// safe integers. A rules filter must contain 1-64 rules, each with one non-empty string type and optional
+// conditions, and cannot be combined with top-level types or conditions even when those arrays are empty. Legacy
+// rules with a types array are rejected.
 func ValidateRaw(raw []byte) error {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
@@ -128,37 +129,25 @@ func validateRule(raw json.RawMessage) error {
 	}
 	for key := range fields {
 		switch key {
-		case "types", "conditions":
+		case "type", "conditions":
 		default:
 			return fmt.Errorf("unexpected rule property %q", key)
 		}
 	}
-	typesRaw, ok := fields["types"]
+	typeRaw, ok := fields["type"]
 	if !ok {
-		return fmt.Errorf("types is required")
+		return fmt.Errorf("type is required")
 	}
-	if !hasJSONPrefix(typesRaw, '[') {
-		return fmt.Errorf("types must be an array")
+	trimmed := bytes.TrimSpace(typeRaw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return fmt.Errorf("type must be a string")
 	}
-	var types []json.RawMessage
-	if err := json.Unmarshal(typesRaw, &types); err != nil {
-		return fmt.Errorf("types must be an array")
+	var value string
+	if err := json.Unmarshal(trimmed, &value); err != nil {
+		return fmt.Errorf("type must be a string")
 	}
-	if len(types) < 1 || len(types) > MaxRuleTypes {
-		return fmt.Errorf("types must contain 1-%d entries", MaxRuleTypes)
-	}
-	for i, item := range types {
-		trimmed := bytes.TrimSpace(item)
-		if len(trimmed) == 0 || trimmed[0] != '"' {
-			return fmt.Errorf("types[%d] must be a string", i)
-		}
-		var value string
-		if err := json.Unmarshal(trimmed, &value); err != nil {
-			return fmt.Errorf("types[%d] must be a string", i)
-		}
-		if value == "" {
-			return fmt.Errorf("types[%d] must not be empty", i)
-		}
+	if value == "" {
+		return fmt.Errorf("type must not be empty")
 	}
 	conditionsRaw, ok := fields["conditions"]
 	if !ok {
@@ -269,11 +258,33 @@ func hasJSONPrefix(raw json.RawMessage, first byte) bool {
 	return len(trimmed) > 0 && trimmed[0] == first
 }
 
-// Parse decodes a stored filter JSON.
+// Parse decodes a stored filter JSON. A filter that declares a rules property always takes the rules path, even
+// when the rules value is empty or malformed, so broken or legacy stored rules never widen to the top-level
+// allowlist.
 func Parse(raw []byte) Filter {
 	var f Filter
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &f)
+	if len(raw) == 0 {
+		return f
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
+		return f
+	}
+	var legacy struct {
+		Types         []string    `json:"types"`
+		ExcludeActors []string    `json:"exclude_actors"`
+		Conditions    []Condition `json:"conditions"`
+	}
+	_ = json.Unmarshal(raw, &legacy)
+	f.Types = legacy.Types
+	f.ExcludeActors = legacy.ExcludeActors
+	f.Conditions = legacy.Conditions
+	if rulesRaw, ok := top["rules"]; ok {
+		f.Rules = []Rule{}
+		var rules []Rule
+		if err := json.Unmarshal(rulesRaw, &rules); err == nil && len(rules) > 0 {
+			f.Rules = rules
+		}
 	}
 	return f
 }
@@ -303,13 +314,16 @@ func (f Filter) EvaluateEvent(eventType, actor string, summary map[string]any) D
 
 var githubTypeSegment = regexp.MustCompile(`^[a-z0-9_]+$`)
 
-// ValidateGitHubFilter validates wildcard patterns for top-level types and every rule's types.
+// ValidateGitHubFilter validates wildcard patterns for top-level types and every rule's type.
 func ValidateGitHubFilter(f Filter) error {
 	if err := ValidateGitHubTypes(f.Types); err != nil {
 		return err
 	}
 	for i, rule := range f.Rules {
-		if err := ValidateGitHubTypes(rule.Types); err != nil {
+		if rule.Type == "" {
+			continue
+		}
+		if err := ValidateGitHubTypes([]string{rule.Type}); err != nil {
 			return fmt.Errorf("rules[%d]: %w", i, err)
 		}
 	}
@@ -350,16 +364,16 @@ func (f Filter) EvaluateGitHub(scopeMode, eventType, actor string, draft bool) D
 // MatchesGitHubEvent evaluates a subscription on a GitHub webhook source against its saved summary. Current scope
 // supports exact types, "*" and github.<event>.* terminal action wildcards. Legacy scopes keep the old exact filter
 // semantics, intersect it with the receiver eligibility of that deployed version, and exclude draft-flagged release
-// events. Grouped rules OR their groups; each group requires any listed type and all its conditions. Actor
-// exclusions run after the type check and before conditions.
+// events. Event rules are OR alternatives; each rule requires its type and all its conditions. Actor exclusions
+// run after the type check and before conditions.
 func (f Filter) MatchesGitHubEvent(scopeMode, eventType, actor string, draft bool, summary map[string]any) bool {
 	return f.EvaluateGitHubEvent(scopeMode, eventType, actor, draft, summary).Matched
 }
 
 // EvaluateGitHubEvent returns the dispatch decision and ordered exclusion reasons for a GitHub webhook subscription.
-// With grouped rules, any rule may match: a rule's types are alternatives and its conditions are required together.
-// When no rule type matches it reports type; when a rule type matches but no rule satisfies its conditions it reports
-// condition. Actor exclusions stay global and keep the legacy reason order.
+// With event rules, any rule may match: a rule requires its single type and all its conditions. When no rule type
+// matches it reports type; when a rule type matches but no rule satisfies its conditions it reports condition. Actor
+// exclusions stay global and keep the legacy reason order.
 func (f Filter) EvaluateGitHubEvent(scopeMode, eventType, actor string, draft bool, summary map[string]any) Decision {
 	var reasons []string
 	switch scopeMode {
@@ -411,15 +425,17 @@ func (f Filter) evaluate(eventType, actor string, reasons []string, summary map[
 	return Decision{Matched: len(reasons) == 0, Reasons: reasons}
 }
 
-// evaluateRules ORs the groups: a group matches when any of its types matches and all its conditions match.
-// Empty rule lists and rules without types never match, so malformed stored filters cannot widen matching.
+// evaluateRules ORs the rules: a rule matches when its type matches and all its conditions match. Empty rule lists
+// and rules without a type (stored legacy types arrays or malformed rules) never match, so broken stored filters
+// cannot widen matching.
 func (f Filter) evaluateRules(eventType string, summary map[string]any, pattern bool) (typeMatched, matched bool) {
 	for _, rule := range f.Rules {
-		allowed := false
+		if rule.Type == "" {
+			continue
+		}
+		allowed := rule.Type == eventType
 		if pattern {
-			allowed = rulePatternTypeAllowed(rule.Types, eventType)
-		} else {
-			allowed = ruleExactTypeAllowed(rule.Types, eventType)
+			allowed = matchGitHubPattern(rule.Type, eventType)
 		}
 		if !allowed {
 			continue

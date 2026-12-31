@@ -101,13 +101,20 @@ func TestSubscriptionRulesAndHealthContract(t *testing.T) {
 	if health == nil || health.Value == nil {
 		t.Fatal("Health schema is missing")
 	}
-	props := health.Value.Properties["subscription_rules"]
-	if props == nil || props.Value == nil || props.Value.Type == nil || !props.Value.Type.Is("boolean") {
-		t.Fatalf("Health.subscription_rules = %v, want optional boolean", props)
+	rulesFlag := health.Value.Properties["subscription_rules"]
+	if rulesFlag == nil || rulesFlag.Value == nil || rulesFlag.Value.Type == nil || !rulesFlag.Value.Type.Is("boolean") {
+		t.Fatalf("Health.subscription_rules = %v, want optional boolean", rulesFlag)
+	}
+	format := health.Value.Properties["subscription_rule_format"]
+	if format == nil || format.Value == nil || format.Value.Type == nil || !format.Value.Type.Is("string") {
+		t.Fatalf("Health.subscription_rule_format = %v, want optional string", format)
+	}
+	if len(format.Value.Enum) != 1 || format.Value.Enum[0] != "single_type_v1" {
+		t.Fatalf("Health.subscription_rule_format enum = %v, want [single_type_v1]", format.Value.Enum)
 	}
 	for _, req := range health.Value.Required {
-		if req == "subscription_rules" {
-			t.Fatal("Health.subscription_rules must stay optional for older servers")
+		if req == "subscription_rules" || req == "subscription_rule_format" {
+			t.Fatalf("Health.%s must stay optional for older servers", req)
 		}
 	}
 
@@ -119,6 +126,9 @@ func TestSubscriptionRulesAndHealthContract(t *testing.T) {
 	if rules == nil || rules.Value == nil || rules.Value.Items == nil || rules.Value.Items.Ref == "" {
 		t.Fatal("SubscriptionFilter.rules must reference SubscriptionRule items")
 	}
+	if rules.Value.MinItems != 1 || rules.Value.MaxItems == nil || *rules.Value.MaxItems != 64 {
+		t.Fatalf("SubscriptionFilter.rules bounds = min %d max %v, want 1..64", rules.Value.MinItems, rules.Value.MaxItems)
+	}
 	ruleSchema := swagger.Components.Schemas["SubscriptionRule"]
 	if ruleSchema == nil || ruleSchema.Value == nil {
 		t.Fatal("SubscriptionRule schema is missing")
@@ -126,13 +136,44 @@ func TestSubscriptionRulesAndHealthContract(t *testing.T) {
 	if ruleSchema.Value.AdditionalProperties.Has == nil || *ruleSchema.Value.AdditionalProperties.Has {
 		t.Fatal("SubscriptionRule must reject additional properties")
 	}
-	requiredTypes := false
-	for _, req := range ruleSchema.Value.Required {
-		if req == "types" {
-			requiredTypes = true
-		}
+	if len(ruleSchema.Value.Required) != 1 || ruleSchema.Value.Required[0] != "type" {
+		t.Fatalf("SubscriptionRule.required = %v, want [type]", ruleSchema.Value.Required)
 	}
-	if !requiredTypes {
-		t.Fatal("SubscriptionRule.types must be required")
+	typeProp := ruleSchema.Value.Properties["type"]
+	if typeProp == nil || typeProp.Value == nil || typeProp.Value.Type == nil || !typeProp.Value.Type.Is("string") || typeProp.Value.MinLength != 1 {
+		t.Fatalf("SubscriptionRule.type = %v, want non-empty string", typeProp)
+	}
+	if typesProp, ok := ruleSchema.Value.Properties["types"]; ok {
+		t.Fatalf("SubscriptionRule.types must be removed, found %v", typesProp)
+	}
+	conditions := ruleSchema.Value.Properties["conditions"]
+	if conditions == nil || conditions.Value == nil || conditions.Value.Items == nil || conditions.Value.Items.Ref == "" {
+		t.Fatal("SubscriptionRule.conditions must reference SubscriptionCondition items")
+	}
+	if conditions.Value.MaxItems == nil || *conditions.Value.MaxItems != 16 {
+		t.Fatalf("SubscriptionRule.conditions maxItems = %v, want 16", conditions.Value.MaxItems)
+	}
+
+	previewItem := swagger.Components.Schemas["SubscriptionPreviewItem"]
+	if previewItem == nil || previewItem.Value == nil {
+		t.Fatal("SubscriptionPreviewItem schema is missing")
+	}
+	previewReasons := previewItem.Value.Properties["reasons"]
+	if previewReasons == nil || previewReasons.Value == nil {
+		t.Fatal("SubscriptionPreviewItem.reasons is missing")
+	}
+	descriptions := map[string]string{
+		"Health.subscription_rules":       rulesFlag.Value.Description,
+		"Health.subscription_rule_format": format.Value.Description,
+		"SubscriptionFilter":              filterSchema.Value.Description,
+		"SubscriptionFilter.rules":        rules.Value.Description,
+		"SubscriptionRule":                ruleSchema.Value.Description,
+		"SubscriptionRule.conditions":     conditions.Value.Description,
+		"SubscriptionPreviewItem.reasons": previewReasons.Value.Description,
+	}
+	for name, description := range descriptions {
+		if strings.Contains(strings.ToLower(description), "group") {
+			t.Errorf("%s description must describe event rules, not groups: %q", name, description)
+		}
 	}
 }

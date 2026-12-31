@@ -11,9 +11,13 @@ export type Health = {
      */
     version: string;
     /**
-     * True when this server understands grouped subscription rules in SubscriptionFilter.rules. Clients must not write rules to a server that omits this field or returns false, because older servers ignore unknown rules and can widen matching.
+     * True when this server understands event rules in SubscriptionFilter.rules. Clients must not write rules to a server that omits this field or returns false, because older servers ignore unknown rules and can widen matching.
      */
     subscription_rules?: boolean;
+    /**
+     * Format of SubscriptionFilter.rules that this server evaluates. single_type_v1 means every rule has one type string and optional conditions. Clients must require both subscription_rules true and subscription_rule_format single_type_v1 before they write rules. Servers that omit this field can use an older rule shape with a types array.
+     */
+    subscription_rule_format?: 'single_type_v1';
 };
 
 export type Problem = {
@@ -152,7 +156,7 @@ export type ApiKeyCreated = {
 };
 
 /**
- * Legacy filters use top-level types and optional conditions. Grouped filters use rules instead. rules is mutually exclusive with top-level types and conditions, even when either is an empty array. exclude_actors is always global.
+ * Legacy filters use top-level types and optional conditions. Event-rule filters use rules instead. rules is mutually exclusive with top-level types and conditions, even when either is an empty array. exclude_actors is always global.
  */
 export type SubscriptionFilter = {
     /**
@@ -165,18 +169,18 @@ export type SubscriptionFilter = {
      */
     conditions?: Array<SubscriptionCondition>;
     /**
-     * Grouped subscription rules evaluated as OR groups. Every group lists 1-64 non-empty event types and may list up to 16 summary conditions validated like top-level conditions. A group matches when any listed type and every listed condition match; the subscription matches when any group matches. exclude_actors remains global. Mutually exclusive with top-level types and conditions, even when either is an empty array. GitHub current scope accepts exact types, "*", and terminal ".*" action wildcards in each group; legacy scopes and non-GitHub sources keep exact-match semantics.
+     * Event rules evaluated as OR alternatives. Every rule names one event type and may list up to 16 summary conditions validated like top-level conditions. A rule matches when its type and every listed condition match; the subscription matches when any rule matches. The same event type may appear in several rules with different conditions. exclude_actors remains global. Mutually exclusive with top-level types and conditions, even when either is an empty array. GitHub current scope accepts exact types, "*", and terminal ".*" action wildcards such as github.pull_request.*; legacy scopes and non-GitHub sources keep exact-match semantics. Stored rules with an empty or malformed shape never match.
      */
     rules?: Array<SubscriptionRule>;
 };
 
 /**
- * One OR group of a grouped subscription filter. types lists 1-64 non-empty event types matched as alternatives. conditions lists optional summary conditions that must all match within the group; omitted or empty conditions impose no restriction.
+ * One event rule of a subscription filter. type is one non-empty event type. conditions lists optional summary conditions that must all match within the rule; omitted or empty conditions impose no restriction.
  */
 export type SubscriptionRule = {
-    types: Array<string>;
+    type: string;
     /**
-     * Optional summary conditions for this group, using the same validation as top-level conditions. Missing or empty conditions impose no restriction within the group.
+     * Optional summary conditions for this rule, using the same validation as top-level conditions. Missing or empty conditions impose no restriction within the rule.
      */
     conditions?: Array<SubscriptionCondition>;
 };
@@ -249,7 +253,7 @@ export type SubscriptionPreviewItem = {
     type: string;
     matched: boolean;
     /**
-     * Ordered exclusion reasons (legacy_scope, type, actor, condition). Empty when matched is true. For grouped rules, type is reported when no rule type matches, and condition is reported when a rule type matches but no rule satisfies all its conditions. The condition reason never includes attribute names or values.
+     * Ordered exclusion reasons (legacy_scope, type, actor, condition). Empty when matched is true. For event rules, type is reported when no rule type matches, and condition is reported when a rule type matches but no rule satisfies all its conditions. The condition reason never includes attribute names or values.
      */
     reasons: Array<string>;
 };

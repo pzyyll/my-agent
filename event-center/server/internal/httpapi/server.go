@@ -64,7 +64,8 @@ func (s *Server) logger() *zap.Logger {
 // GetHealthz implements GET /healthz.
 func (s *Server) GetHealthz(_ context.Context, _ gen.GetHealthzRequestObject) (gen.GetHealthzResponseObject, error) {
 	subscriptionRules := true
-	return gen.GetHealthz200JSONResponse{Status: gen.Ok, Version: buildinfo.Current(), SubscriptionRules: &subscriptionRules}, nil
+	ruleFormat := gen.SingleTypeV1
+	return gen.GetHealthz200JSONResponse{Status: gen.Ok, Version: buildinfo.Current(), SubscriptionRules: &subscriptionRules, SubscriptionRuleFormat: &ruleFormat}, nil
 }
 
 // GetReadyz implements GET /readyz.

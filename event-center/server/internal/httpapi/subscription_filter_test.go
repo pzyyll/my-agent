@@ -21,9 +21,9 @@ func TestFilterJSONPreservesRulesPresence(t *testing.T) {
 		checkValid bool
 	}{
 		{
-			name:       "valid rules",
-			body:       `{"exclude_actors":["bot"],"rules":[{"types":["github.issue.opened"]},{"types":["github.pull_request.*"],"conditions":[{"field":"conclusion","operator":"in","values":["failure",1,true]}]}]}`,
-			wantRaw:    []string{`"rules":[`, `"types":["github.issue.opened"]`, `"types":["github.pull_request.*"]`, `"conditions":[{"field":"conclusion","operator":"in","values":["failure",1,true]}]`},
+			name:       "valid single-type rules",
+			body:       `{"exclude_actors":["bot"],"rules":[{"type":"github.issue.opened"},{"type":"github.pull_request.*","conditions":[{"field":"conclusion","operator":"in","values":["failure",1,true]}]}]}`,
+			wantRaw:    []string{`"rules":[`, `"type":"github.issue.opened"`, `"type":"github.pull_request.*"`, `"conditions":[{"field":"conclusion","operator":"in","values":["failure",1,true]}]`},
 			wantValid:  true,
 			checkValid: true,
 		},
@@ -35,14 +35,20 @@ func TestFilterJSONPreservesRulesPresence(t *testing.T) {
 		},
 		{
 			name:       "rules with empty top-level types stays present and invalid",
-			body:       `{"rules":[{"types":["github.issue.opened"]}],"types":[]}`,
+			body:       `{"rules":[{"type":"github.issue.opened"}],"types":[]}`,
 			wantRaw:    []string{`"rules":[`, `"types":[]`},
 			checkValid: true,
 		},
 		{
 			name:       "rules with empty top-level conditions stays present and invalid",
-			body:       `{"rules":[{"types":["github.issue.opened"]}],"conditions":[]}`,
+			body:       `{"rules":[{"type":"github.issue.opened"}],"conditions":[]}`,
 			wantRaw:    []string{`"rules":[`, `"conditions":[]`},
+			checkValid: true,
+		},
+		{
+			name:       "legacy types rule stays present and invalid",
+			body:       `{"rules":[{"types":["github.issue.opened"]}]}`,
+			wantRaw:    []string{`"rules":[`, `"type":""`},
 			checkValid: true,
 		},
 	}

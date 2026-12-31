@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func srJSON(t *testing.T, v any) []byte {
@@ -45,7 +47,7 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 	sourceID, _, _ := giCreateGitHubSource(t, "rules-crud-"+suffix, repo)
 	consumerID, _ := createConsumer(t, "rules-crud-"+suffix)
 
-	initialFilter := `{"exclude_actors":["dependabot[bot]"],"rules":[{"types":["github.issue.opened"]},{"types":["github.pull_request.*"]},{"types":["github.workflow_run.completed"],"conditions":[{"field":"conclusion","operator":"in","values":["failure","startup_failure","timed_out"]}]}]}`
+	initialFilter := `{"exclude_actors":["dependabot[bot]"],"rules":[{"type":"github.issue.opened"},{"type":"github.pull_request.*"},{"type":"github.workflow_run.completed","conditions":[{"field":"conclusion","operator":"in","values":["failure","startup_failure","timed_out"]}]}]}`
 	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
 		"consumer_id": consumerID, "source_id": sourceID, "filter": json.RawMessage(initialFilter),
 	}, nil)
@@ -68,13 +70,9 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 	}
 	scAssertJSONEqual(t, scDecodeFilter(t, data), initialFilter)
 
-	manyRules := make([]any, 17)
+	manyRules := make([]any, 65)
 	for i := range manyRules {
-		manyRules[i] = map[string]any{"types": []any{"github.issue.opened"}}
-	}
-	manyTypes := make([]any, 65)
-	for i := range manyTypes {
-		manyTypes[i] = fmt.Sprintf("github.issue.action_%d", i)
+		manyRules[i] = map[string]any{"type": "github.issue.opened"}
 	}
 	manyConditions := make([]any, 17)
 	for i := range manyConditions {
@@ -85,26 +83,31 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 		filter any
 	}{
 		{"rules with empty array", map[string]any{"rules": []any{}}},
-		{"rules with top-level empty types", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}, "types": []any{}}},
-		{"rules with top-level types", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}, "types": []any{"github.issue.opened"}}},
-		{"rules with top-level empty conditions", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}, "conditions": []any{}}},
-		{"rules with top-level conditions", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}, "conditions": []any{map[string]any{"field": "conclusion", "operator": "in", "values": []any{"failure"}}}}},
+		{"rules with top-level empty types", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened"}}, "types": []any{}}},
+		{"rules with top-level types", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened"}}, "types": []any{"github.issue.opened"}}},
+		{"rules with top-level empty conditions", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened"}}, "conditions": []any{}}},
+		{"rules with top-level conditions", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened"}}, "conditions": []any{map[string]any{"field": "conclusion", "operator": "in", "values": []any{"failure"}}}}},
 		{"null rules", map[string]any{"rules": nil}},
-		{"non-array rules", map[string]any{"rules": map[string]any{"types": []any{"a"}}}},
-		{"17 rules", map[string]any{"rules": manyRules}},
+		{"non-array rules", map[string]any{"rules": map[string]any{"type": "github.issue.opened"}}},
+		{"65 rules", map[string]any{"rules": manyRules}},
 		{"rule not object", map[string]any{"rules": []any{"x"}}},
-		{"rule missing types", map[string]any{"rules": []any{map[string]any{"conditions": []any{}}}}},
-		{"rule empty types", map[string]any{"rules": []any{map[string]any{"types": []any{}}}}},
-		{"rule 65 types", map[string]any{"rules": []any{map[string]any{"types": manyTypes}}}},
-		{"rule empty string type", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened", ""}}}}},
-		{"rule non-string type", map[string]any{"rules": []any{map[string]any{"types": []any{1}}}}},
-		{"rule extra property", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}, "exclude_actors": []any{"bot"}}}}},
-		{"rule malformed wildcard", map[string]any{"rules": []any{map[string]any{"types": []any{"github.pull_request.*.edited"}}}}},
-		{"rule bad condition operator", map[string]any{"rules": []any{map[string]any{"types": []any{"github.workflow_run.completed"}, "conditions": []any{map[string]any{"field": "conclusion", "operator": "equals", "values": []any{"failure"}}}}}}},
-		{"rule extra condition property", map[string]any{"rules": []any{map[string]any{"types": []any{"github.workflow_run.completed"}, "conditions": []any{map[string]any{"field": "conclusion", "operator": "in", "values": []any{"failure"}, "extra": true}}}}}},
-		{"rule empty condition values", map[string]any{"rules": []any{map[string]any{"types": []any{"github.workflow_run.completed"}, "conditions": []any{map[string]any{"field": "conclusion", "operator": "in", "values": []any{}}}}}}},
-		{"rule 17 conditions", map[string]any{"rules": []any{map[string]any{"types": []any{"github.workflow_run.completed"}, "conditions": manyConditions}}}},
-		{"rule null conditions", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}, "conditions": nil}}}},
+		{"rule null", map[string]any{"rules": []any{nil}}},
+		{"rule missing type", map[string]any{"rules": []any{map[string]any{"conditions": []any{}}}}},
+		{"rule empty type", map[string]any{"rules": []any{map[string]any{"type": ""}}}},
+		{"rule null type", map[string]any{"rules": []any{map[string]any{"type": nil}}}},
+		{"rule non-string type", map[string]any{"rules": []any{map[string]any{"type": 1}}}},
+		{"rule legacy types array", map[string]any{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}}},
+		{"rule type and legacy types", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened", "types": []any{"github.issue.opened"}}}}},
+		{"rule extra property", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened", "extra": true}}}},
+		{"rule exclude_actors property", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened", "exclude_actors": []any{"bot"}}}}},
+		{"rule malformed wildcard", map[string]any{"rules": []any{map[string]any{"type": "github.pull_request.*.edited"}}}},
+		{"one malformed rule in valid list", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened"}, map[string]any{"type": "github.pull_request.*.edited"}}}},
+		{"rule bad condition operator", map[string]any{"rules": []any{map[string]any{"type": "github.workflow_run.completed", "conditions": []any{map[string]any{"field": "conclusion", "operator": "equals", "values": []any{"failure"}}}}}}},
+		{"rule extra condition property", map[string]any{"rules": []any{map[string]any{"type": "github.workflow_run.completed", "conditions": []any{map[string]any{"field": "conclusion", "operator": "in", "values": []any{"failure"}, "extra": true}}}}}},
+		{"rule empty condition values", map[string]any{"rules": []any{map[string]any{"type": "github.workflow_run.completed", "conditions": []any{map[string]any{"field": "conclusion", "operator": "in", "values": []any{}}}}}}},
+		{"rule 17 conditions", map[string]any{"rules": []any{map[string]any{"type": "github.workflow_run.completed", "conditions": manyConditions}}}},
+		{"rule null conditions", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened", "conditions": nil}}}},
+		{"rule non-array conditions", map[string]any{"rules": []any{map[string]any{"type": "github.issue.opened", "conditions": map[string]any{}}}}},
 	}
 	for _, tc := range invalidFilters {
 		resp, data = call(t, http.MethodPatch, "/api/v1/subscriptions/"+subID, adminToken, map[string]any{"filter": tc.filter}, nil)
@@ -136,21 +139,21 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 		}
 	}
 
-	// Boundary inputs: 16 rules, 64 types per rule, 16 conditions per rule, and numeric/boolean/string values.
-	boundaryRules := make([]any, 0, 16)
-	for i := 0; i < 15; i++ {
-		boundaryRules = append(boundaryRules, map[string]any{"types": []any{fmt.Sprintf("github.issue.boundary_%d", i)}})
-	}
-	boundaryTypes := make([]any, 64)
-	for i := range boundaryTypes {
-		boundaryTypes[i] = fmt.Sprintf("github.issue.type_%d", i)
+	// Boundary inputs: 64 rules, duplicate types with different conditions, 16 conditions per rule, typed values.
+	boundaryRules := make([]any, 0, 64)
+	boundaryRules = append(boundaryRules,
+		map[string]any{"type": "github.issue.boundary_dup", "conditions": []any{map[string]any{"field": "label", "operator": "in", "values": []any{"bug"}}}},
+		map[string]any{"type": "github.issue.boundary_dup", "conditions": []any{map[string]any{"field": "label", "operator": "in", "values": []any{"docs"}}}},
+	)
+	for i := 2; i < 63; i++ {
+		boundaryRules = append(boundaryRules, map[string]any{"type": fmt.Sprintf("github.issue.boundary_%d", i)})
 	}
 	boundaryConditions := make([]any, 0, 16)
 	for i := 0; i < 15; i++ {
 		boundaryConditions = append(boundaryConditions, map[string]any{"field": fmt.Sprintf("field_%d", i), "operator": "in", "values": []any{"v"}})
 	}
 	boundaryConditions = append(boundaryConditions, map[string]any{"field": "Field_16", "operator": "in", "values": []any{strings.Repeat("界", 256), true, false, int64(9007199254740991), int64(-9007199254740991)}})
-	boundaryRules = append(boundaryRules, map[string]any{"types": boundaryTypes, "conditions": boundaryConditions})
+	boundaryRules = append(boundaryRules, map[string]any{"type": "github.issue.boundary_conditions", "conditions": boundaryConditions})
 	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
 		"consumer_id": consumerID, "source_id": sourceID,
 		"filter": map[string]any{"rules": boundaryRules},
@@ -161,32 +164,47 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 	boundarySubID := decode(t, data)["id"].(string)
 	_, gotData := call(t, http.MethodGet, "/api/v1/subscriptions/"+boundarySubID, adminToken, nil, nil)
 	gotFilter := scDecodeFilter(t, gotData)
-	if gotRules, ok := gotFilter["rules"].([]any); !ok || len(gotRules) != 16 {
+	gotRules, ok := gotFilter["rules"].([]any)
+	if !ok || len(gotRules) != 64 {
 		t.Fatalf("GET boundary rules = %v", gotFilter)
+	}
+	dupTypes := 0
+	for _, rawRule := range gotRules {
+		rule, _ := rawRule.(map[string]any)
+		if rule["type"] == "github.issue.boundary_dup" {
+			dupTypes++
+		}
+	}
+	if dupTypes != 2 {
+		t.Fatalf("GET boundary rules duplicate type count = %d, want 2", dupTypes)
+	}
+	lastRule, _ := gotRules[63].(map[string]any)
+	if conditions, ok := lastRule["conditions"].([]any); !ok || len(conditions) != 16 {
+		t.Fatalf("GET boundary rule conditions = %v, want 16", lastRule["conditions"])
 	}
 
 	// Replacing the filter replaces rules; explicit empty rule conditions are accepted and omitted in responses.
 	replaced := map[string]any{"rules": []any{
-		map[string]any{"types": []any{"github.push"}, "conditions": []any{map[string]any{"field": "ref", "operator": "in", "values": []any{"refs/heads/main"}}}},
+		map[string]any{"type": "github.push", "conditions": []any{map[string]any{"field": "ref", "operator": "in", "values": []any{"refs/heads/main"}}}},
 	}}
 	resp, data = call(t, http.MethodPatch, "/api/v1/subscriptions/"+subID, adminToken, map[string]any{"filter": replaced}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH replace rules = %d %s", resp.StatusCode, data)
 	}
-	scAssertJSONEqual(t, scDecodeFilter(t, data), `{"rules":[{"types":["github.push"],"conditions":[{"field":"ref","operator":"in","values":["refs/heads/main"]}]}]}`)
+	scAssertJSONEqual(t, scDecodeFilter(t, data), `{"rules":[{"type":"github.push","conditions":[{"field":"ref","operator":"in","values":["refs/heads/main"]}]}]}`)
 	resp, data = call(t, http.MethodGet, "/api/v1/subscriptions/"+subID, adminToken, nil, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET replaced rules = %d %s", resp.StatusCode, data)
 	}
-	scAssertJSONEqual(t, scDecodeFilter(t, data), `{"rules":[{"types":["github.push"],"conditions":[{"field":"ref","operator":"in","values":["refs/heads/main"]}]}]}`)
+	scAssertJSONEqual(t, scDecodeFilter(t, data), `{"rules":[{"type":"github.push","conditions":[{"field":"ref","operator":"in","values":["refs/heads/main"]}]}]}`)
 
 	resp, data = call(t, http.MethodPatch, "/api/v1/subscriptions/"+subID, adminToken, map[string]any{
-		"filter": map[string]any{"rules": []any{map[string]any{"types": []any{"github.push"}, "conditions": []any{}}}},
+		"filter": map[string]any{"rules": []any{map[string]any{"type": "github.push", "conditions": []any{}}}},
 	}, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("PATCH empty rule conditions = %d %s", resp.StatusCode, data)
 	}
-	scAssertJSONEqual(t, scDecodeFilter(t, data), `{"rules":[{"types":["github.push"]}]}`)
+	scAssertJSONEqual(t, scDecodeFilter(t, data), `{"rules":[{"type":"github.push"}]}`)
 
 	resp, data = call(t, http.MethodPatch, "/api/v1/subscriptions/"+subID, adminToken, map[string]any{
 		"filter": map[string]any{"types": []any{"github.issue.opened"}},
@@ -209,18 +227,29 @@ func TestSubscriptionRulesDispatchPreviewReplayParity(t *testing.T) {
 	rulesFilter := map[string]any{
 		"exclude_actors": []string{"dependabot[bot]"},
 		"rules": []any{
-			map[string]any{"types": []string{"github.issue.opened"}},
-			map[string]any{"types": []string{"github.pull_request.*"}},
-			map[string]any{"types": []string{"github.workflow_run.completed"}, "conditions": []any{
+			map[string]any{"type": "github.issue.opened"},
+			map[string]any{"type": "github.pull_request.*"},
+			map[string]any{"type": "github.workflow_run.completed", "conditions": []any{
 				map[string]any{"field": "conclusion", "operator": "in", "values": []string{"failure", "startup_failure", "timed_out"}},
 			}},
 		},
 	}
+	// Overlap mixes wildcard and exact types, repeats the same type with different condition sets, and leaves one
+	// same-type sibling unconditional for issue events.
 	overlapFilter := map[string]any{
 		"rules": []any{
-			map[string]any{"types": []string{"github.pull_request.*"}},
-			map[string]any{"types": []string{"github.pull_request.opened"}},
-			map[string]any{"types": []string{"github.issue.*", "github.issue.opened"}},
+			map[string]any{"type": "github.pull_request.*"},
+			map[string]any{"type": "github.pull_request.opened"},
+			map[string]any{"type": "github.issue.*"},
+			map[string]any{"type": "github.issue.opened", "conditions": []any{
+				map[string]any{"field": "conclusion", "operator": "in", "values": []string{"never"}},
+			}},
+			map[string]any{"type": "github.workflow_run.completed", "conditions": []any{
+				map[string]any{"field": "conclusion", "operator": "in", "values": []string{"success"}},
+			}},
+			map[string]any{"type": "github.workflow_run.completed", "conditions": []any{
+				map[string]any{"field": "conclusion", "operator": "in", "values": []string{"startup_failure"}},
+			}},
 		},
 	}
 	oldFilter := map[string]any{
@@ -250,9 +279,9 @@ func TestSubscriptionRulesDispatchPreviewReplayParity(t *testing.T) {
 		{label: "pr-unknown-action", eventHeader: "pull_request", body: srPRBody("auto_merge_enabled", 10, repo, "alice"), goalMatched: true, overlapMatched: true},
 		{label: "pr-bot", eventHeader: "pull_request", body: srPRBody("opened", 11, repo, "dependabot[bot]"), goalReasons: []string{"actor"}, overlapMatched: true},
 		{label: "workflow-failure", eventHeader: "workflow_run", body: srWorkflowBody("failure", 201, repo, "alice"), goalMatched: true},
-		{label: "workflow-startup-failure", eventHeader: "workflow_run", body: srWorkflowBody("startup_failure", 202, repo, "alice"), goalMatched: true},
+		{label: "workflow-startup-failure", eventHeader: "workflow_run", body: srWorkflowBody("startup_failure", 202, repo, "alice"), goalMatched: true, overlapMatched: true},
 		{label: "workflow-timed-out", eventHeader: "workflow_run", body: srWorkflowBody("timed_out", 203, repo, "alice"), goalMatched: true},
-		{label: "workflow-success", eventHeader: "workflow_run", body: srWorkflowBody("success", 204, repo, "alice"), goalReasons: []string{"condition"}, oldMatched: true},
+		{label: "workflow-success", eventHeader: "workflow_run", body: srWorkflowBody("success", 204, repo, "alice"), goalReasons: []string{"condition"}, overlapMatched: true, oldMatched: true},
 		{label: "workflow-cancelled", eventHeader: "workflow_run", body: srWorkflowBody("cancelled", 205, repo, "alice"), goalReasons: []string{"condition"}},
 		{label: "release-published", eventHeader: "release", body: srReleaseBody(repo, "alice"), goalReasons: []string{"type"}},
 	}
@@ -304,7 +333,7 @@ func TestSubscriptionRulesDispatchPreviewReplayParity(t *testing.T) {
 		}
 	}
 
-	// Exact delivery sets: goal gets only its matched events once; overlap rules also deliver once.
+	// Exact delivery sets: goal gets only its matched events once; overlapping and repeated-type rules also deliver once.
 	goalIDs := scDeliveryEventIDs(ghDeliveries(t, baseURL, adminToken, goalSub))
 	overlapIDs := scDeliveryEventIDs(ghDeliveries(t, baseURL, adminToken, overlapSub))
 	oldIDs := scDeliveryEventIDs(ghDeliveries(t, baseURL, adminToken, oldSub))
@@ -382,10 +411,16 @@ func TestSubscriptionRulesDispatchPreviewReplayParity(t *testing.T) {
 	}
 
 	var successWorkflow *srEvent
+	var failureWorkflow *srEvent
+	var releaseEvent *srEvent
 	for i := range events {
-		if events[i].label == "workflow-success" {
+		switch events[i].label {
+		case "workflow-success":
 			successWorkflow = &events[i]
-			break
+		case "workflow-failure":
+			failureWorkflow = &events[i]
+		case "release-published":
+			releaseEvent = &events[i]
 		}
 	}
 	status, single, singleData := ghPreviewHTTP(t, baseURL, adminToken, map[string]any{
@@ -395,15 +430,31 @@ func TestSubscriptionRulesDispatchPreviewReplayParity(t *testing.T) {
 		single.Items[0].Matched || !slices.Equal(single.Items[0].Reasons, []string{"condition"}) {
 		t.Fatalf("single event preview = %d %+v: %s", status, single, singleData)
 	}
+	// Overlap preview reports condition for workflow types whose rules all miss the condition, even though the
+	// same type matched in sibling rules.
 	status, overlapPreview, overlapData := ghPreviewHTTP(t, baseURL, adminToken, map[string]any{"source_id": sourceID, "filter": overlapFilter})
 	if status != http.StatusOK || overlapPreview.MatchedCount != len(overlapWant) {
 		t.Fatalf("overlap preview = %d matched %d, want %d: %s", status, overlapPreview.MatchedCount, len(overlapWant), overlapData)
 	}
+	for _, item := range overlapPreview.Items {
+		if item.EventID == failureWorkflow.eventID {
+			if item.Matched || !slices.Equal(item.Reasons, []string{"condition"}) {
+				t.Fatalf("overlap preview failure workflow = %+v, want [condition]", item)
+			}
+		}
+	}
+	manyPreviewRules := make([]any, 65)
+	for i := range manyPreviewRules {
+		manyPreviewRules[i] = map[string]any{"type": "github.issue.opened"}
+	}
 	for _, badFilter := range []map[string]any{
 		{"rules": []any{}},
-		{"rules": []any{map[string]any{"types": []any{"github.pull_request.*.edited"}}}},
-		{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}, "types": []any{}},
-		{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}, "conditions": []any{}},
+		{"rules": []any{map[string]any{"type": "github.pull_request.*.edited"}}},
+		{"rules": []any{map[string]any{"types": []any{"github.issue.opened"}}}},
+		{"rules": []any{map[string]any{"type": "github.issue.opened"}, map[string]any{"type": "github.pull_request.*.edited"}}},
+		{"rules": []any{map[string]any{"type": "github.issue.opened"}}, "types": []any{}},
+		{"rules": []any{map[string]any{"type": "github.issue.opened"}}, "conditions": []any{}},
+		{"rules": manyPreviewRules},
 	} {
 		if status, _, badData := ghPreviewHTTP(t, baseURL, adminToken, map[string]any{"source_id": sourceID, "filter": badFilter}); status != http.StatusBadRequest {
 			t.Fatalf("preview invalid rules %v = %d, want 400: %s", badFilter, status, badData)
@@ -443,7 +494,16 @@ func TestSubscriptionRulesDispatchPreviewReplayParity(t *testing.T) {
 	if len(lateOverlapIDs) != 1 || lateOverlapIDs[events[2].eventID] != 1 {
 		t.Fatalf("overlap replay deliveries = %v, want exactly one delivery for %s", lateOverlapIDs, events[2].eventID)
 	}
-	resp, data = grReplay(t, adminToken, successWorkflow.eventID, lateOverlapSub, "rules-replay-overlap-reject-"+suffix, nil)
+	// A sibling rule of the same type with a matching condition accepts the replay once.
+	resp, data = grReplay(t, adminToken, successWorkflow.eventID, lateOverlapSub, "rules-replay-overlap-success-"+suffix, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("overlap replay of same-type sibling rule = %d, want 200: %s", resp.StatusCode, data)
+	}
+	lateOverlapIDs = scDeliveryEventIDs(ghDeliveries(t, baseURL, adminToken, lateOverlapSub))
+	if len(lateOverlapIDs) != 2 || lateOverlapIDs[events[2].eventID] != 1 || lateOverlapIDs[successWorkflow.eventID] != 1 {
+		t.Fatalf("overlap replay deliveries = %v, want one each for pr-opened and workflow-success", lateOverlapIDs)
+	}
+	resp, data = grReplay(t, adminToken, releaseEvent.eventID, lateOverlapSub, "rules-replay-overlap-reject-"+suffix, nil)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("overlap replay of unmatched type = %d, want 409: %s", resp.StatusCode, data)
 	}
@@ -460,13 +520,13 @@ func TestSubscriptionRulesGenericExactSemantics(t *testing.T) {
 	conditionalConsumer, _ := createConsumer(t, "rules-generic-conditional-"+suffix)
 	overlapConsumer, _ := createConsumer(t, "rules-generic-overlap-"+suffix)
 	controlConsumer, _ := createConsumer(t, "rules-generic-control-"+suffix)
-	exactSub := scCreateSub(t, exactConsumer, genericSourceID, map[string]any{"rules": []any{map[string]any{"types": []any{"deploy.*"}}}})
+	exactSub := scCreateSub(t, exactConsumer, genericSourceID, map[string]any{"rules": []any{map[string]any{"type": "deploy.*"}}})
 	conditionalSub := scCreateSub(t, conditionalConsumer, genericSourceID, map[string]any{"rules": []any{map[string]any{
-		"types": []any{"deploy.finished"}, "conditions": []any{map[string]any{"field": "env", "operator": "in", "values": []any{"prod"}}},
+		"type": "deploy.finished", "conditions": []any{map[string]any{"field": "env", "operator": "in", "values": []any{"prod"}}},
 	}}})
 	overlapSub := scCreateSub(t, overlapConsumer, genericSourceID, map[string]any{"rules": []any{
-		map[string]any{"types": []any{"deploy.finished"}},
-		map[string]any{"types": []any{"deploy.finished"}, "conditions": []any{map[string]any{"field": "env", "operator": "in", "values": []any{"prod"}}}},
+		map[string]any{"type": "deploy.finished"},
+		map[string]any{"type": "deploy.finished", "conditions": []any{map[string]any{"field": "env", "operator": "in", "values": []any{"prod"}}}},
 	}})
 	controlSub := scCreateSub(t, controlConsumer, genericSourceID, map[string]any{})
 
@@ -482,6 +542,7 @@ func TestSubscriptionRulesGenericExactSemantics(t *testing.T) {
 		{"failed", "deploy.failed", "prod", false, false, false},
 		{"finished-dev", "deploy.finished", "dev", false, false, true},
 		{"finished-prod", "deploy.finished", "prod", false, true, true},
+		{"finished-staging", "deploy.finished", "staging", false, false, true},
 		{"literal-wildcard", "deploy.*", "dev", true, false, false},
 	}
 	eventIDs := map[string]string{}
@@ -519,10 +580,76 @@ func TestSubscriptionRulesGenericExactSemantics(t *testing.T) {
 	}{
 		{"exact wildcard stays literal", exactSub, wantSet(func(ev genericEvent) bool { return ev.exact })},
 		{"conditional rule", conditionalSub, wantSet(func(ev genericEvent) bool { return ev.cond })},
-		{"overlap delivers once", overlapSub, wantSet(func(ev genericEvent) bool { return ev.overlap })},
+		{"repeated type overlap delivers once", overlapSub, wantSet(func(ev genericEvent) bool { return ev.overlap })},
 	} {
 		if got := scDeliveryEventIDs(ghDeliveries(t, baseURL, adminToken, tc.sub)); !reflect.DeepEqual(got, tc.want) {
 			t.Fatalf("generic %s deliveries = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+}
+
+// TestSubscriptionRulesStoredLegacyAndMalformedFailClosed seeds stored filters that the API no longer accepts and
+// verifies signed dispatch never treats them as a match-all filter.
+func TestSubscriptionRulesStoredLegacyAndMalformedFailClosed(t *testing.T) {
+	suffix := giSuffix()
+	repo := "acme/rules-stored-" + suffix
+	sourceID, secret, hookPath := giCreateGitHubSource(t, "rules-stored-"+suffix, repo)
+	sourceUUID, err := uuid.Parse(sourceID)
+	if err != nil {
+		t.Fatalf("parse source id: %v", err)
+	}
+	pool := testApp.Pool()
+
+	controlConsumer := ghSeedConsumer(t, pool, "rules-stored-control-"+suffix)
+	controlSub := ghSeedSubscription(t, pool, controlConsumer, sourceUUID, `{}`)
+	validSubStr := scCreateSub(t, createConsumerOnly(t, "rules-stored-valid-"+suffix), sourceID, map[string]any{
+		"rules": []any{map[string]any{"type": "github.issue.opened"}},
+	})
+
+	storedFilters := map[string]string{
+		"legacy types rule":          `{"rules":[{"types":["github.issue.opened"]}]}`,
+		"legacy wildcard rule":       `{"rules":[{"types":["*"]}]}`,
+		"empty rules":                `{"rules":[]}`,
+		"null rules":                 `{"rules":null}`,
+		"malformed type":             `{"rules":[{"type":123}]}`,
+		"malformed conditions":       `{"rules":[{"type":"github.issue.opened","conditions":"bad"}]}`,
+		"rule with empty type":       `{"rules":[{"type":""}]}`,
+		"valid plus legacy wildcard": `{"rules":[{"type":"github.pull_request.opened"},{"types":["*"]}]}`,
+	}
+	storedSubs := map[string]uuid.UUID{}
+	for name, rawFilter := range storedFilters {
+		consumer := ghSeedConsumer(t, pool, "rules-stored-"+name+"-"+suffix)
+		storedSubs[name] = ghSeedSubscription(t, pool, consumer, sourceUUID, rawFilter)
+	}
+
+	resp, data := giPostSigned(t, hookPath, secret, "issues", "rules-stored-"+suffix, srIssueBody("opened", 42, repo, "alice"))
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("signed stored fail-closed event = %d %s", resp.StatusCode, data)
+	}
+	eventID := giEventID(t, data)
+
+	// The control subscription proves dispatch ran for this event.
+	controlDeliveries := scWaitDeliveries(t, controlSub.String(), 1)
+	if got := scDeliveryEventIDs(controlDeliveries); len(got) != 1 || got[eventID] != 1 {
+		t.Fatalf("control deliveries = %v, want event %s", got, eventID)
+	}
+	validIDs := scDeliveryEventIDs(ghDeliveries(t, baseURL, adminToken, validSubStr))
+	if len(validIDs) != 1 || validIDs[eventID] != 1 {
+		t.Fatalf("valid single-type rule deliveries = %v, want event %s once", validIDs, eventID)
+	}
+	for name, subID := range storedSubs {
+		if got := ghDeliveries(t, baseURL, adminToken, subID.String()); len(got) != 0 {
+			t.Fatalf("stored %s delivered %d events, want fail-closed 0: %v", name, len(got), got)
+		}
+	}
+}
+
+// createConsumerOnly creates a consumer without issuing an API key.
+func createConsumerOnly(t *testing.T, name string) string {
+	t.Helper()
+	resp, data := call(t, http.MethodPost, "/api/v1/consumers", adminToken, map[string]any{"name": name}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create consumer = %d %s", resp.StatusCode, data)
+	}
+	return decode(t, data)["id"].(string)
 }
