@@ -489,55 +489,52 @@ func ghGitHubPRPayload(repo, action, actor string) map[string]any {
 // ---- Iteration 1.1: legacy scope protection ----
 
 func TestGitHubLegacyScope(t *testing.T) {
-	t.Run("migration refuses missing baseline when GitHub webhook subscriptions exist", func(t *testing.T) {
+	t.Run("migration classifies existing GitHub webhook subscriptions as legacy_v1 without a baseline", func(t *testing.T) {
 		dbName, adminPool := ghTempDB(t)
 		ghMigrateTo(t, adminPool, 5)
 		consumer := ghSeedConsumer(t, adminPool, "legacy-missing-consumer")
 		ghSource, _ := ghSeedGitHubWebhookSource(t, adminPool, "legacy-missing-source", "acme/missing", "whsec_missing")
-		subID := ghSeedSubscription(t, adminPool, consumer, ghSource, `{}`)
+		subID := ghSeedSubscription(t, adminPool, consumer, ghSource, `{"types":["github.pull_request.opened"]}`)
 
 		pool := ghPoolWithBaseline(t, dbName, "")
-		err := ghGooseUpTo(pool, 6)
-		if err == nil {
-			t.Fatalf("migration succeeded with an existing GitHub webhook subscription and unset event_center.github_legacy_scope; want refusal")
+		if err := ghGooseUpTo(pool, 6); err != nil {
+			t.Fatalf("upgrade with existing GitHub webhook subscription and no baseline: %v", err)
 		}
-		if !strings.Contains(err.Error(), "event_center.github_legacy_scope") {
-			t.Fatalf("migration error = %q, want it to mention event_center.github_legacy_scope", err)
+		if v := ghSchemaVersion(t, pool); v != 6 {
+			t.Fatalf("schema version after automatic upgrade = %d, want 6", v)
 		}
-		if v := ghSchemaVersion(t, pool); v != 5 {
-			t.Fatalf("schema version after refused migration = %d, want 5", v)
-		}
-
-		retry := ghPoolWithBaseline(t, dbName, ghScopeLegacyV1)
-		if err := ghGooseUpTo(retry, 6); err != nil {
-			t.Fatalf("retry migration with legacy_v1: %v", err)
-		}
-		var scope string
-		if err := retry.QueryRow(context.Background(), `SELECT scope_mode FROM subscriptions WHERE id=$1`, subID).Scan(&scope); err != nil {
-			t.Fatalf("read scope_mode after retry: %v", err)
+		var scope, filter string
+		if err := pool.QueryRow(context.Background(), `SELECT scope_mode, filter::text FROM subscriptions WHERE id=$1`, subID).Scan(&scope, &filter); err != nil {
+			t.Fatalf("read preserved subscription: %v", err)
 		}
 		if scope != ghScopeLegacyV1 {
-			t.Fatalf("scope_mode after retry = %q, want %q", scope, ghScopeLegacyV1)
+			t.Fatalf("scope_mode = %q, want %q", scope, ghScopeLegacyV1)
+		}
+		if !strings.Contains(filter, "github.pull_request.opened") {
+			t.Fatalf("stored filter was rewritten: %s", filter)
 		}
 	})
 
-	t.Run("migration refuses invalid baseline", func(t *testing.T) {
+	t.Run("invalid baseline does not block upgrade and falls back to legacy_v1", func(t *testing.T) {
 		dbName, adminPool := ghTempDB(t)
 		ghMigrateTo(t, adminPool, 5)
 		consumer := ghSeedConsumer(t, adminPool, "legacy-invalid-consumer")
 		ghSource, _ := ghSeedGitHubWebhookSource(t, adminPool, "legacy-invalid-source", "acme/invalid", "whsec_invalid")
-		ghSeedSubscription(t, adminPool, consumer, ghSource, `{}`)
+		subID := ghSeedSubscription(t, adminPool, consumer, ghSource, `{}`)
 
 		pool := ghPoolWithBaseline(t, dbName, "bogus")
-		err := ghGooseUpTo(pool, 6)
-		if err == nil {
-			t.Fatalf("migration accepted invalid event_center.github_legacy_scope=bogus; want refusal")
+		if err := ghGooseUpTo(pool, 6); err != nil {
+			t.Fatalf("upgrade with invalid baseline: %v", err)
 		}
-		if !strings.Contains(err.Error(), "event_center.github_legacy_scope") {
-			t.Fatalf("migration error = %q, want it to mention event_center.github_legacy_scope", err)
+		if v := ghSchemaVersion(t, pool); v != 6 {
+			t.Fatalf("schema version after invalid baseline = %d, want 6", v)
 		}
-		if v := ghSchemaVersion(t, pool); v != 5 {
-			t.Fatalf("schema version after refused migration = %d, want 5", v)
+		var scope string
+		if err := pool.QueryRow(context.Background(), `SELECT scope_mode FROM subscriptions WHERE id=$1`, subID).Scan(&scope); err != nil {
+			t.Fatalf("read scope_mode after invalid baseline: %v", err)
+		}
+		if scope != ghScopeLegacyV1 {
+			t.Fatalf("scope_mode = %q, want %q", scope, ghScopeLegacyV1)
 		}
 	})
 
