@@ -5,6 +5,12 @@ import { GitHubApiError, createGitHubRegistrar, type GitHubHookInfo, type GitHub
 
 export type CommandResult = { stdout: string; stderr: string; code: number | string | null };
 export type CommandRunner = (program: string, args: string[], input?: string) => Promise<CommandResult>;
+export type GitHubAddEventsInput = { repository: string; hookId: string | number; events: string[] };
+export type GitHubHookRegistrar = GitHubRegistrar & {
+  addEvents(input: GitHubAddEventsInput): Promise<void>;
+};
+
+const SAFE_WRITE_MESSAGES = new Set(["github_gh_not_found", "github_gh_unavailable", "github_command_timeout", "github_gh_failed", "github_add_events_failed", "github_repository_invalid"]);
 
 /** Runs a command without a shell and with a bounded lifetime. */
 export const runCommand: CommandRunner = (program, args, input) => new Promise((resolve, reject) => {
@@ -25,8 +31,26 @@ function ghStatus(stderr: string): number {
   return match ? Number(match[1]) : 0;
 }
 
+function repositoryPath(repository: string): string {
+  const parts = repository.split("/");
+  if (parts.length !== 2 || !parts[0] || !parts[1] || parts.some((part) => part === "." || part === "..")) {
+    throw new Error("github_repository_invalid");
+  }
+  return parts.map(encodeURIComponent).join("/");
+}
+
+function directBaseUrl(githubUrl?: string): string {
+  return (githubUrl ?? "https://api.github.com").replace(/\/+$/, "");
+}
+
+function safeWriteError(error: unknown): Error {
+  if (error instanceof GitHubApiError) return error;
+  if (error instanceof Error && SAFE_WRITE_MESSAGES.has(error.message)) return error;
+  return new Error("github_add_events_failed");
+}
+
 /** GitHub REST through the user's existing gh login. No token is read from or exposed by this adapter. */
-export function createGhRegistrar(options: { run?: CommandRunner; program?: string } = {}): GitHubRegistrar {
+export function createGhRegistrar(options: { run?: CommandRunner; program?: string } = {}): GitHubHookRegistrar {
   const run = options.run ?? runCommand;
   const program = options.program ?? "gh";
   const gh = async (operation: string, args: string[], input?: string) => {
@@ -54,18 +78,50 @@ export function createGhRegistrar(options: { run?: CommandRunner; program?: stri
       if (created?.id === undefined || created.id === null || created.id === "") throw new Error("hook_id_missing");
       return { id: created.id };
     },
+    async addEvents({ repository, hookId, events }) {
+      const path = `repos/${repositoryPath(repository)}/hooks/${encodeURIComponent(String(hookId))}`;
+      await gh("add_events", ["api", "--method", "PATCH", path, "--input", "-"], JSON.stringify({ add_events: events }));
+    },
+  };
+}
+
+function createDirectAddEvents(config: { baseUrl?: string; token: string; fetch?: typeof fetch }): (input: GitHubAddEventsInput) => Promise<void> {
+  const base = directBaseUrl(config.baseUrl);
+  const fetchImpl = config.fetch ?? fetch;
+  return async ({ repository, hookId, events }) => {
+    const path = `repos/${repositoryPath(repository)}/hooks/${encodeURIComponent(String(hookId))}`;
+    let response: Response;
+    try {
+      response = await fetchImpl(`${base}/${path}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ add_events: events }),
+      });
+    } catch {
+      throw new Error("github_add_events_failed");
+    }
+    if (!response.ok) throw new GitHubApiError("add_events", response.status);
   };
 }
 
 export type GitHubAccessOptions = { github?: string; githubUrl?: string; fetch?: typeof fetch; run?: CommandRunner; program?: string };
 
 /** Built-in GitHub token first, then the signed-in gh CLI. */
-export function githubRegistrar(config: GitHubAccessOptions): GitHubRegistrar {
+export function githubRegistrar(config: GitHubAccessOptions): GitHubHookRegistrar {
   const token = config.github?.trim();
   const gh = createGhRegistrar({ run: config.run, program: config.program });
   if (!token) return gh;
-  const direct = createGitHubRegistrar({ baseUrl: config.githubUrl, token, fetch: config.fetch });
-  return {
+  // Token REST calls never follow redirects, so a redirected request cannot forward the bearer token or a secret body.
+  const rawFetch = config.fetch ?? fetch;
+  const directFetch = ((input: any, init?: any) => rawFetch(input, { ...(init ?? {}), redirect: "error" })) as typeof fetch;
+  const direct = createGitHubRegistrar({ baseUrl: config.githubUrl, token, fetch: directFetch });
+  const directAddEvents = createDirectAddEvents({ baseUrl: config.githubUrl, token, fetch: directFetch });
+  const registrar: GitHubHookRegistrar = {
     async list(repository) {
       try { return await direct.list(repository); }
       catch { return await gh.list(repository); }
@@ -82,5 +138,27 @@ export function githubRegistrar(config: GitHubAccessOptions): GitHubRegistrar {
         return await gh.register(input);
       }
     },
+    async addEvents(input) {
+      // One route per write: with a token only the token REST route writes; gh is never used as a retry or identity
+      // fallback. A failed token PATCH may still have applied (for example a lost response), so only a GET through the
+      // same token route may accept the applied state; otherwise the safe error is returned without another PATCH.
+      let directError: unknown;
+      try {
+        await directAddEvents(input);
+        return;
+      } catch (error) {
+        directError = error;
+      }
+      try {
+        const hooks = await direct.list(input.repository);
+        const hook = hooks.find((candidate) => String(candidate.id) === String(input.hookId));
+        const current = Array.isArray(hook?.events) ? hook.events : [];
+        if (hook && (current.includes("*") || input.events.every((event) => current.includes(event)))) return;
+      } catch {
+        // Unverifiable: report the original safe error without retrying the write.
+      }
+      throw safeWriteError(directError);
+    },
   };
+  return registrar;
 }

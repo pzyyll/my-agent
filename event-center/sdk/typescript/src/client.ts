@@ -7,17 +7,21 @@ import {
   createSource as createSourceOperation,
   createSubscription as createSubscriptionOperation,
   deleteSubscription as deleteSubscriptionOperation,
+  getEvent as getEventOperation,
   getHealthz as getHealthzOperation,
   getSource as getSourceOperation,
   getSubscription as getSubscriptionOperation,
   listConsumers as listConsumersOperation,
+  listDeliveries as listDeliveriesOperation,
   listEvents as listEventsOperation,
   listSources as listSourcesOperation,
   listSubscriptions as listSubscriptionsOperation,
   nackDelivery,
   patchSource as patchSourceOperation,
   patchSubscription as patchSubscriptionOperation,
+  previewSubscription as previewSubscriptionOperation,
   replayDelivery,
+  replayEvent as replayEventOperation,
   rotateWebhookSecret as rotateWebhookSecretOperation,
   type ApiKeyCreated,
   type ClaimResponse,
@@ -27,18 +31,23 @@ import {
   type CreateSourceRequest,
   type CreateSubscriptionRequest,
   type Delivery,
+  type DeliveryList,
+  type Event,
   type EventList,
   type Health,
   type ListConsumersData,
+  type ListDeliveriesData,
   type ListEventsData,
   type ListSourcesData,
   type ListSubscriptionsData,
   type PatchSourceRequest,
   type PatchSubscriptionRequest,
+  type PreviewSubscriptionRequest,
   type SourceList,
   type SourceWithWebhook,
   type Subscription,
   type SubscriptionList,
+  type SubscriptionPreview,
   type WebhookSecretResponse,
 } from "./generated/index.ts";
 import {
@@ -275,6 +284,12 @@ export class EventCenterClient {
       }),
     );
   }
+  async previewSubscription(input: PreviewSubscriptionRequest): Promise<SubscriptionPreview> {
+    await this.requireSubscriptionRulesSupport("previewSubscription", input);
+    return this.finish<SubscriptionPreview>(
+      previewSubscriptionOperation({ client: this.api, body: input }),
+    );
+  }
   rotateWebhookSecret(id: string): Promise<WebhookSecretResponse> {
     return this.finish<WebhookSecretResponse>(
       rotateWebhookSecretOperation({ client: this.api, path: { id } }),
@@ -293,6 +308,9 @@ export class EventCenterClient {
       }),
     );
   }
+  getEvent(id: string): Promise<Event> {
+    return this.finish<Event>(getEventOperation({ client: this.api, path: { id } }));
+  }
   watchAvailability(signal: AbortSignal, options?: StreamOptions): AsyncIterable<AvailabilityEvent> {
     return openAvailabilityStream({
       baseUrl: this.baseUrl,
@@ -304,6 +322,19 @@ export class EventCenterClient {
     });
   }
 
+  listDeliveries(query: NonNullable<ListDeliveriesData["query"]> = {}): Promise<DeliveryList> {
+    if (query === null || typeof query !== "object" || Array.isArray(query)) {
+      return Promise.reject(new TypeError("event-center: listDeliveries requires a query object"));
+    }
+    const scoped: NonNullable<ListDeliveriesData["query"]> = {};
+    for (const key of ["subscription_id", "event_id", "status", "limit", "cursor"] as const) {
+      const value = query?.[key];
+      if (value !== undefined && value !== null) (scoped as Record<string, unknown>)[key] = value;
+    }
+    return this.finish<DeliveryList>(
+      listDeliveriesOperation({ client: this.api, query: scoped }),
+    );
+  }
   async claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal): Promise<ClaimResponse> {
     const consumerId = this.requireConsumerId("claim");
     return this.finish<ClaimResponse>(
@@ -339,6 +370,19 @@ export class EventCenterClient {
   replay(deliveryId: string): Promise<Delivery> {
     return this.finish<Delivery>(
       replayDelivery({ client: this.api, path: { id: deliveryId } }),
+    );
+  }
+  async replayEvent(eventId: string, subscriptionId: string, idempotencyKey: string): Promise<Delivery> {
+    if (typeof idempotencyKey !== "string" || idempotencyKey.length === 0 || idempotencyKey.length > 200) {
+      throw new TypeError("event-center: replayEvent requires an idempotencyKey of 1-200 characters");
+    }
+    return this.finish<Delivery>(
+      replayEventOperation({
+        client: this.api,
+        path: { id: eventId },
+        body: { subscription_id: subscriptionId },
+        headers: { "Idempotency-Key": idempotencyKey },
+      }),
     );
   }
 }

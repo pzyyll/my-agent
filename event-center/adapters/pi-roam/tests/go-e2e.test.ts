@@ -190,13 +190,19 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       timeout: 15000,
     }).trim();
 
-  const gh = { hooks: [] as any[], hookPosts: 0, auth: [] as string[] };
+  const gh = { hooks: [] as any[], hookPosts: 0, auth: [] as string[], patches: [] as unknown[] };
   const ghServer: Server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://127.0.0.1");
     const body = await jsonBody(req);
     const send = (status: number, value: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
     gh.auth.push(req.headers.authorization ?? "");
     if (req.method === "GET" && u.pathname === "/repos/acme/real/hooks") return send(200, gh.hooks.map((h) => ({ id: h.id, active: true, events: h.events, config: { url: h.config.url } })));
+    if (req.method === "PATCH" && u.pathname === "/repos/acme/real/hooks/9001") {
+      gh.patches.push(body);
+      const hook = gh.hooks[0];
+      hook.events = [...new Set([...hook.events, ...body.add_events])];
+      return send(200, { id: hook.id, active: true, events: hook.events, config: { url: hook.config.url } });
+    }
     if (req.method === "POST" && u.pathname === "/repos/acme/real/hooks") {
       gh.hookPosts++;
       const hook = { id: 9000 + gh.hookPosts, events: body.events, config: body.config };
@@ -229,6 +235,8 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     const goEnv: Record<string, string | undefined> = {
       ...process.env,
       EVENT_CENTER_ENV: "test",
+      // The scenario shares one admin key across diagnostics, replay, polling and both consumers.
+      EVENT_CENTER_RATE_LIMIT_API_BURST: "200",
       EVENT_CENTER_HTTP_ADDR: `127.0.0.1:${apiPort}`,
       EVENT_CENTER_DATABASE_URL: databaseUrl,
       EVENT_CENTER_MASTER_KEY: masterKey,
@@ -264,6 +272,8 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       try { const r = await fetch(goUrl + "/readyz"); if (r.status === 200) return true; } catch {}
       return undefined;
     }, "Go server /readyz", 45000);
+    process.env.EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS = "1";
+    process.env.EVENT_CENTER_ALLOW_EVENT_REPLAY = "1";
     process.env.EVENT_CENTER_URL = baseUrl;
     process.env.EVENT_CENTER_ADMIN_KEY = adminKey;
     process.env.EVENT_CENTER_GITHUB_API_URL = ghUrl;
@@ -313,42 +323,101 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal(persistedSubs.items.length, 1);
     assert.deepEqual(persistedSubs.items[0].filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
 
-    // Real set + clear round trip: set conditions through the tool, confirm persistence in Go, then clear with explicit [].
+    // Real manage_subscription round trip: create reuses an equivalent subscription, never overwrites a differing
+    // one, get reads the owned subscription, and pause/resume patch only enabled.
     const runCodemode = async (script: string) => {
       h!.respond([
         fauxAssistantMessage([fauxToolCall("codemode", { code: script })], { stopReason: "toolUse" }),
         fauxAssistantMessage([fauxText("Done.")]),
       ]);
-      const result = await h!.ask("Update subscription conditions.", context);
+      const result = await h!.ask("Manage the session subscription.", context);
       assert.equal(result.status, "done");
       const output = h!.results().at(-1)!;
       const at = output.text.indexOf("Output:\n");
       assert.ok(at >= 0, "codemode output present: " + output.text);
       return JSON.parse(output.text.slice(at + "Output:\n".length).trim());
     };
-    const conditionsTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
+    const callTool = (verb: string, args: Record<string, unknown>) => runCodemode(
+      `try { return await tools.${agentTool(EventCenterToolsKind.name, verb)}(${JSON.stringify(args)}); } catch (error) { return { error: String(error.message ?? error) }; }`,
+    );
+    const hookArgs = { source_id: watch.source.id, events: ["issues", "push"] };
+    const diagnosis = await callTool("check_github_hook", hookArgs);
+    assert.ok(!diagnosis.error, diagnosis.error);
+    assert.deepEqual(diagnosis.missing, ["push"]);
+    assert.equal(gh.patches.length, 0);
+    const repair = await callTool("add_github_hook_events", { ...hookArgs, confirm: true });
+    assert.ok(!repair.error, repair.error);
+    assert.deepEqual(repair.added, ["push"]);
+    assert.equal((await callTool("add_github_hook_events", { ...hookArgs, confirm: true })).changed, false);
+    assert.deepEqual(gh.patches, [{ add_events: ["push"] }]);
+    const manageTool = agentTool(EventCenterToolsKind.name, "manage_subscription");
+    const getTool = agentTool(EventCenterToolsKind.name, "get_subscription");
+    const previewTool = agentTool(EventCenterToolsKind.name, "preview_subscription");
+    const defaultTypes = ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"];
+    const ensuredSame = await callTool("manage_subscription", { action: "create", source_id: watch.source.id, filter: { types: defaultTypes } });
+    assert.ok(!ensuredSame.error, "manage_subscription create reused the equivalent subscription: " + JSON.stringify(ensuredSame));
+    assert.equal(ensuredSame.action, "create");
+    assert.equal(ensuredSame.changed, false);
+    assert.equal(ensuredSame.pending_repair, undefined);
+    assert.equal(ensuredSame.subscription.id, watch.subscription.id);
+    const ensuredDifferent = await callTool("manage_subscription", { action: "create", source_id: watch.source.id, filter: { types: ["github.release.published"] } });
+    assert.ok(!ensuredDifferent.error, "manage_subscription create reported a differing subscription: " + JSON.stringify(ensuredDifferent));
+    assert.equal(ensuredDifferent.changed, false);
+    assert.match(ensuredDifferent.pending_repair?.reason ?? "", /subscription_filter_mismatch/);
+    assert.equal(ensuredDifferent.subscription.id, watch.subscription.id);
+    assert.deepEqual(ensuredDifferent.subscription.filter, { types: defaultTypes });
+    assert.deepEqual((await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`)).filter, { types: defaultTypes });
+    const ownGet = await callTool("get_subscription", { subscription_id: watch.subscription.id });
+    assert.ok(!ownGet.error, "get_subscription succeeded: " + JSON.stringify(ownGet));
+    assert.equal(ownGet.id, watch.subscription.id);
+    assert.deepEqual(ownGet.filter, { types: defaultTypes });
+    const paused = await callTool("manage_subscription", { action: "pause", subscription_id: watch.subscription.id });
+    assert.ok(!paused.error, "manage_subscription pause succeeded: " + JSON.stringify(paused));
+    assert.equal(paused.action, "pause");
+    assert.equal(paused.changed, true);
+    assert.equal(paused.subscription.enabled, false);
+    assert.deepEqual(paused.subscription.filter, { types: defaultTypes });
+    const pausedAgain = await callTool("manage_subscription", { action: "pause", subscription_id: watch.subscription.id });
+    assert.ok(!pausedAgain.error, "repeated pause succeeded without writing: " + JSON.stringify(pausedAgain));
+    assert.equal(pausedAgain.changed, false);
+    assert.equal(pausedAgain.subscription.enabled, false);
+    const resumed = await callTool("manage_subscription", { action: "resume", subscription_id: watch.subscription.id });
+    assert.ok(!resumed.error, "manage_subscription resume succeeded: " + JSON.stringify(resumed));
+    assert.equal(resumed.action, "resume");
+    assert.equal(resumed.changed, true);
+    assert.equal(resumed.subscription.enabled, true);
+    const resumedAgain = await callTool("manage_subscription", { action: "resume", subscription_id: watch.subscription.id });
+    assert.ok(!resumedAgain.error, "repeated resume succeeded without writing: " + JSON.stringify(resumedAgain));
+    assert.equal(resumedAgain.changed, false);
+    assert.equal(resumedAgain.subscription.enabled, true);
+    assert.equal((await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`)).enabled, true);
+
+    // Real conditions set + clear round trip: update conditions through the tool, confirm persistence in Go, then clear with explicit [].
     const failureCondition = [{ field: "conclusion", operator: "in", values: ["failure"] }];
-    const setConditions = await runCodemode(`try { return await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: ${JSON.stringify(failureCondition)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
-    assert.ok(!setConditions.error, "set_subscription_conditions succeeded: " + JSON.stringify(setConditions));
-    assert.deepEqual(setConditions.filter.conditions, failureCondition);
-    assert.deepEqual(setConditions.filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
+    const setConditions = await callTool("manage_subscription", { action: "update", subscription_id: watch.subscription.id, filter: { conditions: failureCondition } });
+    assert.ok(!setConditions.error, "manage_subscription update conditions succeeded: " + JSON.stringify(setConditions));
+    assert.equal(setConditions.action, "update");
+    assert.equal(setConditions.changed, true);
+    assert.deepEqual(setConditions.subscription.filter.conditions, failureCondition);
+    assert.deepEqual(setConditions.subscription.filter.types, defaultTypes);
+    assert.equal(setConditions.subscription.scope_mode, "current");
+    assert.equal(setConditions.subscription.enabled, true);
     const setPersisted = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
     assert.deepEqual(setPersisted.filter.conditions, failureCondition);
-    assert.deepEqual(setPersisted.filter.types, ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
-    const cleared = await runCodemode(`try { return await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: [] }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
-    assert.ok(!cleared.error, "set_subscription_conditions cleared: " + JSON.stringify(cleared));
-    assert.equal("conditions" in cleared.filter, false);
-    assert.deepEqual(cleared.filter, { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] });
+    assert.deepEqual(setPersisted.filter.types, defaultTypes);
+    const cleared = await callTool("manage_subscription", { action: "update", subscription_id: watch.subscription.id, filter: { conditions: [] } });
+    assert.ok(!cleared.error, "manage_subscription cleared conditions: " + JSON.stringify(cleared));
+    assert.equal(cleared.changed, true);
+    assert.equal("conditions" in cleared.subscription.filter, false);
+    assert.deepEqual(cleared.subscription.filter, { types: defaultTypes });
     const clearedPersisted = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
     assert.equal("conditions" in clearedPersisted.filter, false);
-    assert.deepEqual(clearedPersisted.filter, { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] });
+    assert.deepEqual(clearedPersisted.filter, { types: defaultTypes });
     assert.equal(clearedPersisted.scope_mode, "current");
     assert.equal(clearedPersisted.enabled, true);
 
     // Real single-type event-rules round trip: watch with an explicit filter never rewrites a differing subscription,
-    // and set_subscription_rules replaces types/conditions in place while preserving exclusion, scope and enabled.
-    const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
-    const defaultTypes = ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"];
+    // and manage_subscription rules update replaces types/conditions in place while preserving exclusion, scope and enabled.
     const eventRules = [
       { type: "github.issue.opened" },
       { type: "github.pull_request.*" },
@@ -356,7 +425,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in" as const, values: ["success"] }] },
     ];
     const explicitRulesFilter = { rules: eventRules, exclude_actors: ["blocked"] };
-    const mismatch = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify({ rules: eventRules })} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    const mismatch = await callTool("watch_github_repository", { repository: "acme/real", register: true, filter: { rules: eventRules } });
     assert.ok(!mismatch.error, "watch_github_repository explicit filter lookup succeeded: " + JSON.stringify(mismatch));
     assert.equal(mismatch.subscription.id, watch.subscription.id);
     assert.match(mismatch.pending_repair?.reason ?? "", /subscription_filter_mismatch/);
@@ -366,29 +435,31 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal("rules" in afterMismatch.filter, false);
 
     await api("PATCH", `/api/v1/subscriptions/${watch.subscription.id}`, { filter: { types: defaultTypes, exclude_actors: ["blocked"] } });
-    const setRules = await runCodemode(`try { return await tools.${rulesTool}({ subscription_id: "${watch.subscription.id}", rules: ${JSON.stringify(eventRules)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
-    assert.ok(!setRules.error, "set_subscription_rules succeeded: " + JSON.stringify(setRules));
-    assert.deepEqual(setRules.filter, { exclude_actors: ["blocked"], rules: eventRules });
-    assert.equal("types" in setRules.filter, false);
-    assert.equal("conditions" in setRules.filter, false);
-    assert.equal(setRules.scope_mode, "current");
-    assert.equal(setRules.enabled, true);
+    const setRules = await callTool("manage_subscription", { action: "update", subscription_id: watch.subscription.id, filter: { rules: eventRules } });
+    assert.ok(!setRules.error, "manage_subscription rules update succeeded: " + JSON.stringify(setRules));
+    assert.equal(setRules.action, "update");
+    assert.equal(setRules.changed, true);
+    assert.deepEqual(setRules.subscription.filter, { exclude_actors: ["blocked"], rules: eventRules });
+    assert.equal("types" in setRules.subscription.filter, false);
+    assert.equal("conditions" in setRules.subscription.filter, false);
+    assert.equal(setRules.subscription.scope_mode, "current");
+    assert.equal(setRules.subscription.enabled, true);
     const rulesPersisted = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
     assert.deepEqual(rulesPersisted.filter, { exclude_actors: ["blocked"], rules: eventRules });
     assert.equal(rulesPersisted.scope_mode, "current");
     assert.equal(rulesPersisted.enabled, true);
 
-    const retiredShape = await runCodemode(`try { return { ok: await tools.${rulesTool}({ subscription_id: "${watch.subscription.id}", rules: [{ types: ["github.issue.opened"] }] }) }; } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
-    assert.ok(retiredShape.error, "set_subscription_rules rejects the retired multi-type rule shape");
+    const retiredShape = await callTool("manage_subscription", { action: "update", subscription_id: watch.subscription.id, filter: { rules: [{ types: ["github.issue.opened"] }] } });
+    assert.ok(retiredShape.error, "manage_subscription rejects the retired multi-type rule shape");
     const afterRetiredShape = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
     assert.deepEqual(afterRetiredShape.filter, { exclude_actors: ["blocked"], rules: eventRules });
 
-    const oldToolRejected = await runCodemode(`try { return { ok: await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: [] }) }; } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
-    assert.ok(oldToolRejected.error, "set_subscription_conditions rejects subscriptions with event rules");
+    const conditionsOnRulesRejected = await callTool("manage_subscription", { action: "update", subscription_id: watch.subscription.id, filter: { conditions: [] } });
+    assert.ok(conditionsOnRulesRejected.error, "manage_subscription conditions update rejects subscriptions with event rules");
     const unchangedRules = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
     assert.deepEqual(unchangedRules.filter, { exclude_actors: ["blocked"], rules: eventRules });
 
-    const reusedExplicit = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify(explicitRulesFilter)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    const reusedExplicit = await callTool("watch_github_repository", { repository: "acme/real", register: true, filter: explicitRulesFilter });
     assert.ok(!reusedExplicit.error, "watch_github_repository reuses a matching event-rules subscription: " + JSON.stringify(reusedExplicit));
     assert.equal(reusedExplicit.subscription.id, watch.subscription.id);
     assert.equal(reusedExplicit.pending_repair, undefined);
@@ -467,6 +538,34 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.deepEqual(mailPersisted.filter, explicitRulesFilter);
     await api("DELETE", `/api/v1/subscriptions/${mailRulesId}`);
 
+    // Real cross-session isolation: another session's subscription fails read, preview, update, pause and resume
+    // identically to a missing id, and its stored state is unchanged.
+    const otherConsumer = await api("POST", "/api/v1/consumers", { name: "pi-roam-other-session" });
+    const otherFilter = { types: ["github.issue.opened"], exclude_actors: ["other"] };
+    const otherSub = await api("POST", "/api/v1/subscriptions", { consumer_id: otherConsumer.id, source_id: watch.source.id, filter: otherFilter });
+    const missingSubId = randomUUID();
+    const isolation = await runCodemode(`
+      const out = {};
+      const attempt = async (key, fn) => { try { await fn(); out[key] = "unexpected"; } catch (error) { out[key] = String(error && error.message ? error.message : error); } };
+      for (const [label, id] of [["foreign", "${otherSub.id}"], ["missing", "${missingSubId}"]]) {
+        await attempt("update-" + label, () => tools.${manageTool}({ action: "update", subscription_id: id, filter: { conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] } }));
+        await attempt("pause-" + label, () => tools.${manageTool}({ action: "pause", subscription_id: id }));
+        await attempt("resume-" + label, () => tools.${manageTool}({ action: "resume", subscription_id: id }));
+        await attempt("get-" + label, () => tools.${getTool}({ subscription_id: id }));
+        await attempt("preview-" + label, () => tools.${previewTool}({ subscription_id: id }));
+      }
+      return out;
+    `);
+    for (const op of ["update", "pause", "resume", "get", "preview"]) {
+      assert.notEqual(isolation[op + "-foreign"], "unexpected", op + " foreign must fail");
+      assert.notEqual(isolation[op + "-missing"], "unexpected", op + " missing must fail");
+      assert.equal(isolation[op + "-foreign"], isolation[op + "-missing"], op + " foreign and missing errors must be identical");
+    }
+    const otherAfter = await api("GET", `/api/v1/subscriptions/${otherSub.id}`);
+    assert.equal(otherAfter.enabled, true);
+    assert.deepEqual(otherAfter.filter, otherFilter);
+    await api("DELETE", `/api/v1/subscriptions/${otherSub.id}`);
+
     // Open the session's main conversation BEFORE sending webhooks so the proxy proves commit happens strictly before ACK!
     const main = await t.host.root(async (root) => {
       const listed = await root.get(ThingsList, { workspace: h!.session, kind: AgentKind.name, from: "" });
@@ -537,6 +636,33 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal(commitBeforeAck.get(eventId), true, "webhook #1 must commit in Pi session strictly before ACK");
     console.log(`[latency] webhook_to_last_claim_ms=${Math.max(0, proxyStats.lastClaimAt - webhookSentAt)} claims_for_first=${proxyStats.claims - claimsIdleEnd}`);
 
+    // Real preview round trip against Go: an owned rules subscription and a candidate source filter use native
+    // preview semantics without changing the filter or adding deliveries.
+    const deliveriesBeforePreview = (await api("GET", `/api/v1/deliveries?subscription_id=${watch.subscription.id}`)).items?.length ?? 0;
+    const previewOwned = await callTool("preview_subscription", { subscription_id: watch.subscription.id, event_id: eventId });
+    assert.ok(!previewOwned.error, "preview_subscription owned subscription succeeded: " + JSON.stringify(previewOwned));
+    assert.equal(previewOwned.sample_size, 1);
+    assert.equal(previewOwned.matched_count, 1);
+    assert.equal(previewOwned.items.length, 1);
+    assert.equal(previewOwned.items[0].event_id, eventId);
+    assert.equal(previewOwned.items[0].type, "github.issue.opened");
+    assert.equal(previewOwned.items[0].matched, true);
+    assert.deepEqual(previewOwned.items[0].reasons, []);
+    const previewCandidate = await callTool("preview_subscription", { source_id: watch.source.id, filter: { types: ["github.pull_request.*"] }, event_id: eventId });
+    assert.ok(!previewCandidate.error, "preview_subscription source candidate succeeded: " + JSON.stringify(previewCandidate));
+    assert.equal(previewCandidate.sample_size, 1);
+    assert.equal(previewCandidate.matched_count, 0);
+    assert.equal(previewCandidate.items.length, 1);
+    assert.equal(previewCandidate.items[0].event_id, eventId);
+    assert.equal(previewCandidate.items[0].matched, false);
+    assert.ok(previewCandidate.items[0].reasons.includes("type"), JSON.stringify(previewCandidate));
+    const deliveriesAfterPreview = (await api("GET", `/api/v1/deliveries?subscription_id=${watch.subscription.id}`)).items?.length ?? 0;
+    assert.equal(deliveriesAfterPreview, deliveriesBeforePreview, "preview never adds deliveries");
+    const afterPreview = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.deepEqual(afterPreview.filter, { exclude_actors: ["blocked"], rules: eventRules });
+    assert.equal(afterPreview.enabled, true);
+    assert.equal(afterPreview.scope_mode, "current");
+
     // Session ACK does not settle the board delivery. A NACK transfers it to a fresh lease.
     await t.host.root(async (root) => {
       const board = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
@@ -594,6 +720,24 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.match(inputText!, /github\.issue\.opened/);
     assert.match(inputText!, /Real Go to Pi issue/);
 
+    const target = { subscription_id: watch.subscription.id, event_id: eventId2 };
+    const detailEvent = await callTool("get_event", { event_id: eventId2 });
+    assert.equal(detailEvent.type, "github.issue.opened");
+    const deliveries = await callTool("list_deliveries", target);
+    assert.deepEqual(deliveries.items.map((row: { id: string }) => row.id), [acked2.id]);
+    assert.equal(deliveries.items[0].status, "acknowledged");
+    assert.ok(!("last_error" in deliveries.items[0]) && !("lease_token" in deliveries.items[0]));
+    const replayArgs = { ...target, idempotency_key: randomUUID(), confirm: true };
+    const replayed = await callTool("replay_event", replayArgs);
+    assert.ok(!replayed.error, replayed.error);
+    assert.equal(replayed.id, acked2.id);
+    assert.equal(replayed.status, "pending");
+    assert.deepEqual(await callTool("replay_event", replayArgs), replayed);
+    await waitFor(async () => {
+      const rows = await api("GET", `/api/v1/deliveries?subscription_id=${target.subscription_id}&event_id=${eventId2}`);
+      return rows.items.find((row: any) => row.status === "acknowledged" && row.acked_at !== acked2.acked_at);
+    }, "replayed delivery acknowledged again", 30000);
+
     // Inspect the real subscription after recovery. A second consumer still owns the shared source.
     const routines = await client.get(EventCenterRoutines, { session: h.session }, context);
     try {
@@ -626,7 +770,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     await new Promise<void>((resolve) => ghServer.close(() => resolve()));
     for (const sock of [...proxyStats.sockets]) sock.destroy();
     await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
-    for (const key of ["EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_WAIT_SECONDS", "EVENT_CENTER_POLL_INTERVAL_MS", "EVENT_CENTER_LIMIT", "EVENT_CENTER_SESSION"]) {
+    for (const key of ["EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS", "EVENT_CENTER_ALLOW_EVENT_REPLAY", "EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_WAIT_SECONDS", "EVENT_CENTER_POLL_INTERVAL_MS", "EVENT_CENTER_LIMIT", "EVENT_CENTER_SESSION"]) {
       if (savedEnv[key] === undefined) delete process.env[key]; else process.env[key] = savedEnv[key];
     }
     try { rmSync(tempRoot, { recursive: true, force: true }); } catch {}

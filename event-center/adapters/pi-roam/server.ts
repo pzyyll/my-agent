@@ -2,7 +2,7 @@
 // auto-provisioned Event Center consumer per Pi session or server plugin, and an SSE-driven delivery loop (with
 // explicit EVENT_CENTER_TRANSPORT=long-poll compatibility) back to the session. Every delivery client passes the
 // consumer id and reuses the global key; no per-consumer key is created.
-import { type Admit, type Admission, allow, contribute, defineFacet, deny, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type Admit, type Admission, allow, contribute, defineFacet, deny, forbidden, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
@@ -14,7 +14,11 @@ import { githubRegistrar } from "./github.server.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 import { serveProvider } from "./provider.server.ts";
 import { serveRoutines } from "./routines.server.ts";
+import type { SessionTools } from "./session-tools.server.ts";
 import { serveSettings } from "./settings.server.ts";
+import { getSubscription, manageSubscription, previewSubscription } from "./subscription-tools.server.ts";
+import { addGithubHookEvents, checkGithubHook } from "./hook-tools.server.ts";
+import { getEvent, listDeliveries, replayEvent } from "./delivery-tools.server.ts";
 
 type DeliveryEvent = { id: string; type: string; source_id: string; subject?: string; payload: Record<string, unknown>; occurred_at: string };
 type Target = {
@@ -83,6 +87,18 @@ function waitAbort(signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Server-side opt-ins for the gated writes: unset or any value other than "1" denies. */
+const WRITE_GATES = {
+  add_github_hook_events: "EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS",
+  replay_event: "EVENT_CENTER_ALLOW_EVENT_REPLAY",
+} as const;
+
+function requireWriteGate(tool: keyof typeof WRITE_GATES, confirm: unknown): void {
+  const env = WRITE_GATES[tool];
+  if (process.env[env] !== "1") throw forbidden(`event-center: ${tool} is disabled on this server (set ${env}=1 to allow it)`);
+  if (confirm !== true) throw invalid("args", `${tool} requires confirm: true after explicit user authorization`);
+}
+
 const EventCenterSwitches = eventCenterPlugin.thingValue(EventCenterToolsKind, "switches", switchesValue(EVENT_CENTER_SWITCHES));
 const TOOL_ALLOW: Admission<Record<string, never>> = allow({});
 const TOOL_DENY: Admission<Record<string, never>> = deny("event-center: management tools are available only to a session's worker");
@@ -106,7 +122,7 @@ export default defineFacet((host) => {
   host.serve(EventCenterAdmin, (_params, principal, _admitted) => {
     if (principal.kind !== "worker") throw new Error("event-center: management tools are only available to a session worker");
     const session = principal.session as unknown as string;
-    const sessionTools = async (ctx: Parameters<typeof settings.ensureConsumer>[0], github = false) => {
+    const sessionTools = async (ctx: Parameters<typeof settings.ensureConsumer>[0], github = false): Promise<SessionTools> => {
       const consumer = await settings.ensureConsumer(ctx, session);
       const config = await settings.connection(ctx, github ? ["token", "github"] : ["token"]);
       if (!config.baseUrl || !config.admin) throw new Error("event-center: configure the Event Center URL and token in global settings first");
@@ -116,32 +132,29 @@ export default defineFacet((host) => {
         registerGitHubWebhook: github ? githubRegistrar({ github: config.github, githubUrl: config.githubUrl }) : undefined,
         consumerId: consumer.consumerId,
       });
-      return { tools, client, consumerId: consumer.consumerId };
-    };
-    const ownedSubscription = async (ctx: Parameters<typeof settings.ensureConsumer>[0], subscription_id: string) => {
-      const { tools, client, consumerId } = await sessionTools(ctx);
-      let current: any;
-      try {
-        current = await client.getSubscription(subscription_id);
-      } catch (error) {
-        if (error instanceof EventCenterError && error.status === 404) throw invalid("args", "subscription not found for this session");
-        throw error;
-      }
-      if (current?.consumer_id !== consumerId) throw invalid("args", "subscription not found for this session");
-      const existing = current.filter && typeof current.filter === "object" && !Array.isArray(current.filter) ? { ...(current.filter as Record<string, unknown>) } : {};
-      return { tools, client, existing };
+      const ownedSubscription = async (subscription_id: string) => {
+        let current: any;
+        try {
+          current = await client.getSubscription(subscription_id);
+        } catch (error) {
+          if (error instanceof EventCenterError && error.status === 404) throw invalid("args", "subscription not found for this session");
+          throw error;
+        }
+        if (current?.consumer_id !== consumer.consumerId) throw invalid("args", "subscription not found for this session");
+        return current;
+      };
+      return {
+        client,
+        tools,
+        consumerId: consumer.consumerId,
+        ownedSubscription,
+        ...(github ? { github: { github: config.github, githubUrl: config.githubUrl } } : {}),
+      };
     };
     const filterObject = (filter: unknown): Record<string, unknown> | undefined => {
       if (filter === undefined) return undefined;
       if (filter === null || typeof filter !== "object" || Array.isArray(filter)) throw invalid("args", "filter must be an object");
       return filter as Record<string, unknown>;
-    };
-    const ruleShape = (rule: unknown): boolean => {
-      if (!rule || typeof rule !== "object" || Array.isArray(rule)) return false;
-      const record = rule as Record<string, unknown>;
-      if (Object.keys(record).some((key) => key !== "type" && key !== "conditions")) return false;
-      if (typeof record.type !== "string" || record.type.length === 0) return false;
-      return record.conditions === undefined || (Array.isArray(record.conditions) && record.conditions.length <= 16);
     };
     return {
       listSources: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? "", { page: page === true }),
@@ -157,32 +170,36 @@ export default defineFacet((host) => {
       },
       createWebhook: async (args, ctx) => (await sessionTools(ctx)).tools.events_create_webhook(args),
       listSubscriptions: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_list_subscriptions(query ?? "", { page: page === true }),
+      manageSubscription: async (args, ctx) => manageSubscription(args, await sessionTools(ctx)),
+      getSubscription: async (args, ctx) => getSubscription(args, await sessionTools(ctx)),
+      previewSubscription: async (args, ctx) => previewSubscription(args, await sessionTools(ctx)),
+      // The broker contract checks only the coarse JSON shape (simple keywords for the Go/Pi host); each handler
+      // re-validates its exact tool input before any lookup or write.
+      checkGithubHook: async (args, ctx) => checkGithubHook(args as Parameters<typeof checkGithubHook>[0], await sessionTools(ctx, true)),
+      addGithubHookEvents: async (args, ctx) => {
+        requireWriteGate("add_github_hook_events", args?.confirm);
+        return addGithubHookEvents(args as Parameters<typeof addGithubHookEvents>[0], await sessionTools(ctx, true));
+      },
+      getEvent: async (args, ctx) => getEvent(args, await sessionTools(ctx)),
+      listDeliveries: async (args, ctx) => listDeliveries(args as Parameters<typeof listDeliveries>[0], await sessionTools(ctx)),
+      replayEvent: async (args, ctx) => {
+        requireWriteGate("replay_event", args?.confirm);
+        return replayEvent(args as Parameters<typeof replayEvent>[0], await sessionTools(ctx));
+      },
       subscribe: async ({ source_id, filter }, ctx) => {
         const explicitFilter = filterObject(filter);
         const { tools, consumerId } = await sessionTools(ctx);
         return tools.events_subscribe({ consumer_id: consumerId, source_id, ...(explicitFilter === undefined ? {} : { filter: explicitFilter }) });
       },
-      setSubscriptionConditions: async ({ subscription_id, conditions }, ctx) => {
-        if (!Array.isArray(conditions)) throw invalid("args", "conditions must be an explicit array; pass [] to clear");
-        const { client, existing } = await ownedSubscription(ctx, subscription_id);
-        if (Object.prototype.hasOwnProperty.call(existing, "rules")) throw invalid("args", "subscription uses event rules; use set_subscription_rules");
-        delete existing.conditions;
-        const filter = conditions.length > 0 ? { ...existing, conditions } : existing;
-        return client.patchSubscription(subscription_id, { filter });
-      },
-      setSubscriptionRules: async ({ subscription_id, rules }, ctx) => {
-        if (!Array.isArray(rules)) throw invalid("args", "rules must be an explicit array; pass 1-64 event rules");
-        if (rules.length === 0 || rules.length > 64) throw invalid("args", "rules must contain 1-64 event rules");
-        if (!rules.every(ruleShape)) throw invalid("args", "each event rule needs a non-empty type and optional conditions array");
-        const { client, existing } = await ownedSubscription(ctx, subscription_id);
-        delete existing.types;
-        delete existing.conditions;
-        existing.rules = rules;
-        return client.patchSubscription(subscription_id, { filter: existing });
-      },
+      // Older workers expect a bare subscription, not the action envelope.
+      setSubscriptionConditions: async ({ subscription_id, conditions }, ctx) =>
+        (await manageSubscription({ action: "update", subscription_id, filter: { conditions } }, await sessionTools(ctx))).subscription,
+      setSubscriptionRules: async ({ subscription_id, rules }, ctx) =>
+        (await manageSubscription({ action: "update", subscription_id, filter: { rules } }, await sessionTools(ctx))).subscription,
       unsubscribe: async ({ subscription_id }, ctx) => {
-        const { tools } = await ownedSubscription(ctx, subscription_id);
-        return tools.events_unsubscribe(subscription_id);
+        const deps = await sessionTools(ctx);
+        await deps.ownedSubscription(subscription_id);
+        return deps.tools.events_unsubscribe(subscription_id);
       },
       pause: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_pause(source_id),
       resume: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_resume(source_id),

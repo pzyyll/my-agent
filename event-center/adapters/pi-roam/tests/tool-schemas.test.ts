@@ -1,11 +1,25 @@
-// Contract tests for eventCenterTools(): inputs decoded the way Pi Roam decodes tool call arguments (validateToolArguments:
-// structuredClone + pi-schema parse with coerce: true) and outputs checked without coercion, as the harness checks
-// structuredOutput. No live worker, broker or Event Center server is involved.
+// Declaration tests for eventCenterTools(): inputs decoded the way Pi Roam decodes tool call arguments
+// (validateToolArguments: structuredClone + pi-schema parse with coerce: true) and outputs checked without coercion,
+// as the harness checks structuredOutput. No live worker, broker or Event Center server is involved.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentTool, checkValue, type JsonObject } from "@earendil-works/pi-roam/v1";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
-import { EventCenterToolsKind } from "../contract.ts";
+import { EVENT_CENTER_SWITCHES, EventCenterToolsKind } from "../contract.ts";
+import {
+  getSubscriptionDescription,
+  manageSubscriptionDescription,
+  previewSubscriptionDescription,
+} from "../subscription-schemas.ts";
+import {
+  addGithubHookEventsDescription,
+  checkGithubHookDescription,
+} from "../hook-schemas.ts";
+import {
+  getEventDescription,
+  listDeliveriesDescription,
+  replayEventDescription,
+} from "../delivery-schemas.ts";
 import { eventCenterTools } from "../worker.ts";
 
 const VERBS = [
@@ -14,9 +28,49 @@ const VERBS = [
   "watch_github_releases",
   "create_webhook",
   "list_subscriptions",
+  "manage_subscription",
+  "unsubscribe",
+  "pause",
+  "resume",
+  "history",
+  "get_subscription",
+  "preview_subscription",
+  "check_github_hook",
+  "add_github_hook_events",
+  "get_event",
+  "list_deliveries",
+  "replay_event",
+] as const;
+
+const RETIRED_VERBS = ["subscribe", "set_subscription_conditions", "set_subscription_rules"] as const;
+const READ_VERBS = [
+  "list_sources",
+  "list_subscriptions",
+  "history",
+  "get_subscription",
+  "preview_subscription",
+  "check_github_hook",
+  "get_event",
+  "list_deliveries",
+] as const;
+const MUTATION_VERBS = [
+  "watch_github_repository",
+  "watch_github_releases",
+  "create_webhook",
+  "manage_subscription",
+  "unsubscribe",
+  "pause",
+  "resume",
+  "add_github_hook_events",
+  "replay_event",
+] as const;
+const LEGACY_SWITCHES = [
+  "list_sources",
+  "watch_github_repository",
+  "watch_github_releases",
+  "create_webhook",
+  "list_subscriptions",
   "subscribe",
-  "set_subscription_conditions",
-  "set_subscription_rules",
   "unsubscribe",
   "pause",
   "resume",
@@ -58,9 +112,11 @@ const subscription = {
   created_at: "2026-12-31T00:00:00Z",
   updated_at: "2026-12-31T00:00:00Z",
 };
-// The worker tests' fake server returns subscriptions without scope_mode and timestamps; the schema must accept both.
+// Some worker tests return subscriptions without scope_mode and timestamps; the schema must accept both.
 const minimalSubscription = { id: "sub-2", consumer_id: "consumer-1", source_id: "src-2", enabled: true, filter: {} };
 const condition = { field: "conclusion", operator: "in", values: ["failure", 1, "1", true, "true"] };
+const legacyFilter = { types: ["github.issue.opened"], conditions: [], exclude_actors: ["dependabot[bot]"] };
+const rulesFilter = { rules: [{ type: "github.issue.opened", conditions: [] }], exclude_actors: ["blocked"] };
 const rules = [
   { type: "github.issue.opened" },
   { type: "github.workflow_run.completed", conditions: [condition] },
@@ -84,9 +140,26 @@ const event = {
   duplicate_count: 0,
   cloudevent: { specversion: "1.0", id: "evt-1", source: "event-center", type: "github.workflow_run.completed", time: "2026-12-31T00:00:00Z", datacontenttype: "application/json", data: { conclusion: "failure" } },
 };
+const delivery = {
+  id: "del-1",
+  subscription_id: "sub-1",
+  consumer_id: "consumer-1",
+  event_id: "evt-1",
+  status: "acknowledged",
+  attempt_count: 1,
+  max_attempts: 5,
+  next_attempt_at: "2026-12-31T00:00:02Z",
+  acked_at: "2026-12-31T00:00:03Z",
+  created_at: "2026-12-31T00:00:00Z",
+  updated_at: "2026-12-31T00:00:03Z",
+};
 
-test("eventCenterTools exposes all 12 closed input contracts and non-empty output contracts", () => {
+test("eventCenterTools exposes all 17 closed input contracts and non-empty output contracts; retired verbs are gone", () => {
+  assert.equal(VERBS.length, 17);
   assert.deepEqual(eventCenterTools().map((entry) => entry.name).sort(), VERBS.map((verb) => agentTool(EventCenterToolsKind.name, verb)).sort());
+  for (const retired of RETIRED_VERBS) {
+    assert.equal(tools.has(agentTool(EventCenterToolsKind.name, retired)), false, `retired verb ${retired} must not be exposed`);
+  }
   for (const verb of VERBS) {
     const declared = tool(verb);
     assert.equal(declared.parameters.type, "object", `${verb} parameters type`);
@@ -96,7 +169,35 @@ test("eventCenterTools exposes all 12 closed input contracts and non-empty outpu
   }
 });
 
-test("defaults and limits are machine-readable and described", () => {
+test("switches keep every legacy name, keep subscribe for manage_subscription and add four independent switches", () => {
+  for (const legacy of LEGACY_SWITCHES) assert.ok((EVENT_CENTER_SWITCHES as readonly string[]).includes(legacy), `legacy switch ${legacy} must stay valid`);
+  for (const added of ["check_github_hook", "add_github_hook_events", "list_deliveries", "replay_event"]) {
+    assert.ok((EVENT_CENTER_SWITCHES as readonly string[]).includes(added), `missing switch ${added}`);
+  }
+  assert.equal(new Set(EVENT_CENTER_SWITCHES).size, EVENT_CENTER_SWITCHES.length);
+  assert.equal(EVENT_CENTER_SWITCHES.length, 14);
+});
+
+test("read-only replay annotations stay on reads and off mutations", () => {
+  for (const verb of READ_VERBS) assert.equal(tool(verb).replay, "safe", `${verb} is a read and must be replay safe`);
+  for (const verb of MUTATION_VERBS) assert.notEqual(tool(verb).replay, "safe", `${verb} is a mutation and must not be replay safe`);
+  assert.equal(tool("list_sources").scope, "main");
+  assert.equal(tool("manage_subscription").scope, "main");
+  assert.equal(tool("replay_event").scope, "main");
+});
+
+test("new tool declarations reuse the schema file descriptions", () => {
+  assert.equal(tool("manage_subscription").description, manageSubscriptionDescription);
+  assert.equal(tool("get_subscription").description, getSubscriptionDescription);
+  assert.equal(tool("preview_subscription").description, previewSubscriptionDescription);
+  assert.equal(tool("check_github_hook").description, checkGithubHookDescription);
+  assert.equal(tool("add_github_hook_events").description, addGithubHookEventsDescription);
+  assert.equal(tool("get_event").description, getEventDescription);
+  assert.equal(tool("list_deliveries").description, listDeliveriesDescription);
+  assert.equal(tool("replay_event").description, replayEventDescription);
+});
+
+test("defaults and limits of the kept tools remain machine-readable and described", () => {
   const listSources = tool("list_sources").parameters.properties;
   assert.equal(listSources.page.default, false);
   assert.equal(listSources.query.default, "");
@@ -147,87 +248,191 @@ test("defaults and limits are machine-readable and described", () => {
   assert.match(tool("history").description, /source_id/);
   assert.match(tool("history").description, /type/);
 
-  const conditionsParams = tool("set_subscription_conditions").parameters.properties;
-  assert.equal(conditionsParams.conditions.maxItems, 16);
-  assert.ok(conditionsParams.conditions.description.includes("[]"));
-  assert.match(tool("set_subscription_conditions").description, /set_subscription_rules/);
-  assert.match(tool("set_subscription_conditions").description, /exact JSON type/i);
-  assert.match(tool("set_subscription_conditions").description, /1-32/);
-
-  const rulesParams = tool("set_subscription_rules").parameters.properties;
-  assert.equal(rulesParams.rules.minItems, 1);
-  assert.equal(rulesParams.rules.maxItems, 64);
-  assert.equal(rulesParams.rules.items.additionalProperties, false);
-  assert.equal(rulesParams.rules.items.properties.type.minLength, 1);
-  assert.equal(rulesParams.rules.items.properties.conditions.anyOf[0].maxItems, 16);
-  const rulesText = tool("set_subscription_rules").description;
-  for (const expected of ["1-64", "single-type", "types", "conditions", "single_type_v1", "exclude_actors"]) assert.ok(rulesText.includes(expected), `set_subscription_rules description mentions ${expected}`);
-
-  const filter = tool("subscribe").parameters.properties.filter;
-  assert.ok(filter);
-  assert.match(tool("subscribe").description, /pending_repair/);
-  assert.match(tool("subscribe").description, /subscription_filter_mismatch/);
-  assert.match(tool("subscribe").description, /subscription_disabled/);
-  assert.match(tool("subscribe").description, /exclude_actors/);
-
   assert.match(tool("unsubscribe").description, /delivery records/);
   assert.match(tool("unsubscribe").description, /shared source/);
   assert.match(tool("pause").description, /shared source/);
   assert.match(tool("resume").description, /shared source/);
+
+  const manageText = tool("manage_subscription").description;
+  for (const expected of ["create", "update", "pause", "resume", "pending_repair", "subscription_filter_mismatch", "subscription_disabled", "exclude_actors", "compare-and-swap"]) {
+    assert.ok(manageText.includes(expected), `manage_subscription description mentions ${expected}`);
+  }
+  assert.match(tool("preview_subscription").description, /50/);
+  assert.match(tool("preview_subscription").description, /never changes/);
+  assert.match(tool("check_github_hook").description, /read-only/i);
+  assert.match(tool("check_github_hook").description, /indeterminate/);
+  assert.match(tool("add_github_hook_events").description, /EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS/);
+  assert.match(tool("add_github_hook_events").description, /confirm/);
+  assert.match(tool("replay_event").description, /opt-in/);
+  assert.match(tool("replay_event").description, /idempotency_key/);
+  assert.match(tool("replay_event").description, /409/);
+  assert.match(tool("list_deliveries").description, /intake/);
+  assert.match(tool("list_deliveries").description, /1-100/);
+});
+
+test("manage_subscription accepts only the fields of its action and never silently drops nulls or unknown fields", () => {
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1" }), { action: "create", source_id: "src-1" });
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", filter: {} }).filter, {});
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", filter: legacyFilter }).filter, legacyFilter);
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", filter: rulesFilter }).filter, rulesFilter);
+
+  rejects("manage_subscription", { action: "create" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", subscription_id: "sub-1" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", filter: null });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", surprise: true });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", filter: { types: ["x"], rules: [{ type: "x" }] } });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", filter: { rules: [] } });
+
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: [] } }).filter, { conditions: [] });
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { exclude_actors: [] } }).filter, { exclude_actors: [] });
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules, exclude_actors: ["bot"] } }).filter, { rules, exclude_actors: ["bot"] });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1" });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: {} });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { types: ["github.issue.opened"] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules, conditions: [] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: null } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { exclude_actors: null } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: null });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", source_id: "src-1", filter: { exclude_actors: [] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { exclude_actors: [], surprise: true } });
+
+  assert.deepEqual(decode("manage_subscription", { action: "pause", subscription_id: "sub-1" }), { action: "pause", subscription_id: "sub-1" });
+  assert.deepEqual(decode("manage_subscription", { action: "resume", subscription_id: "sub-1" }), { action: "resume", subscription_id: "sub-1" });
+  rejects("manage_subscription", { action: "pause" });
+  rejects("manage_subscription", { action: "resume" });
+  rejects("manage_subscription", { action: "pause", subscription_id: "sub-1", filter: { exclude_actors: [] } });
+  rejects("manage_subscription", { action: "resume", subscription_id: "sub-1", source_id: "src-1" });
+  rejects("manage_subscription", { action: "resume", source_id: "src-1" });
+  rejects("manage_subscription", { action: "delete", subscription_id: "sub-1" });
+});
+
+test("get_subscription and preview_subscription validate their exact shapes", () => {
+  assert.deepEqual(decode("get_subscription", { subscription_id: "sub-1" }), { subscription_id: "sub-1" });
+  rejects("get_subscription", {});
+  rejects("get_subscription", { subscription_id: "" });
+  rejects("get_subscription", { subscription_id: "sub-1", extra: true });
+
+  assert.deepEqual(decode("preview_subscription", { source_id: "src-1", filter: {} }), { source_id: "src-1", filter: {} });
+  assert.deepEqual(decode("preview_subscription", { source_id: "src-1", filter: { rules }, event_id: "evt-1" }), { source_id: "src-1", filter: { rules }, event_id: "evt-1" });
+  assert.deepEqual(decode("preview_subscription", { subscription_id: "sub-1" }), { subscription_id: "sub-1" });
+  assert.deepEqual(decode("preview_subscription", { subscription_id: "sub-1", filter: legacyFilter, event_id: "evt-1" }).filter, legacyFilter);
+  rejects("preview_subscription", {});
+  rejects("preview_subscription", { source_id: "src-1" });
+  rejects("preview_subscription", { source_id: "src-1", subscription_id: "sub-1", filter: {} });
+  rejects("preview_subscription", { source_id: "src-1", filter: null });
+  rejects("preview_subscription", { source_id: "src-1", filter: { types: ["x"], rules: [{ type: "x" }] } });
+  rejects("preview_subscription", { subscription_id: "sub-1", filter: null });
+  rejects("preview_subscription", { subscription_id: "sub-1", filter: { rules: [{ type: "x" }], conditions: [] } });
+  rejects("preview_subscription", { subscription_id: "sub-1", event_id: "" });
+  rejects("preview_subscription", { subscription_id: "sub-1", surprise: true });
+});
+
+test("hook tool inputs are closed, reject nulls and wildcards, and require literal confirm for the gated write", () => {
+  assert.deepEqual(decode("check_github_hook", { source_id: "src-1" }), { source_id: "src-1" });
+  assert.deepEqual(decode("check_github_hook", { source_id: "src-1", subscription_id: "sub-1", events: ["issues", "pull_request"] }), { source_id: "src-1", subscription_id: "sub-1", events: ["issues", "pull_request"] });
+  rejects("check_github_hook", {});
+  rejects("check_github_hook", { source_id: "" });
+  rejects("check_github_hook", { source_id: "src-1", subscription_id: null });
+  rejects("check_github_hook", { source_id: "src-1", events: null });
+  rejects("check_github_hook", { source_id: "src-1", events: [] });
+  rejects("check_github_hook", { source_id: "src-1", events: ["*"] });
+  rejects("check_github_hook", { source_id: "src-1", events: ["Bad-Name"] });
+  rejects("check_github_hook", { source_id: "src-1", events: Array.from({ length: 51 }, () => "issues") });
+  rejects("check_github_hook", { source_id: "src-1", repository: "acme/repo" });
+
+  const add = { source_id: "src-1", events: ["issues"], confirm: true };
+  assert.deepEqual(decode("add_github_hook_events", add), add);
+  rejects("add_github_hook_events", { source_id: "src-1", events: ["issues"] });
+  rejects("add_github_hook_events", { ...add, confirm: false });
+  rejects("add_github_hook_events", { ...add, confirm: "true" });
+  rejects("add_github_hook_events", { ...add, confirm: 1 });
+  rejects("add_github_hook_events", { ...add, events: [] });
+  rejects("add_github_hook_events", { ...add, events: ["*"] });
+  rejects("add_github_hook_events", { ...add, events: ["bad category"] });
+  rejects("add_github_hook_events", { ...add, events: Array.from({ length: 51 }, () => "issues") });
+  rejects("add_github_hook_events", { ...add, repository: "acme/repo" });
+  rejects("add_github_hook_events", { source_id: "src-1", events: ["issues"], confirm: true, hook_id: 9001 });
+});
+
+test("gated write inputs require the literal boolean confirm true and reject coerced or missing values", () => {
+  const replay = { event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "replay-key-1" };
+  assert.deepEqual(decode("replay_event", { ...replay, confirm: true }), { ...replay, confirm: true });
+  rejects("replay_event", replay);
+  rejects("replay_event", { ...replay, confirm: false });
+  rejects("replay_event", { ...replay, confirm: "true" });
+  rejects("replay_event", { ...replay, confirm: 1 });
+  rejects("replay_event", { ...replay, confirm: null });
+  rejects("replay_event", { ...replay, confirm: true, event_id: "" });
+  rejects("replay_event", { ...replay, confirm: true, subscription_id: "" });
+  rejects("replay_event", { ...replay, confirm: true, idempotency_key: "" });
+  rejects("replay_event", { ...replay, confirm: true, idempotency_key: "   " });
+  rejects("replay_event", { ...replay, confirm: true, idempotency_key: "k".repeat(201) });
+  rejects("replay_event", { ...replay, confirm: true, surprise: true });
+  assert.equal(decode("replay_event", { ...replay, confirm: true, idempotency_key: "k".repeat(200) }).idempotency_key.length, 200);
+});
+
+test("list_deliveries and get_event inputs are closed and bounded", () => {
+  assert.deepEqual(decode("list_deliveries", { subscription_id: "sub-1" }), { subscription_id: "sub-1" });
+  assert.deepEqual(
+    decode("list_deliveries", { subscription_id: "sub-1", event_id: "evt-1", status: "retry", limit: 25, cursor: "cursor-1" }),
+    { subscription_id: "sub-1", event_id: "evt-1", status: "retry", limit: 25, cursor: "cursor-1" },
+  );
+  for (const status of ["pending", "leased", "retry", "acknowledged", "dead_letter"]) {
+    assert.equal(decode("list_deliveries", { subscription_id: "sub-1", status }).status, status);
+  }
+  rejects("list_deliveries", {});
+  rejects("list_deliveries", { subscription_id: "" });
+  rejects("list_deliveries", { subscription_id: "sub-1", status: "delivered" });
+  rejects("list_deliveries", { subscription_id: "sub-1", limit: 0 });
+  rejects("list_deliveries", { subscription_id: "sub-1", limit: 101 });
+  rejects("list_deliveries", { subscription_id: "sub-1", cursor: "" });
+  rejects("list_deliveries", { subscription_id: "sub-1", consumer_id: "consumer-other" });
+  rejects("list_deliveries", { subscription_id: "sub-1", surprise: true });
+
+  assert.deepEqual(decode("get_event", { event_id: "evt-1" }), { event_id: "evt-1" });
+  rejects("get_event", {});
+  rejects("get_event", { event_id: "" });
+  rejects("get_event", { event_id: "evt-1", extra: true });
 });
 
 test("single-type rules and top-level filters parse separately; mixed forms and empty rules are rejected without dropping fields", () => {
-  const decodedRules = decode("set_subscription_rules", { subscription_id: "sub-1", rules });
-  assert.deepEqual(decodedRules, { subscription_id: "sub-1", rules });
-  assert.deepEqual(decode("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "github.issue.opened", conditions: [] }] }).rules[0].conditions, []);
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules } }).filter.rules, rules);
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "github.issue.opened", conditions: [] }] } }).filter.rules[0].conditions, []);
 
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ types: ["github.issue.opened"] }] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "github.issue.opened", types: ["github.issue.opened"] }] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "github.issue.opened", extra: true }] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ conditions: [] }] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "" }] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: Array.from({ length: 65 }, (_, index) => ({ type: `github.event.${index}` })) });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "github.issue.opened", conditions: "failure" }] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "github.issue.opened", conditions: Array.from({ length: 17 }, () => condition) }] });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules, extra: "not dropped" });
-  assert.deepEqual(decode("set_subscription_rules", { subscription_id: "sub-1", rules: Array.from({ length: 64 }, (_, index) => ({ type: `github.event.${index}` })) }).rules.length, 64);
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ types: ["github.issue.opened"] }] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "github.issue.opened", types: ["github.issue.opened"] }] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "github.issue.opened", extra: true }] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ conditions: [] }] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "" }] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: Array.from({ length: 65 }, (_, index) => ({ type: `github.event.${index}` })) } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "github.issue.opened", conditions: "failure" }] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "github.issue.opened", conditions: Array.from({ length: 17 }, () => condition) }] } });
+  assert.equal(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: Array.from({ length: 64 }, (_, index) => ({ type: `github.event.${index}` })) } }).filter.rules.length, 64);
 
-  // Legacy top-level filters and event-rule filters are separate shapes; exclude_actors is shared and kept.
-  const legacyFilter = { types: ["github.issue.opened"], conditions: [], exclude_actors: ["dependabot[bot]"] };
-  assert.deepEqual(decode("subscribe", { source_id: "src-1", filter: legacyFilter }).filter, legacyFilter);
-  const rulesFilter = { rules: [{ type: "github.issue.opened", conditions: [] }], exclude_actors: ["blocked"] };
-  assert.deepEqual(decode("subscribe", { source_id: "src-1", filter: rulesFilter }).filter, rulesFilter);
   assert.deepEqual(decode("watch_github_repository", { repository: "acme/repo", register: false, filter: legacyFilter }).filter, legacyFilter);
-  assert.deepEqual(decode("subscribe", { source_id: "src-1" }), { source_id: "src-1" });
-  assert.deepEqual(decode("subscribe", { source_id: "src-1", filter: {} }).filter, {});
-  assert.deepEqual(decode("subscribe", { source_id: "src-1", filter: { conditions: [] } }).filter, { conditions: [] });
-
-  rejects("subscribe", { source_id: "src-1", filter: { types: ["github.issue.opened"], rules: [{ type: "github.issue.opened" }] } });
-  rejects("subscribe", { source_id: "src-1", filter: { rules: [{ type: "github.issue.opened" }], conditions: [] } });
-  rejects("subscribe", { source_id: "src-1", filter: { rules: [{ type: "github.issue.opened" }], types: [] } });
-  rejects("subscribe", { source_id: "src-1", filter: { types: ["github.issue.opened"], surprise: true } });
-  rejects("subscribe", { source_id: "src-1", filter: { rules: [] } });
-  rejects("subscribe", { source_id: "src-1", filter: { rules: [{ types: ["github.issue.opened"] }] } });
+  assert.deepEqual(decode("watch_github_repository", { repository: "acme/repo", register: false, filter: rulesFilter }).filter, rulesFilter);
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { types: ["github.issue.opened"], rules: [{ type: "github.issue.opened" }] } });
   rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { rules: [{ type: "github.issue.opened" }], conditions: [] } });
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { types: ["github.issue.opened"], surprise: true } });
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { rules: [] } });
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { rules: [{ types: ["github.issue.opened"] }] } });
   rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: [] });
   // Pi Roam drops null in optional properties whose schema rejects null. Scope-affecting nulls must be rejected rather
   // than dropped, so they never silently widen a subscription.
-  rejects("subscribe", { source_id: "src-1", filter: null });
   rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: null });
-  rejects("subscribe", { source_id: "src-1", filter: { types: ["x"], conditions: null } });
-  rejects("subscribe", { source_id: "src-1", filter: { types: null } });
-  rejects("subscribe", { source_id: "src-1", filter: { exclude_actors: null } });
-  rejects("subscribe", { source_id: "src-1", filter: { rules: [{ type: "x", conditions: null }] } });
-  rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "x", conditions: null }] });
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { types: null } });
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { conditions: null } });
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { exclude_actors: null } });
+  rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { rules: [{ type: "x", conditions: null }] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "x", conditions: null }] } });
 });
 
 test("conditions accept exact JSON-typed values, preserve explicit empty arrays and reject invalid values", () => {
   const kept = [{ field: "conclusion", operator: "in", values: ["failure", 1, "1", true, "true", false, -5, 9007199254740991, -9007199254740991, "null"] }];
-  assert.deepEqual(decode("set_subscription_conditions", { subscription_id: "sub-1", conditions: kept }).conditions, kept);
-  const cleared = decode("set_subscription_conditions", { subscription_id: "sub-1", conditions: [] });
-  assert.deepEqual(cleared, { subscription_id: "sub-1", conditions: [] });
-  assert.ok(Object.hasOwn(cleared, "conditions"));
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: kept } }).filter.conditions, kept);
+  const cleared = decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: [] } });
+  assert.deepEqual(cleared.filter, { conditions: [] });
 
   const invalidConditions = [
     { field: "bad-field", operator: "in", values: ["failure"] },
@@ -249,13 +454,13 @@ test("conditions accept exact JSON-typed values, preserve explicit empty arrays 
     { field: "conclusion", operator: "in", values: ["failure"], unexpected: 1 },
   ];
   for (const invalid of invalidConditions) {
-    rejects("set_subscription_conditions", { subscription_id: "sub-1", conditions: [invalid] });
-    rejects("set_subscription_rules", { subscription_id: "sub-1", rules: [{ type: "github.workflow_run.completed", conditions: [invalid] }] });
-    rejects("subscribe", { source_id: "src-1", filter: { conditions: [invalid] } });
+    rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: [invalid] } });
+    rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [{ type: "github.workflow_run.completed", conditions: [invalid] }] } });
+    rejects("watch_github_repository", { repository: "acme/repo", register: false, filter: { conditions: [invalid] } });
+    rejects("preview_subscription", { source_id: "src-1", filter: { conditions: [invalid] } });
   }
-  rejects("set_subscription_conditions", { subscription_id: "sub-1" });
-  rejects("set_subscription_conditions", { subscription_id: "sub-1", conditions: "failure" });
-  rejects("set_subscription_conditions", { subscription_id: "sub-1", conditions: Array.from({ length: 17 }, () => condition) });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: "failure" } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: Array.from({ length: 17 }, () => condition) } });
   rejects("create_webhook", { name: "" });
   rejects("create_webhook", { name: "x".repeat(201) });
   rejects("create_webhook", { name: "hook", verification_type: "nope" });
@@ -266,7 +471,6 @@ test("conditions accept exact JSON-typed values, preserve explicit empty arrays 
   assert.equal(decode("watch_github_releases", { repository: "acme/repo", interval_seconds: 86400 }).interval_seconds, 86400);
   rejects("watch_github_repository", { repository: "" });
   rejects("watch_github_repository", { repository: "acme/repo", name: "x".repeat(201) });
-  rejects("watch_github_repository", { repository: "" });
 });
 
 test("the three list tools expose an optional page flag with its default and accept query strings unchanged", () => {
@@ -323,19 +527,28 @@ test("output schemas describe success, partial success and repair results for th
   rejectsOutput("create_webhook", { webhook });
 });
 
-test("output schemas describe subscription results and shared source controls", () => {
-  acceptsOutput("subscribe", subscription);
-  acceptsOutput("subscribe", minimalSubscription);
-  acceptsOutput("subscribe", { subscription, pending_repair: { repository: "*", sourceId: "src-1", reason: "subscription_disabled", webhookUrl: "", subscriptionId: "sub-1" } });
-  rejectsOutput("subscribe", { pending_repair: pendingRepair });
+test("output schemas describe management, lookup and preview results", () => {
+  acceptsOutput("manage_subscription", { action: "create", changed: true, subscription });
+  acceptsOutput("manage_subscription", { action: "update", changed: false, subscription: minimalSubscription });
+  acceptsOutput("manage_subscription", { action: "create", changed: true, subscription, pending_repair: pendingRepair });
+  rejectsOutput("manage_subscription", { changed: true, subscription });
+  rejectsOutput("manage_subscription", { action: "delete", changed: true, subscription });
+  rejectsOutput("manage_subscription", { action: "create", changed: "yes", subscription });
+  rejectsOutput("manage_subscription", { action: "create", changed: true });
+  rejectsOutput("manage_subscription", { action: "create", changed: true, subscription, pending_repair: { reason: "missing fields" } });
 
-  const withConditions = { ...subscription, filter: { types: ["github.workflow_run.completed"], exclude_actors: ["bot"], conditions: [condition] } };
-  const withRules = { ...subscription, filter: { exclude_actors: ["bot"], rules } };
-  acceptsOutput("set_subscription_conditions", withConditions);
-  acceptsOutput("set_subscription_conditions", minimalSubscription);
-  rejectsOutput("set_subscription_conditions", { ...subscription, filter: { types: ["x"], rules: [{ type: "y" }] } });
-  acceptsOutput("set_subscription_rules", withRules);
-  rejectsOutput("set_subscription_rules", { ...subscription, filter: { rules: [] } });
+  acceptsOutput("get_subscription", subscription);
+  acceptsOutput("get_subscription", minimalSubscription);
+  rejectsOutput("get_subscription", { items: [subscription] });
+  rejectsOutput("get_subscription", { ...minimalSubscription, enabled: "yes" });
+
+  acceptsOutput("preview_subscription", { sample_size: 0, matched_count: 0, items: [] });
+  acceptsOutput("preview_subscription", { sample_size: 1, matched_count: 1, items: [{ event_id: "evt-1", type: "github.issue.opened", matched: true, reasons: [] }] });
+  acceptsOutput("preview_subscription", { sample_size: 2, matched_count: 0, items: [{ event_id: "evt-1", type: "github.issue.opened", matched: false, reasons: ["type", "actor"] }] });
+  rejectsOutput("preview_subscription", { sample_size: -1, matched_count: 0, items: [] });
+  rejectsOutput("preview_subscription", { sample_size: 1, matched_count: 0, items: [{ event_id: "evt-1", type: "github.issue.opened", matched: "no", reasons: [] }] });
+  rejectsOutput("preview_subscription", { sample_size: 1, matched_count: 0, items: [{ event_id: "evt-1", type: "github.issue.opened", matched: false, reasons: [1] }] });
+  rejectsOutput("preview_subscription", { items: [] });
 
   acceptsOutput("unsubscribe", { unsubscribed: "sub-1" });
   rejectsOutput("unsubscribe", {});
@@ -350,4 +563,50 @@ test("output schemas describe subscription results and shared source controls", 
   acceptsOutput("history", [dynamicEvent]);
   assert.deepEqual(dynamicEvent, before);
   acceptsOutput("list_sources", [{ source: { ...source, metadata: { arbitrary: { deep: true } }, extra_field: "kept" }, webhook, extra_wrapper_field: "kept" }]);
+});
+
+test("output schemas describe hook diagnosis and additive repair results", () => {
+  const diagnosis = {
+    source_id: "src-1", repository: "acme/repo", webhook_url: "https://events.test/hooks/wh_1",
+    stored_hook_id: 9001, hook_found: true, hook_id: 9001, matched_by: "stored_id",
+    stored_id_matches: true, url_matches: true, active: true,
+    registered: ["issues"], requested: ["issues"], missing: [], indeterminate: [], ok: true, reasons: [],
+  };
+  acceptsOutput("check_github_hook", diagnosis);
+  acceptsOutput("check_github_hook", { ...diagnosis, subscription_id: "sub-1", stored_hook_id: null, hook_found: false, active: false, ok: false, reasons: ["github_hook_missing"], pending_repair: pendingRepair });
+  rejectsOutput("check_github_hook", { ...diagnosis, ok: "yes" });
+  rejectsOutput("check_github_hook", { ...diagnosis, matched_by: "guess" });
+  rejectsOutput("check_github_hook", { ...diagnosis, pending_repair: { reason: "missing fields" } });
+  rejectsOutput("check_github_hook", { source_id: "src-1" });
+
+  const repaired = { source_id: "src-1", repository: "acme/repo", webhook_url: "https://events.test/hooks/wh_1", hook_id: 9001, changed: true, requested: ["issues"], added: ["issues"], registered: ["issues"] };
+  acceptsOutput("add_github_hook_events", repaired);
+  acceptsOutput("add_github_hook_events", { ...repaired, changed: false, added: [], registered: ["issues"] });
+  rejectsOutput("add_github_hook_events", { ...repaired, changed: "yes" });
+  rejectsOutput("add_github_hook_events", { ...repaired, hook_id: 0 });
+  rejectsOutput("add_github_hook_events", { ...repaired, lease_token: "leak" });
+});
+
+test("output schemas for event and delivery diagnosis allowlist safe fields only", () => {
+  acceptsOutput("get_event", event);
+  acceptsOutput("get_event", { id: "evt-minimal" });
+  rejectsOutput("get_event", { ...event, id: 42 });
+  rejectsOutput("get_event", { type: "github.issue.opened" });
+
+  acceptsOutput("list_deliveries", { items: [] });
+  acceptsOutput("list_deliveries", { items: [delivery] });
+  acceptsOutput("list_deliveries", { items: [delivery, { ...delivery, id: "del-2", status: "dead_letter", acked_at: null }], next_cursor: "cursor-2" });
+  rejectsOutput("list_deliveries", { items: [{ ...delivery, lease_token: "secret-lease" }] });
+  rejectsOutput("list_deliveries", { items: [{ ...delivery, lease_expires_at: "2026-12-31T00:05:00Z" }] });
+  rejectsOutput("list_deliveries", { items: [{ ...delivery, error: "raw upstream error" }] });
+  rejectsOutput("list_deliveries", { items: [{ ...delivery, status: "unknown" }] });
+  rejectsOutput("list_deliveries", { next_cursor: "cursor-only" });
+  rejectsOutput("list_deliveries", { items: [{ ...delivery, id: 7 }] });
+
+  acceptsOutput("replay_event", delivery);
+  acceptsOutput("replay_event", { ...delivery, id: "del-replay", status: "pending", acked_at: null });
+  rejectsOutput("replay_event", { items: [delivery] });
+  rejectsOutput("replay_event", { ...delivery, lease_token: "secret-lease" });
+  rejectsOutput("replay_event", { ...delivery, error: "raw upstream error" });
+  rejectsOutput("replay_event", { ...delivery, id: 7 });
 });

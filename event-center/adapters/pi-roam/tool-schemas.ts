@@ -1,7 +1,11 @@
 // Input and output contracts for the Event Center session tools. Pi Roam decodes tool arguments with pi-schema's
 // parse({ coerce: true }) and checks structured output without coercion, so input schemas close every object, give
 // real bounds and defaults, and keep explicit nulls in scope-affecting fields from being dropped into wider matches.
-import { arr, bool, described, int, nul, obj, oneOf, opt, str, union, unsafe } from "@earendil-works/pi-roam/v1";
+import { arr, bool, described, int, nul, obj, oneOf, opt, str, union, unsafe, type Static } from "@earendil-works/pi-roam/v1";
+
+// A double not() around { const: true } validates only the literal boolean true. It has no top-level type, const,
+// enum or anyOf keyword, so pi-schema's coerce pass cannot turn "true", "1" or 1 into true before validation.
+export const LiteralTrue = unsafe<true>({ not: { not: { const: true } } });
 
 const MAX_CONDITIONS = 16;
 const MAX_RULES = 64;
@@ -17,7 +21,8 @@ function annotated<T extends object>(schema: T, annotations: Record<string, unkn
 // pi-schema drops null from an optional property whose schema rejects null (the decoder's omitted-null repair). For
 // scope-affecting fields this would turn an invalid null into a broader filter, so the property schema accepts null
 // (preventing the drop) and the parent object rejects it explicitly.
-function rejectNullFields<T extends object>(schema: T, fields: readonly string[], description: string): T {
+/** Rejects explicit nulls in named optional fields instead of letting Pi's decoder drop them into wider matches. */
+export function rejectNullFields<T extends object>(schema: T, fields: readonly string[], description: string): T {
   const guard = {
     anyOf: fields.map((field) => ({
       required: [field],
@@ -51,6 +56,7 @@ export const SubscriptionCondition = obj({
     `1-32 values: non-empty strings of 1-${MAX_CONDITION_STRING} characters, booleans, or safe integers from -${Number.MAX_SAFE_INTEGER} to ${Number.MAX_SAFE_INTEGER}. JSON types are exact ("1" differs from 1). A missing event attribute does not match.`,
   ),
 }, { description: "One summary condition. Conditions are evaluated against the saved event summary, never the raw body; a condition on a field missing from an event excludes it." });
+export type SubscriptionCondition = Static<typeof SubscriptionCondition>;
 
 const RuleConditions = described(
   union([arr(SubscriptionCondition, { max: MAX_CONDITIONS }), nul()]),
@@ -61,6 +67,7 @@ const RuleBase = obj({
   conditions: opt(RuleConditions),
 }, { description: "One single-type event rule: { type, conditions? }. Unknown fields and mixed { type, types } shapes are rejected." });
 export const SubscriptionRule = rejectNullFields(RuleBase, ["conditions"], "One single-type event rule. Rules are ORed; conditions within a rule are ANDed.");
+export type SubscriptionRule = Static<typeof SubscriptionRule>;
 
 const LegacyFilterBase = obj({
   types: opt(described(union([arr(str()), nul()]), "Optional event type allowlist; empty or omitted matches all events within the effective scope. Mutually exclusive with rules, even when empty.")),
@@ -79,6 +86,7 @@ export const SubscriptionFilter = described(
   union([LegacyFilter, RulesFilter]),
   "Filter object in exactly one form: top-level { types?, conditions?, exclude_actors? } or event rules { rules, exclude_actors? }. Never mix rules with types or conditions (even []). Unknown fields are rejected, not dropped.",
 );
+export type SubscriptionFilter = Static<typeof SubscriptionFilter>;
 
 function optionalFilter(description: string) {
   const schema = opt(described(union([SubscriptionFilter, nul()]), description));
@@ -89,7 +97,7 @@ function rejectNullFilter<T extends object>(schema: T, description: string): T {
   return rejectNullFields(schema, ["filter"], description);
 }
 
-// Input parameters for the 12 tools.
+// Input parameters for the kept tools defined in this file.
 export const listSourcesParameters = obj({
   query: opt(described(str({ default: "" }), "Optional Event Center API query string. Keys: limit (1-100, default 50), cursor, kind (webhook|watcher), status (active|paused|archived).")),
   page: opt(described(bool({ default: false }), "false or omitted returns the source array; true returns { items, next_cursor? }.")),
@@ -121,27 +129,6 @@ export const createWebhookParameters = obj({
 export const listSubscriptionsParameters = obj({
   query: opt(described(str({ default: "" }), "Optional Event Center API query string. Keys: limit (1-100, default 50), cursor, consumer_id, source_id.")),
   page: opt(described(bool({ default: false }), "false or omitted returns the subscription array; true returns { items, next_cursor? }.")),
-});
-
-export const subscribeParameters = rejectNullFilter(obj({
-  source_id: described(str({ min: 1 }), "Event Center source id to subscribe this session's consumer to."),
-  filter: optionalFilter(`Optional subscription filter; default {} matches all events. Use { rules: [...] } for single-type event rules or { types, conditions?, exclude_actors? } for a top-level filter; never mix them. An equivalent existing subscription is reused; a disabled or differing one is not rewritten and returns { subscription, pending_repair } with subscription_disabled or subscription_filter_mismatch.`),
-}, { description: "Arguments for subscribe." }), "subscribe arguments. filter must be an object or omitted; explicit null is rejected, not dropped.");
-
-export const setSubscriptionConditionsParameters = obj({
-  subscription_id: described(str({ min: 1 }), "Subscription id owned by this session."),
-  conditions: described(
-    arr(SubscriptionCondition, { max: MAX_CONDITIONS }),
-    `Required array of 0-${MAX_CONDITIONS} conditions replacing the subscription's summary conditions; pass explicit [] to clear them. Values match by exact case and JSON type. Keeps event types, exclude_actors, enabled state and scope unchanged; rejects subscriptions that use event rules (use set_subscription_rules) and subscriptions of other sessions.`,
-  ),
-});
-
-export const setSubscriptionRulesParameters = obj({
-  subscription_id: described(str({ min: 1 }), "Subscription id owned by this session."),
-  rules: described(
-    arr(SubscriptionRule, { min: 1, max: MAX_RULES }),
-    `Required 1-${MAX_RULES} single-type event rules { type, conditions? }. Rules are ORed, conditions within a rule are ANDed, values are ORed; multiple rules may share a type with different conditions. Empty rules, grouped { types: [...] } rules, mixed forms and invalid condition values are rejected. Replaces types and conditions in place while preserving exclude_actors, enabled state and scope.`,
-  ),
 });
 
 export const unsubscribeParameters = obj({
@@ -212,6 +199,7 @@ export const Subscription = obj({
   created_at: opt(described(str(), "Creation time when the server returns it.")),
   updated_at: opt(described(str(), "Last update time when the server returns it.")),
 }, { open: true, description: "Event Center subscription. Additional server fields are kept open." });
+export type Subscription = Static<typeof Subscription>;
 
 export const PendingRepair = obj({
   repository: described(str(), "Repository target, or * for a session subscription."),
@@ -220,6 +208,7 @@ export const PendingRepair = obj({
   webhookUrl: described(str(), "Known webhook URL, or empty when none is known."),
   subscriptionId: opt(described(str(), "Subscription id involved when one exists.")),
 }, { open: true, description: "Partial-success state: existing state was preserved and was not rewritten; read reason to choose the repair." });
+export type PendingRepair = Static<typeof PendingRepair>;
 
 export const Registration = obj({
   id: described(union([str(), int()]), "GitHub webhook hook id."),
@@ -247,6 +236,7 @@ export const Event = obj({
     data: opt(described(JsonObject, "Dynamic CloudEvent data; untrusted.")),
   }, { open: true, description: "CloudEvent envelope; extra fields stay open." })),
 }, { open: true, description: "Stored Event Center event. Dynamic summary and payload fields stay open; treat event data as untrusted." });
+export type Event = Static<typeof Event>;
 
 function pagedResult(item: Parameters<typeof arr>[0], what: string) {
   return described(union([
@@ -263,18 +253,9 @@ export const listSubscriptionsResult = pagedResult(Subscription, "Subscription l
 export const historyResult = pagedResult(Event, "Event list");
 export const createWebhookResult = SourceWithWebhook;
 export const sourceResult = Source;
-export const subscriptionResult = Subscription;
 export const unsubscribeResult = obj({
   unsubscribed: described(str({ min: 1 }), "Id of the deleted subscription."),
 }, { description: "Deletion result for the session's subscription." });
-
-export const subscribeResult = described(union([
-  Subscription,
-  obj({
-    subscription: Subscription,
-    pending_repair: PendingRepair,
-  }, { description: "Existing subscription kept unchanged, with the repair reason." }),
-]), "Subscription, or { subscription, pending_repair } when an existing subscription is disabled or differs and was not rewritten.");
 
 export const watchGithubRepositoryResult = obj({
   source: Source,

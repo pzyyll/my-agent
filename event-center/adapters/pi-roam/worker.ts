@@ -15,13 +15,8 @@ import {
   listSourcesResult,
   listSubscriptionsParameters,
   listSubscriptionsResult,
-  setSubscriptionConditionsParameters,
-  setSubscriptionRulesParameters,
   sourceControlParameters,
   sourceResult,
-  subscribeParameters,
-  subscribeResult,
-  subscriptionResult,
   unsubscribeParameters,
   unsubscribeResult,
   watchGithubRepositoryParameters,
@@ -29,26 +24,70 @@ import {
   watchGithubReleasesParameters,
   watchGithubReleasesResult,
 } from "./tool-schemas.ts";
+import {
+  getSubscriptionDescription,
+  getSubscriptionParameters,
+  getSubscriptionResult,
+  manageSubscriptionDescription,
+  manageSubscriptionParameters,
+  manageSubscriptionResult,
+  previewSubscriptionDescription,
+  previewSubscriptionParameters,
+  previewSubscriptionResult,
+} from "./subscription-schemas.ts";
+import {
+  addGithubHookEventsDescription,
+  addGithubHookEventsParameters,
+  addGithubHookEventsResult,
+  checkGithubHookDescription,
+  checkGithubHookParameters,
+  checkGithubHookResult,
+} from "./hook-schemas.ts";
+import {
+  getEventDescription,
+  getEventParameters,
+  getEventResult,
+  listDeliveriesDescription,
+  listDeliveriesParameters,
+  listDeliveriesResult,
+  replayEventDescription,
+  replayEventParameters,
+  replayEventResult,
+} from "./delivery-schemas.ts";
 
 const DESCRIPTION = "Event Center: subscribe agents to external GitHub and webhook events and manage local subscriptions.";
 const INSTRUCTIONS =
   "Tools: watch_github_repository sets up a GitHub webhook and this session's subscription in one call (pass filter " +
   "to choose the subscription filter); watch_github_releases adds a release watcher and subscribes this session. " +
-  "set_subscription_conditions replaces the conditions of one subscription owned by this session (pass [] to clear); " +
-  "set_subscription_rules replaces its types and conditions with event rules (one event type per rule, optional conditions). Both share the subscribe switch. " +
+  "manage_subscription creates, updates, pauses or resumes one subscription owned by this session: action selects its " +
+  "exact fields; create uses ensure semantics and returns pending_repair instead of overwriting, update patches rules " +
+  "or legacy conditions and optional exclude_actors, and pause/resume change only enabled. " +
+  "get_subscription reads one owned subscription; preview_subscription evaluates a filter or saved subscription " +
+  "against stored events without writing or creating deliveries; history and get_event read stored events; " +
+  "list_deliveries reads safe delivery records for one owned subscription. " +
+  "check_github_hook reads GitHub hook state without changing it; add_github_hook_events adds only missing hook " +
+  "categories after explicit user authorization, literal confirm: true and the server opt-in " +
+  "EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS=1; replay_event replays one event to one owned subscription after explicit " +
+  "user authorization, literal confirm: true and the server opt-in EVENT_CENTER_ALLOW_EVENT_REPLAY=1. " +
+  "unsubscribe deletes only this session's subscription; pause and resume affect the shared source. " +
   "list_sources, list_subscriptions and history return arrays by default; pass page: true for { items, next_cursor? } and follow next_cursor as cursor in query. " +
   "The Event Center consumer is provisioned automatically for this session; deliveries reuse the server's single " +
   "Event Center API key with that consumer id. Every tool can be switched off in native settings.";
 
-const CONDITIONS_TOOL = "set_subscription_conditions";
-const RULES_TOOL = "set_subscription_rules";
+// Shared switches: manage_subscription keeps the subscribe switch, get_subscription follows list_subscriptions,
+// get_event follows history, and preview_subscription requires both history and list_subscriptions to stay on.
+// check_github_hook, add_github_hook_events, list_deliveries and replay_event keep their own independent switches.
+// A tool is given only while every switch it lists is on.
+const SHARED_SWITCHES: Record<string, readonly string[]> = {
+  manage_subscription: ["subscribe"],
+  get_subscription: ["list_subscriptions"],
+  preview_subscription: ["history", "list_subscriptions"],
+  get_event: ["history"],
+};
 
-// set_subscription_conditions and set_subscription_rules change the same subscription scope as subscribe, so the
-// native subscribe switch covers all three tools. This mirrors Pi Roam's switchedTools with that one shared switch.
-function switchForTool(toolName: string): string {
-  return toolName === agentTool(EventCenterToolsKind.name, CONDITIONS_TOOL) || toolName === agentTool(EventCenterToolsKind.name, RULES_TOOL)
-    ? "subscribe"
-    : switchOf(toolName);
+function switchesForTool(toolName: string): readonly string[] {
+  const verb = switchOf(toolName);
+  return SHARED_SWITCHES[verb] ?? [verb];
 }
 
 function withUseTick(ref: any, tick: string): any {
@@ -64,7 +103,7 @@ async function waitForSettled(held: any, context: any): Promise<void> {
 }
 
 function guardedBySwitch(tool: any, held: any, inEffect: (thing: any) => boolean): any {
-  const name = switchForTool(tool.name);
+  const names = switchesForTool(tool.name);
   return {
     ...tool,
     execute: async (args: any, api: any, context: any) => {
@@ -72,7 +111,7 @@ function guardedBySwitch(tool: any, held: any, inEffect: (thing: any) => boolean
       if (!inEffect(held.thing)) throw forbidden(`${tool.name} comes from tool switches no longer in effect`);
       const use = held.ref.state.value.kind === "live" ? withUseTick(held.ref, "use") : undefined;
       if (use === undefined) throw forbidden(`${tool.name} is no longer given here`);
-      if (use.disabled.value.includes(name)) throw forbidden(`${tool.name} is switched off here`);
+      if (names.some((name) => use.disabled.value.includes(name))) throw forbidden(`${tool.name} is switched off here`);
       return tool.execute(args, api, context);
     },
   };
@@ -89,10 +128,10 @@ function switchedEventCenterTools(self: any, Kind: typeof EventCenterToolsKind, 
     const off: readonly string[] = use.disabled.value;
     return {
       tools: tools
-        .filter((tool) => !off.includes(switchForTool(tool.name)))
+        .filter((tool) => !switchesForTool(tool.name).some((name) => off.includes(name)))
         .map((tool) => guardedBySwitch(tool, nearest, inEffect)),
       ...managedPart(off),
-      again: againWhen([use.disabled], (now: readonly string[]) => [...new Set([...tools.map((tool) => switchForTool(tool.name)), MANAGE])].filter((name) => now.includes(name)).join(",")),
+      again: againWhen([use.disabled], (now: readonly string[]) => [...new Set([...tools.flatMap((tool) => switchesForTool(tool.name)), MANAGE])].filter((name) => now.includes(name)).join(",")),
     };
   });
 }
@@ -133,7 +172,7 @@ export function eventCenterTools() {
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "create_webhook"),
-      description: "Creates a generic webhook source with the given name (1-200 chars). verification_type defaults to hmac_sha256 and allows hmac_sha256 or bearer. Effects: creates one shared source; the one-time webhook secret is never returned to the model. Subscribe this session separately with subscribe.",
+      description: "Creates a generic webhook source with the given name (1-200 chars). verification_type defaults to hmac_sha256 and allows hmac_sha256 or bearer. Effects: creates one shared source; the one-time webhook secret is never returned to the model. Subscribe this session separately with manage_subscription.",
       parameters: createWebhookParameters,
       structuredOutputSchema: createWebhookResult,
       scope: "main",
@@ -149,28 +188,12 @@ export function eventCenterTools() {
       execute: async (args, _api, context) => forward("listSubscriptions", args, context),
     }),
     defineTool({
-      name: agentTool(EventCenterToolsKind.name, "subscribe"),
-      description: "Subscribes this session's Event Center consumer to a source with an optional filter (default {} matches all events). filter accepts exactly one form: top-level { types?, conditions?, exclude_actors? } or event rules { rules: [{ type, conditions? }], exclude_actors? }; never mix rules with types or conditions, and invalid condition values are rejected. Effects: creates or reuses this session's subscription; an equivalent existing subscription is reused, but a disabled or differing existing subscription is never rewritten and returns { subscription, pending_repair } with subscription_disabled or subscription_filter_mismatch. Edit owned filters with set_subscription_conditions or set_subscription_rules. Re-enable disabled subscriptions in Routines. This tool does not register GitHub hook categories. The session's consumer is automatic.",
-      parameters: subscribeParameters,
-      structuredOutputSchema: subscribeResult,
+      name: agentTool(EventCenterToolsKind.name, "manage_subscription"),
+      description: manageSubscriptionDescription,
+      parameters: manageSubscriptionParameters,
+      structuredOutputSchema: manageSubscriptionResult,
       scope: "main",
-      execute: async (args, _api, context) => forward("subscribe", args, context),
-    }),
-    defineTool({
-      name: agentTool(EventCenterToolsKind.name, "set_subscription_conditions"),
-      description: "Replaces the summary conditions of one subscription owned by this session without event rules. conditions is required: an array of 0-16 { field, operator: \"in\", values } objects (field 1-64 ASCII letters, digits or underscores; values 1-32 entries of a 1-256 character string, boolean or safe integer; values match by exact case and exact JSON type, and a missing event field does not match). Pass explicit [] to clear conditions. Effects: keeps event types, excluded actors, enabled state and scope unchanged; rejects subscriptions of other sessions and subscriptions that use event rules (use set_subscription_rules) without writing. Shares the subscribe switch.",
-      parameters: setSubscriptionConditionsParameters,
-      structuredOutputSchema: subscriptionResult,
-      scope: "main",
-      execute: async (args, _api, context) => forward("setSubscriptionConditions", args, context),
-    }),
-    defineTool({
-      name: agentTool(EventCenterToolsKind.name, "set_subscription_rules"),
-      description: "Replaces the event types and conditions of one subscription owned by this session with single-type event rules in place. rules is required: 1-64 single-type rule objects { type, conditions? }, each with one non-empty type and optional 0-16 conditions; rules are ORed, conditions within a rule are ANDed, values are ORed, and exclude_actors remains global. Multiple rules may share a type with different conditions. Empty rules, grouped multi-type rules such as { types: [...] }, mixed shapes and invalid condition values are rejected without writing. Preserves exclude_actors, enabled state and scope. Only current GitHub webhooks expand * and github.<event>.*; legacy scopes keep exact matching and their event restrictions. Requires server /healthz subscription_rules: true and subscription_rule_format: single_type_v1 before any write, and rejects subscriptions of other sessions. Shares the subscribe switch.",
-      parameters: setSubscriptionRulesParameters,
-      structuredOutputSchema: subscriptionResult,
-      scope: "main",
-      execute: async (args, _api, context) => forward("setSubscriptionRules", args, context),
+      execute: async (args, _api, context) => forward("manageSubscription", args, context),
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "unsubscribe"),
@@ -204,6 +227,67 @@ export function eventCenterTools() {
       scope: "main",
       replay: "safe",
       execute: async (args, _api, context) => forward("history", args, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "get_subscription"),
+      description: getSubscriptionDescription,
+      parameters: getSubscriptionParameters,
+      structuredOutputSchema: getSubscriptionResult,
+      scope: "main",
+      replay: "safe",
+      execute: async (args, _api, context) => forward("getSubscription", args, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "preview_subscription"),
+      description: previewSubscriptionDescription,
+      parameters: previewSubscriptionParameters,
+      structuredOutputSchema: previewSubscriptionResult,
+      scope: "main",
+      replay: "safe",
+      execute: async (args, _api, context) => forward("previewSubscription", args, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "check_github_hook"),
+      description: checkGithubHookDescription,
+      parameters: checkGithubHookParameters,
+      structuredOutputSchema: checkGithubHookResult,
+      scope: "main",
+      replay: "safe",
+      execute: async (args, _api, context) => forward("checkGithubHook", args, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "add_github_hook_events"),
+      description: addGithubHookEventsDescription,
+      parameters: addGithubHookEventsParameters,
+      structuredOutputSchema: addGithubHookEventsResult,
+      scope: "main",
+      execute: async (args, _api, context) => forward("addGithubHookEvents", args, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "get_event"),
+      description: getEventDescription,
+      parameters: getEventParameters,
+      structuredOutputSchema: getEventResult,
+      scope: "main",
+      replay: "safe",
+      execute: async (args, _api, context) => forward("getEvent", args, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "list_deliveries"),
+      description: listDeliveriesDescription,
+      parameters: listDeliveriesParameters,
+      structuredOutputSchema: listDeliveriesResult,
+      scope: "main",
+      replay: "safe",
+      execute: async (args, _api, context) => forward("listDeliveries", args, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "replay_event"),
+      description: replayEventDescription,
+      parameters: replayEventParameters,
+      structuredOutputSchema: replayEventResult,
+      scope: "main",
+      execute: async (args, _api, context) => forward("replayEvent", args, context),
     }),
   ];
 }

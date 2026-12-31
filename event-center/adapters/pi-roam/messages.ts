@@ -2,7 +2,7 @@
 import type { MessagesOf, Translator } from "@earendil-works/pi-roam/v1";
 import { eventCenterPlugin } from "./plugin.ts";
 
-/** Message key and visible operation name for each of the ten per-tool switches. */
+/** Message key and visible operation name for each of the fourteen per-tool switches. */
 export const SWITCH_LABEL_KEYS = {
   list_sources: "tool_list_sources",
   watch_github_repository: "tool_watch_github_repository",
@@ -14,6 +14,10 @@ export const SWITCH_LABEL_KEYS = {
   pause: "tool_pause",
   resume: "tool_resume",
   history: "tool_history",
+  check_github_hook: "tool_check_github_hook",
+  add_github_hook_events: "tool_add_github_hook_events",
+  list_deliveries: "tool_list_deliveries",
+  replay_event: "tool_replay_event",
 } as const;
 
 export const messages = eventCenterPlugin.messages({
@@ -43,12 +47,16 @@ export const messages = eventCenterPlugin.messages({
     tool_watch_github_repository: "Watch GitHub repository (watch_github_repository)",
     tool_watch_github_releases: "Watch GitHub releases (watch_github_releases)",
     tool_create_webhook: "Create webhook (create_webhook)",
-    tool_list_subscriptions: "List subscriptions (list_subscriptions)",
-    tool_subscribe: "Subscribe, set conditions or rules (subscribe)",
+    tool_list_subscriptions: "List and get subscriptions (list_subscriptions)",
+    tool_subscribe: "Manage subscriptions (subscribe)",
     tool_unsubscribe: "Unsubscribe (unsubscribe)",
     tool_pause: "Pause source (pause)",
     tool_resume: "Resume source (resume)",
-    tool_history: "Event history (history)",
+    tool_history: "Event history, details and preview (history)",
+    tool_check_github_hook: "Check GitHub hook (check_github_hook)",
+    tool_add_github_hook_events: "Add GitHub hook events (add_github_hook_events)",
+    tool_list_deliveries: "List deliveries (list_deliveries)",
+    tool_replay_event: "Replay event (replay_event)",
 
     // Session Routines panel.
     routinesTitle: "Routines",
@@ -241,12 +249,16 @@ export const messages = eventCenterPlugin.messages({
     tool_watch_github_repository: "监控 GitHub 仓库 (watch_github_repository)",
     tool_watch_github_releases: "监控 GitHub 发布 (watch_github_releases)",
     tool_create_webhook: "创建 Webhook (create_webhook)",
-    tool_list_subscriptions: "列出订阅 (list_subscriptions)",
-    tool_subscribe: "订阅、设置条件或规则 (subscribe)",
+    tool_list_subscriptions: "列出和获取订阅 (list_subscriptions)",
+    tool_subscribe: "管理订阅 (subscribe)",
     tool_unsubscribe: "取消订阅 (unsubscribe)",
     tool_pause: "暂停事件源 (pause)",
     tool_resume: "恢复事件源 (resume)",
-    tool_history: "事件历史 (history)",
+    tool_history: "事件历史、详情和预览 (history)",
+    tool_check_github_hook: "检查 GitHub Webhook (check_github_hook)",
+    tool_add_github_hook_events: "添加 GitHub Webhook 事件 (add_github_hook_events)",
+    tool_list_deliveries: "列出投递 (list_deliveries)",
+    tool_replay_event: "重放事件 (replay_event)",
 
     // Session Routines panel.
     routinesTitle: "Routines",
