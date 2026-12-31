@@ -26,8 +26,9 @@ func TestHealth(t *testing.T) {
 			t.Fatalf("GET %s status = %d, want 200; body: %s", path, rec.Code, rec.Body.String())
 		}
 		var body struct {
-			Status  string `json:"status"`
-			Version string `json:"version"`
+			Status            string `json:"status"`
+			Version           string `json:"version"`
+			SubscriptionRules *bool  `json:"subscription_rules"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatalf("decode %s response: %v", path, err)
@@ -37,6 +38,11 @@ func TestHealth(t *testing.T) {
 		}
 		if body.Version != "1.2.3" {
 			t.Fatalf("%s version = %q, want 1.2.3", path, body.Version)
+		}
+		if path == "/healthz" {
+			if body.SubscriptionRules == nil || !*body.SubscriptionRules {
+				t.Fatalf("/healthz subscription_rules = %v, want true; body: %s", body.SubscriptionRules, rec.Body.String())
+			}
 		}
 	}
 }

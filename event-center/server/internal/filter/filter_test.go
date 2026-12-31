@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -436,5 +437,287 @@ func TestValidateRawConditions(t *testing.T) {
 		if err := ValidateRaw([]byte(raw)); err == nil {
 			t.Errorf("ValidateRaw(%s) = nil, want validation error", raw)
 		}
+	}
+}
+
+func TestValidateRawRulesStructureAndMutualExclusion(t *testing.T) {
+	sixteenRules := make([]string, 16)
+	for i := range sixteenRules {
+		sixteenRules[i] = `{"types":["github.issue.opened"]}`
+	}
+	seventeenRules := append(append([]string{}, sixteenRules...), `{"types":["github.push"]}`)
+	sixtyFourTypes := make([]string, 64)
+	for i := range sixtyFourTypes {
+		sixtyFourTypes[i] = fmt.Sprintf(`"github.event.action_%d"`, i)
+	}
+	sixtyFiveTypes := append(append([]string{}, sixtyFourTypes...), `"github.extra"`)
+	sixteenConditions := make([]string, 16)
+	for i := range sixteenConditions {
+		sixteenConditions[i] = `{"field":"f","operator":"in","values":["v"]}`
+	}
+	seventeenConditions := append(append([]string{}, sixteenConditions...), `{"field":"f","operator":"in","values":["v"]}`)
+	valid := []string{
+		`{"rules":[{"types":["github.issue.opened"]}]}`,
+		`{"exclude_actors":["dependabot[bot]"],"rules":[{"types":["github.issue.opened"]},{"types":["github.pull_request.*"],"conditions":[]},{"types":["github.workflow_run.completed"],"conditions":[{"field":"conclusion","operator":"in","values":["failure","startup_failure","timed_out"]}]}]}`,
+		`{"rules":[` + strings.Join(sixteenRules, ",") + `]}`,
+		`{"rules":[{"types":[` + strings.Join(sixtyFourTypes, ",") + `]}]}`,
+		`{"rules":[{"types":["a"],"conditions":[` + strings.Join(sixteenConditions, ",") + `]}]}`,
+		`{"rules":[{"types":["a"],"conditions":[]}]}`,
+		`{"rules":[{"types":["a"]}],"exclude_actors":["bot"]}`,
+	}
+	for _, raw := range valid {
+		if err := ValidateRaw([]byte(raw)); err != nil {
+			t.Errorf("ValidateRaw(%s) = %v, want nil", raw, err)
+		}
+	}
+	invalid := []string{
+		`{"rules":null}`,
+		`{"rules":{}}`,
+		`{"rules":"x"}`,
+		`{"rules":[]}`,
+		`{"rules":[` + strings.Join(seventeenRules, ",") + `]}`,
+		`{"rules":["x"]}`,
+		`{"rules":[{"conditions":[]}]}`,
+		`{"rules":[{"types":null}]}`,
+		`{"rules":[{"types":[]}]}`,
+		`{"rules":[{"types":"github.issue.opened"}]}`,
+		`{"rules":[{"types":[` + strings.Join(sixtyFiveTypes, ",") + `]}]}`,
+		`{"rules":[{"types":[""]}]}`,
+		`{"rules":[{"types":["github.issue.opened",""]}]}`,
+		`{"rules":[{"types":[1]}]}`,
+		`{"rules":[{"types":[null]}]}`,
+		`{"rules":[{"types":["a"],"extra":true}]}`,
+		`{"rules":[{"types":["a"],"exclude_actors":["bot"]}]}`,
+		`{"rules":[{"types":["a"],"conditions":null}]}`,
+		`{"rules":[{"types":["a"],"conditions":{}}]}`,
+		`{"rules":[{"types":["a"],"conditions":["x"]}]}`,
+		`{"rules":[{"types":["a"],"conditions":[` + strings.Join(seventeenConditions, ",") + `]}]}`,
+		`{"rules":[{"types":["a"],"conditions":[{"field":"a","operator":"equals","values":["v"]}]}]}`,
+		`{"rules":[{"types":["a"],"conditions":[{"field":"a","operator":"in","values":[]}]}]}`,
+		`{"rules":[{"types":["a"]}],"types":[]}`,
+		`{"rules":[{"types":["a"]}],"types":["b"]}`,
+		`{"rules":[{"types":["a"]}],"types":null}`,
+		`{"rules":[{"types":["a"]}],"conditions":[]}`,
+		`{"rules":[{"types":["a"]}],"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}`,
+		`{"rules":[{"types":["a"]}],"conditions":null}`,
+	}
+	for _, raw := range invalid {
+		if err := ValidateRaw([]byte(raw)); err == nil {
+			t.Errorf("ValidateRaw(%s) = nil, want validation error", raw)
+		}
+	}
+	// Old filters without rules stay valid, including explicit empty arrays.
+	for _, raw := range []string{`{}`, `{"types":[]}`, `{"conditions":[]}`, `{"types":["a"],"conditions":[]}`} {
+		if err := ValidateRaw([]byte(raw)); err != nil {
+			t.Errorf("ValidateRaw(old %s) = %v, want nil", raw, err)
+		}
+	}
+}
+
+func TestValidateGitHubFilterTypes(t *testing.T) {
+	valid := Parse([]byte(`{"rules":[{"types":["github.pull_request.*"]},{"types":["*","github.issue.opened"]}]}`))
+	if err := ValidateGitHubFilter(valid); err != nil {
+		t.Errorf("ValidateGitHubFilter(valid) = %v, want nil", err)
+	}
+	invalid := Parse([]byte(`{"rules":[{"types":["github.issue.opened"]},{"types":["github.pull_request.*.edited"]}]}`))
+	if err := ValidateGitHubFilter(invalid); err == nil {
+		t.Error("ValidateGitHubFilter accepted malformed wildcard in rule")
+	}
+	old := Parse([]byte(`{"types":["github.pull_request.**"]}`))
+	if err := ValidateGitHubFilter(old); err == nil {
+		t.Error("ValidateGitHubFilter accepted malformed top-level wildcard")
+	}
+}
+
+func TestRulesMatchGroupsTypesConditionsAndReasons(t *testing.T) {
+	goal := Parse([]byte(`{
+		"exclude_actors": ["dependabot[bot]"],
+		"rules": [
+			{"types": ["github.issue.opened"]},
+			{"types": ["github.pull_request.*"]},
+			{"types": ["github.workflow_run.completed"], "conditions": [{"field": "conclusion", "operator": "in", "values": ["failure", "startup_failure", "timed_out"]}]}
+		]
+	}`))
+	if !goal.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, map[string]any{}) {
+		t.Error("new issue did not match its rule")
+	}
+	for _, typ := range []string{"github.pull_request.opened", "github.pull_request.synchronize", "github.pull_request.auto_merge_enabled"} {
+		if !goal.MatchesGitHubEvent("current", typ, "alice", false, map[string]any{}) {
+			t.Errorf("PR %q did not match the wildcard rule", typ)
+		}
+	}
+	for _, conclusion := range []string{"failure", "startup_failure", "timed_out"} {
+		if !goal.MatchesGitHubEvent("current", "github.workflow_run.completed", "alice", false, map[string]any{"conclusion": conclusion}) {
+			t.Errorf("workflow_run completion %q did not match", conclusion)
+		}
+	}
+	decision := goal.EvaluateGitHubEvent("current", "github.workflow_run.completed", "alice", false, map[string]any{"conclusion": "success"})
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonCondition {
+		t.Fatalf("successful workflow_run decision = %+v, want [condition]", decision)
+	}
+	decision = goal.EvaluateGitHubEvent("current", "github.workflow_run.requested", "alice", false, map[string]any{"conclusion": "failure"})
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonType {
+		t.Fatalf("unlisted workflow event decision = %+v, want [type]", decision)
+	}
+	// No rule type match reports only type even when a condition would also fail.
+	decision = goal.EvaluateGitHubEvent("current", "github.push", "alice", false, map[string]any{"conclusion": "success"})
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonType {
+		t.Fatalf("type-missing+condition-failing decision = %+v, want [type]", decision)
+	}
+	decision = goal.EvaluateGitHubEvent("current", "github.push", "dependabot[bot]", false, map[string]any{"conclusion": "success"})
+	if decision.Matched || len(decision.Reasons) != 2 || decision.Reasons[0] != ReasonType || decision.Reasons[1] != ReasonActor {
+		t.Fatalf("type-missing+actor decision = %+v, want [type actor]", decision)
+	}
+	decision = goal.EvaluateGitHubEvent("current", "github.issue.opened", "dependabot[bot]", false, nil)
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonActor {
+		t.Fatalf("excluded actor decision = %+v, want [actor]", decision)
+	}
+	// Actor exclusion is global and keeps the old order even when no rule type matches.
+	decision = goal.EvaluateGitHubEvent("current", "github.push", "dependabot[bot]", false, nil)
+	if decision.Matched || len(decision.Reasons) != 2 || decision.Reasons[0] != ReasonType || decision.Reasons[1] != ReasonActor {
+		t.Fatalf("type+actor decision = %+v, want [type actor]", decision)
+	}
+	decision = goal.EvaluateGitHubEvent("current", "github.workflow_run.completed", "dependabot[bot]", false, map[string]any{"conclusion": "success"})
+	if decision.Matched || len(decision.Reasons) != 2 || decision.Reasons[0] != ReasonActor || decision.Reasons[1] != ReasonCondition {
+		t.Fatalf("actor+condition decision = %+v, want [actor condition]", decision)
+	}
+
+	// Multiple types inside one rule and multiple conditions inside one rule.
+	multi := Parse([]byte(`{"rules":[
+		{"types":["github.issue.opened","github.issue.reopened"],"conditions":[
+			{"field":"label","operator":"in","values":["bug"]},
+			{"field":"priority","operator":"in","values":[1,true]}
+		]}
+	]}`))
+	if !multi.MatchesGitHubEvent("current", "github.issue.reopened", "alice", false, map[string]any{"label": "bug", "priority": float64(1)}) {
+		t.Error("second type and numeric condition did not match")
+	}
+	if !multi.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, map[string]any{"label": "bug", "priority": true}) {
+		t.Error("boolean condition value did not match")
+	}
+	if multi.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, map[string]any{"label": "bug", "priority": "1"}) {
+		t.Error("string attribute matched numeric condition in rule")
+	}
+	if multi.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, map[string]any{"label": "bug"}) {
+		t.Error("missing second condition matched in rule")
+	}
+	if multi.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, map[string]any{"label": "enhancement", "priority": float64(1)}) {
+		t.Error("failing first condition matched in rule")
+	}
+
+	// A rule's conditions apply only to that rule; another rule without conditions still matches.
+	independent := Parse([]byte(`{"rules":[
+		{"types":["github.issue.opened"],"conditions":[{"field":"label","operator":"in","values":["bug"]}]},
+		{"types":["github.pull_request.opened"]}
+	]}`))
+	if !independent.MatchesGitHubEvent("current", "github.pull_request.opened", "alice", false, nil) {
+		t.Error("condition-free rule was blocked by another rule's conditions")
+	}
+	if independent.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, map[string]any{"label": "docs"}) {
+		t.Error("issue matched despite failing its rule's condition")
+	}
+
+	// Overlapping rules still produce a single matched boolean decision.
+	overlap := Parse([]byte(`{"rules":[
+		{"types":["github.pull_request.*"]},
+		{"types":["github.pull_request.opened"]},
+		{"types":["*"]}
+	]}`))
+	decision = overlap.EvaluateGitHubEvent("current", "github.pull_request.opened", "alice", false, nil)
+	if !decision.Matched || len(decision.Reasons) != 0 {
+		t.Fatalf("overlapping rules decision = %+v, want one clean match", decision)
+	}
+}
+
+func TestRulesKeepLegacyAndNonGitHubExactSemantics(t *testing.T) {
+	rules := Parse([]byte(`{"rules":[{"types":["github.issue.opened"]},{"types":["github.pull_request.*","github.release.published"],"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}]}`))
+	if !rules.MatchesGitHubEvent("legacy_v1", "github.issue.opened", "alice", false, nil) {
+		t.Error("legacy_v1 issue rule did not match")
+	}
+	decision := rules.EvaluateGitHubEvent("legacy_v1", "github.pull_request.opened", "alice", false, map[string]any{"conclusion": "failure"})
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonType {
+		t.Fatalf("legacy wildcard was treated as active: %+v, want [type]", decision)
+	}
+	exact := Parse([]byte(`{"rules":[{"types":["github.pull_request.edited","github.release.published"]}]}`))
+	decision = exact.EvaluateGitHubEvent("legacy_v1", "github.pull_request.edited", "alice", false, nil)
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonLegacyScope {
+		t.Fatalf("legacy_v1 edited decision = %+v, want [legacy_scope]", decision)
+	}
+	if !exact.MatchesGitHubEvent("legacy_v2", "github.pull_request.edited", "alice", false, nil) {
+		t.Error("legacy_v2 exact rule type did not match edited")
+	}
+	decision = exact.EvaluateGitHubEvent("legacy_v1", "github.release.published", "alice", true, nil)
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonLegacyScope {
+		t.Fatalf("legacy draft release decision = %+v, want [legacy_scope]", decision)
+	}
+	decision = exact.EvaluateGitHubEvent("legacy_v1", "github.push", "alice", false, nil)
+	if decision.Matched || len(decision.Reasons) != 2 || decision.Reasons[0] != ReasonLegacyScope || decision.Reasons[1] != ReasonType {
+		t.Fatalf("legacy unlisted type decision = %+v, want [legacy_scope type]", decision)
+	}
+	conditionalLegacy := Parse([]byte(`{"rules":[{"types":["github.issue.opened"],"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}]}`))
+	decision = conditionalLegacy.EvaluateGitHubEvent("legacy_v1", "github.issue.opened", "alice", false, map[string]any{"conclusion": "success"})
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonCondition {
+		t.Fatalf("legacy condition decision = %+v, want [condition]", decision)
+	}
+
+	generic := Parse([]byte(`{"rules":[{"types":["deploy.finished"]},{"types":["deploy.*"]}]}`))
+	if !generic.MatchesEvent("deploy.finished", "alice", nil) {
+		t.Error("generic exact rule type did not match")
+	}
+	if generic.MatchesEvent("deploy.failed", "alice", nil) {
+		t.Error("generic rule wildcard acted as pattern")
+	}
+	if !generic.MatchesEvent("deploy.*", "alice", nil) {
+		t.Error("generic literal wildcard type did not match")
+	}
+	genericConditional := Parse([]byte(`{"rules":[{"types":["deploy.finished"],"conditions":[{"field":"ok","operator":"in","values":[true]}]}]}`))
+	if !genericConditional.MatchesEvent("deploy.finished", "alice", map[string]any{"ok": true}) {
+		t.Error("generic conditional rule did not match")
+	}
+	if genericConditional.MatchesEvent("deploy.finished", "alice", map[string]any{"ok": false}) {
+		t.Error("generic conditional rule matched false")
+	}
+	if genericConditional.Matches("deploy.finished", "alice") {
+		t.Error("old Matches ignored rule conditions")
+	}
+	if rules.MatchesGitHub("legacy_v1", "github.issue.opened", "alice", false) != true {
+		t.Error("old MatchesGitHub did not honor condition-free rule")
+	}
+	if conditionalLegacy.MatchesGitHub("legacy_v1", "github.issue.opened", "alice", false) {
+		t.Error("old MatchesGitHub without summary ignored rule conditions")
+	}
+}
+
+func TestRulesEmptyAndMissingTypesNeverWiden(t *testing.T) {
+	empty := Parse([]byte(`{"rules":[]}`))
+	for _, typ := range []string{"github.issue.opened", "generic.event"} {
+		if empty.MatchesGitHubEvent("current", typ, "alice", false, nil) {
+			t.Errorf("empty rules matched %q in GitHub current scope", typ)
+		}
+		decision := empty.EvaluateGitHubEvent("current", typ, "alice", false, nil)
+		if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonType {
+			t.Fatalf("empty rules decision for %q = %+v, want [type]", typ, decision)
+		}
+		if empty.MatchesEvent(typ, "alice", nil) {
+			t.Errorf("empty rules matched %q in exact scope", typ)
+		}
+	}
+	literalEmpty := Filter{Rules: []Rule{}}
+	if literalEmpty.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, nil) {
+		t.Error("non-nil empty rules slice matched")
+	}
+	missingTypes := Parse([]byte(`{"rules":[{"types":[]},{"conditions":[]}]}`))
+	if missingTypes.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, nil) {
+		t.Error("rule with empty types matched all")
+	}
+	if missingTypes.MatchesEvent("generic.event", "alice", nil) {
+		t.Error("rule with empty types matched all in exact scope")
+	}
+	// Old filters without rules keep matching all when types are omitted.
+	if !(Filter{}).MatchesGitHubEvent("current", "github.issue.opened", "alice", false, nil) {
+		t.Error("legacy filter without types must still match all")
+	}
+	if repeated := Parse([]byte(`{"rules":[{"types":["github.issue.opened"],"conditions":[]}]}`)); !repeated.MatchesGitHubEvent("current", "github.issue.opened", "alice", false, nil) {
+		t.Error("empty conditions inside a rule must impose no restriction")
 	}
 }

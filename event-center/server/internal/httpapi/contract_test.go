@@ -91,3 +91,48 @@ func TestSubscriptionScopeContract(t *testing.T) {
 		t.Fatalf("PatchSubscriptionRequest.upgrade_scope type = %v, want boolean", upgrade.Value.Type)
 	}
 }
+
+func TestSubscriptionRulesAndHealthContract(t *testing.T) {
+	swagger, err := generated.GetSwagger()
+	if err != nil {
+		t.Fatalf("embedded swagger: %v", err)
+	}
+	health := swagger.Components.Schemas["Health"]
+	if health == nil || health.Value == nil {
+		t.Fatal("Health schema is missing")
+	}
+	props := health.Value.Properties["subscription_rules"]
+	if props == nil || props.Value == nil || props.Value.Type == nil || !props.Value.Type.Is("boolean") {
+		t.Fatalf("Health.subscription_rules = %v, want optional boolean", props)
+	}
+	for _, req := range health.Value.Required {
+		if req == "subscription_rules" {
+			t.Fatal("Health.subscription_rules must stay optional for older servers")
+		}
+	}
+
+	filterSchema := swagger.Components.Schemas["SubscriptionFilter"]
+	if filterSchema == nil || filterSchema.Value == nil {
+		t.Fatal("SubscriptionFilter schema is missing")
+	}
+	rules := filterSchema.Value.Properties["rules"]
+	if rules == nil || rules.Value == nil || rules.Value.Items == nil || rules.Value.Items.Ref == "" {
+		t.Fatal("SubscriptionFilter.rules must reference SubscriptionRule items")
+	}
+	ruleSchema := swagger.Components.Schemas["SubscriptionRule"]
+	if ruleSchema == nil || ruleSchema.Value == nil {
+		t.Fatal("SubscriptionRule schema is missing")
+	}
+	if ruleSchema.Value.AdditionalProperties.Has == nil || *ruleSchema.Value.AdditionalProperties.Has {
+		t.Fatal("SubscriptionRule must reject additional properties")
+	}
+	requiredTypes := false
+	for _, req := range ruleSchema.Value.Required {
+		if req == "types" {
+			requiredTypes = true
+		}
+	}
+	if !requiredTypes {
+		t.Fatal("SubscriptionRule.types must be required")
+	}
+}

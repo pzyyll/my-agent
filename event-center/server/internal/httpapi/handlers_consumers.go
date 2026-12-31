@@ -157,7 +157,7 @@ func (s *Server) CreateSubscription(ctx context.Context, req gen.CreateSubscript
 		return createSubscription400(err.Error()), nil
 	}
 	if isGitHubWebhookSource(src) {
-		if err := filter.ValidateGitHubTypes(filter.Parse(rawFilter).Types); err != nil {
+		if err := filter.ValidateGitHubFilter(filter.Parse(rawFilter)); err != nil {
 			return createSubscription400(err.Error()), nil
 		}
 	}
@@ -264,7 +264,7 @@ func (s *Server) PatchSubscription(ctx context.Context, req gen.PatchSubscriptio
 		if rawFilter != nil {
 			candidate = rawFilter
 		}
-		if err := filter.ValidateGitHubTypes(filter.Parse(candidate).Types); err != nil {
+		if err := filter.ValidateGitHubFilter(filter.Parse(candidate)); err != nil {
 			return patchSubscription400(err.Error()), nil
 		}
 	}

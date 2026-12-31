@@ -148,7 +148,7 @@ func (s *Server) previewSubscription(ctx context.Context, in previewSubscription
 		return empty, &previewRequestError{Status: http.StatusBadRequest, Detail: err.Error()}
 	}
 	f := filter.Parse(rawFilter)
-	if err := filter.ValidateGitHubTypes(f.Types); err != nil {
+	if err := filter.ValidateGitHubFilter(f); err != nil {
 		return empty, &previewRequestError{Status: http.StatusBadRequest, Detail: err.Error()}
 	}
 

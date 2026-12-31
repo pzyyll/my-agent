@@ -63,7 +63,8 @@ func (s *Server) logger() *zap.Logger {
 
 // GetHealthz implements GET /healthz.
 func (s *Server) GetHealthz(_ context.Context, _ gen.GetHealthzRequestObject) (gen.GetHealthzResponseObject, error) {
-	return gen.GetHealthz200JSONResponse{Status: gen.Ok, Version: buildinfo.Current()}, nil
+	subscriptionRules := true
+	return gen.GetHealthz200JSONResponse{Status: gen.Ok, Version: buildinfo.Current(), SubscriptionRules: &subscriptionRules}, nil
 }
 
 // GetReadyz implements GET /readyz.
@@ -133,6 +134,13 @@ func subscriptionAPI(r store.SubscriptionRow) gen.Subscription {
 	}
 	if filter.Conditions != nil && len(*filter.Conditions) == 0 {
 		filter.Conditions = nil
+	}
+	if filter.Rules != nil {
+		for i := range *filter.Rules {
+			if (*filter.Rules)[i].Conditions != nil && len(*(*filter.Rules)[i].Conditions) == 0 {
+				(*filter.Rules)[i].Conditions = nil
+			}
+		}
 	}
 	scopeMode := r.ScopeMode
 	if scopeMode == "" {
