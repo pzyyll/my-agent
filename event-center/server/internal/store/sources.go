@@ -172,16 +172,15 @@ func (s *Store) PatchSource(ctx context.Context, id uuid.UUID, name, status *str
 	return cur, nil
 }
 
-// ArchiveSource soft-deletes a source (status archived).
-func (s *Store) ArchiveSource(ctx context.Context, id uuid.UUID) error {
-	rows, err := s.queries.ArchiveSource(ctx, id)
+// DeleteSource removes a source. Webhook endpoints, watchers, events,
+// subscriptions and their deliveries cascade.
+func (s *Store) DeleteSource(ctx context.Context, id uuid.UUID) error {
+	rows, err := s.queries.DeleteSource(ctx, id)
 	if err != nil {
 		return err
 	}
 	if rows == 0 {
-		if _, err := s.GetSource(ctx, id); err != nil {
-			return err
-		}
+		return fmt.Errorf("%w: source", ErrNotFound)
 	}
 	return nil
 }

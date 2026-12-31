@@ -12,7 +12,7 @@ import {
 } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { AlertTriangle, ArrowLeft, Pause, Play, RefreshCw, RotateCw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Pause, Play, RefreshCw, RotateCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { SourceEventsHistory } from "../../components/events/event-history.tsx";
 import {
@@ -24,8 +24,13 @@ import {
   ToggleSwitch,
   useToast,
 } from "../../components/ui/primitives.tsx";
-import { unwrap } from "../../lib/api.ts";
+import { ApiProblemError, unwrap } from "../../lib/api.ts";
 import { formatTime } from "../../lib/format.ts";
+import { withoutSource } from "../../lib/source-list.ts";
+
+function sourceIsGone(error: unknown): boolean {
+  return error instanceof ApiProblemError && error.status === 404;
+}
 
 export function SourceDetailPage() {
   const { sourceId } = useParams({ strict: false }) as { sourceId: string };
@@ -33,9 +38,12 @@ export function SourceDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
 
+  const [deleted, setDeleted] = useState(false);
   const sourceQuery = useQuery({
     queryKey: ["sources", sourceId],
     queryFn: async () => unwrap(await getSource({ path: { id: sourceId } })),
+    enabled: !deleted,
+    retry: (failureCount, error) => !sourceIsGone(error) && failureCount < 3,
   });
   const subsQuery = useQuery({
     queryKey: ["subscriptions", "by-source", sourceId],
@@ -49,16 +57,30 @@ export function SourceDetailPage() {
   const [error, setError] = useState<unknown>(null);
   const [rotatedSecret, setRotatedSecret] = useState<string | null>(null);
   const [confirmRotate, setConfirmRotate] = useState(false);
-  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [intervalInput, setIntervalInput] = useState<number | null>(null);
   const [preInput, setPreInput] = useState<boolean | null>(null);
 
   const item = sourceQuery.data;
-  if (!item) {
+  const gone = deleted || sourceIsGone(sourceQuery.error);
+  if (gone || !item) {
     return (
       <div className="space-y-4">
-        <ProblemAlert error={sourceQuery.error} />
-        <div className="ec-card p-6 text-xs text-[var(--color-muted)]">加载事件源详情…</div>
+        <ProblemAlert error={gone ? null : sourceQuery.error} />
+        <div className="ec-card p-6 space-y-3 text-xs text-[var(--color-muted)]">
+          <p>
+            {gone
+              ? "事件源已删除或不存在。"
+              : sourceQuery.isError
+                ? "事件源详情加载失败。"
+                : "加载事件源详情…"}
+          </p>
+          {(gone || sourceQuery.isError) && (
+            <Link to="/sources" className="ec-btn ec-btn-sm no-underline">
+              返回列表
+            </Link>
+          )}
+        </div>
       </div>
     );
   }
@@ -134,16 +156,24 @@ export function SourceDetailPage() {
     }
   };
 
-  const handleArchive = async () => {
+  const handleDelete = async () => {
     setError(null);
+    const id = s.id;
     try {
-      unwrap(await deleteSource({ path: { id: s.id } }));
-      await qc.invalidateQueries({ queryKey: ["sources"] });
-      toast.push("事件源已归档", "warning");
-      await navigate({ to: "/sources" });
+      unwrap(await deleteSource({ path: { id } }));
     } catch (err) {
       setError(err);
+      return;
     }
+    qc.setQueriesData({ queryKey: ["sources"] }, (current) => withoutSource(current, id));
+    setDeleted(true);
+    toast.push("事件源已删除", "warning");
+    await navigate({ to: "/sources" });
+    void qc.invalidateQueries({ queryKey: ["sources"] });
+    void qc.invalidateQueries({ queryKey: ["subscriptions"] });
+    void qc.invalidateQueries({ queryKey: ["events"] });
+    void qc.invalidateQueries({ queryKey: ["deliveries"] });
+    void qc.invalidateQueries({ queryKey: ["overview"] });
   };
 
   return (
@@ -183,11 +213,10 @@ export function SourceDetailPage() {
               轮换密钥
             </button>
           )}
-          {s.status !== "archived" && (
-            <button type="button" className="ec-btn ec-btn-error ec-btn-sm" onClick={() => setConfirmArchive(true)}>
-              归档
-            </button>
-          )}
+          <button type="button" className="ec-btn ec-btn-error ec-btn-sm" onClick={() => setConfirmDelete(true)}>
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            删除
+          </button>
         </div>
       </div>
 
@@ -332,13 +361,13 @@ export function SourceDetailPage() {
         onConfirm={() => void handleRotate()}
       />
       <ConfirmDialog
-        open={confirmArchive}
-        onOpenChange={setConfirmArchive}
-        title="归档事件源"
-        message={`确认归档事件源 "${s.name}" 吗？`}
-        confirmLabel="确认归档"
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="删除事件源"
+        message={`确认删除事件源 “${s.name}” 吗？事件源及其 Webhook 或 Watcher、已接收事件、关联订阅和投递记录将一并删除，且不可恢复。`}
+        confirmLabel="确认删除"
         destructive
-        onConfirm={() => void handleArchive()}
+        onConfirm={() => void handleDelete()}
       />
       <SecretRevealModal
         secret={rotatedSecret}

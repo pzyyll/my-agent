@@ -12,20 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const archiveSource = `-- name: ArchiveSource :execrows
-UPDATE sources
-SET status = 'archived', updated_at = now()
-WHERE id = $1 AND status <> 'archived'
-`
-
-func (q *Queries) ArchiveSource(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, archiveSource, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const createSource = `-- name: CreateSource :one
 INSERT INTO sources(id, name, kind, provider, external_id, status, metadata)
 VALUES($1, $2, $3, $4, $5, 'active', $6)
@@ -122,6 +108,19 @@ func (q *Queries) CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEn
 	var i CreateWebhookEndpointRow
 	err := row.Scan(&i.CreatedAt, &i.UpdatedAt)
 	return i, err
+}
+
+const deleteSource = `-- name: DeleteSource :execrows
+DELETE FROM sources
+WHERE id = $1
+`
+
+func (q *Queries) DeleteSource(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSource, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getSource = `-- name: GetSource :one

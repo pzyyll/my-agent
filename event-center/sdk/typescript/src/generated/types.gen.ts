@@ -1277,7 +1277,7 @@ export type DeleteSourceError = DeleteSourceErrors[keyof DeleteSourceErrors];
 
 export type DeleteSourceResponses = {
     /**
-     * Source archived
+     * Source deleted
      */
     204: void;
 };

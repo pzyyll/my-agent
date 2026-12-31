@@ -318,10 +318,14 @@ func TestM2AuthSourcesAndWebhooks(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("new secret after rotate = %d", resp.StatusCode)
 	}
-	// Archive source.
+	// Delete source: the row is removed, not retained with status archived.
 	resp, _ = call(t, http.MethodDelete, "/api/v1/sources/"+id, adminToken, nil, nil)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete source: %d", resp.StatusCode)
+	}
+	resp, _ = call(t, http.MethodGet, "/api/v1/sources/"+id, adminToken, nil, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("deleted source detail = %d, want 404", resp.StatusCode)
 	}
 }
 

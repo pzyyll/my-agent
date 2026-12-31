@@ -97,8 +97,8 @@ func (s *Server) CreateSource(ctx context.Context, req gen.CreateSourceRequestOb
 		}
 		wh, err := s.store.CreateWebhookEndpoint(ctx, row.ID, publicID, verification, ciphertext)
 		if err != nil {
-			// best effort: archive the orphan source
-			_ = s.store.ArchiveSource(ctx, row.ID)
+			// best effort: remove the incomplete source
+			_ = s.store.DeleteSource(ctx, row.ID)
 			return nil, err
 		}
 		cfgAPI := s.webhookAPI(wh)
@@ -144,7 +144,7 @@ func (s *Server) CreateSource(ctx context.Context, req gen.CreateSourceRequestOb
 		now := time.Now().UTC()
 		wrow, err := s.store.CreateWatcher(ctx, row.ID, interval, store.WatcherConfig{Repository: repo, IncludePrereleases: include}, known, knownPre, now.Add(time.Duration(interval)*time.Second))
 		if err != nil {
-			_ = s.store.ArchiveSource(ctx, row.ID)
+			_ = s.store.DeleteSource(ctx, row.ID)
 			return nil, err
 		}
 		if etag != "" {
@@ -261,7 +261,7 @@ func (s *Server) DeleteSource(ctx context.Context, req gen.DeleteSourceRequestOb
 		p := newProblem(404, "", "Not Found", "source not found")
 		return gen.DeleteSource404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
 	}
-	if err := s.store.ArchiveSource(ctx, id); err != nil {
+	if err := s.store.DeleteSource(ctx, id); err != nil {
 		if isNotFound(err) {
 			p := newProblem(404, "", "Not Found", "source not found")
 			return gen.DeleteSource404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil

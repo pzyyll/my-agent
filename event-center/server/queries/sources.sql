@@ -25,10 +25,9 @@ SET name = sqlc.arg('name'), status = sqlc.arg('status'), metadata = sqlc.arg('m
 WHERE id = sqlc.arg('id')
 RETURNING updated_at;
 
--- name: ArchiveSource :execrows
-UPDATE sources
-SET status = 'archived', updated_at = now()
-WHERE id = sqlc.arg('id') AND status <> 'archived';
+-- name: DeleteSource :execrows
+DELETE FROM sources
+WHERE id = sqlc.arg('id');
 
 -- name: PauseWatcherCheck :exec
 UPDATE watchers SET next_check_at = NULL WHERE source_id = sqlc.arg('source_id');
