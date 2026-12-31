@@ -2,22 +2,33 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  addConditionRow,
+  addConditionValue,
   addCustomTypes,
+  applyFailureConditionShortcut,
   buildGitHubFilter,
   buildGitHubPatchBody,
   buildGitHubPreviewRequest,
   defaultGitHubDraft,
   describePreviewReason,
   draftFromGitHubFilter,
+  draftFromSubscriptionConditions,
   isLegacyScope,
   legacyAllowedTypes,
+  removeConditionRow,
+  removeConditionValue,
   removeTypeToken,
+  serializeConditions,
   serializeGitHubDraft,
   setSelectionMode,
   splitLegacyTokens,
   toggleExactType,
   toggleGroupWildcard,
+  updateConditionField,
+  updateConditionValueKind,
+  updateConditionValueRaw,
   validateGitHubTypeToken,
+  type ConditionDraft,
 } from "../src/lib/github-event-selection.ts";
 import { GitHubFilterEditor } from "../src/components/subscriptions/github-filter-editor.tsx";
 import { SubscriptionPreviewPanel } from "../src/components/subscriptions/subscription-preview.tsx";
@@ -594,5 +605,557 @@ describe("edit source resolution safeguards", () => {
     expect(html).toContain('value="custom.event"');
     expect(html).not.toContain("含未来新增动作");
     expect(html).toContain("保存修改");
+  });
+});
+describe("subscription conditions", () => {
+  const conditionDrafts = [
+    { field: "conclusion", values: [{ kind: "string" as const, raw: "failure" }] },
+    {
+      field: "retries",
+      values: [
+        { kind: "number" as const, raw: "0" },
+        { kind: "number" as const, raw: "-2" },
+      ],
+    },
+    {
+      field: "draft",
+      values: [
+        { kind: "boolean" as const, raw: "true" },
+        { kind: "boolean" as const, raw: "false" },
+      ],
+    },
+    {
+      field: "mixed",
+      values: [
+        { kind: "string" as const, raw: "5" },
+        { kind: "number" as const, raw: "5" },
+        { kind: "string" as const, raw: "true" },
+        { kind: "boolean" as const, raw: "true" },
+      ],
+    },
+  ];
+  const conditionPayload = [
+    { field: "conclusion", operator: "in", values: ["failure"] },
+    { field: "retries", operator: "in", values: [0, -2] },
+    { field: "draft", operator: "in", values: [true, false] },
+    { field: "mixed", operator: "in", values: ["5", 5, "true", true] },
+  ];
+
+  test("create, edit and preview bodies preserve typed conditions and actor exclusions", () => {
+    const draft = defaultGitHubDraft();
+    expect(buildGitHubFilter(draft, ["dependabot[bot]"], conditionDrafts)).toEqual({
+      ok: true,
+      filter: {
+        types: ["github.issue.opened", "github.pull_request.*"],
+        exclude_actors: ["dependabot[bot]"],
+        conditions: conditionPayload,
+      },
+    });
+    expect(
+      buildGitHubPatchBody({
+        draft,
+        excludeActors: ["dependabot[bot]"],
+        scopeMode: "current",
+        upgradeConfirmed: false,
+        conditions: conditionDrafts,
+      }),
+    ).toEqual({
+      ok: true,
+      body: {
+        filter: {
+          types: ["github.issue.opened", "github.pull_request.*"],
+          exclude_actors: ["dependabot[bot]"],
+          conditions: conditionPayload,
+        },
+      },
+    });
+    expect(
+      buildGitHubPreviewRequest({
+        sourceId: "src-1",
+        draft,
+        excludeActors: ["dependabot[bot]"],
+        scopeMode: "current",
+        subscriptionId: "sub-1",
+        conditions: conditionDrafts,
+      }),
+    ).toEqual({
+      ok: true,
+      body: {
+        source_id: "src-1",
+        filter: {
+          types: ["github.issue.opened", "github.pull_request.*"],
+          exclude_actors: ["dependabot[bot]"],
+          conditions: conditionPayload,
+        },
+        subscription_id: "sub-1",
+      },
+    });
+  });
+
+  test("condition reason has an explicit preview label", () => {
+    expect(describePreviewReason("condition")).toBe("事件摘要字段不满足条件");
+  });
+});
+describe("subscription condition drafts", () => {
+  test("stored conditions round-trip typed values through draft and serialization", () => {
+    const stored = {
+      types: ["github.workflow_run.completed"],
+      exclude_actors: ["dependabot[bot]"],
+      conditions: [
+        { field: "conclusion", operator: "in", values: ["failure"] },
+        { field: "retries", operator: "in", values: [0, -2, 9007199254740991] },
+        { field: "draft", operator: "in", values: [true, false] },
+        { field: "mixed", operator: "in", values: ["5", 5, "true", true] },
+      ],
+    };
+    const draft = draftFromSubscriptionConditions(stored);
+    expect(draft).toEqual([
+      { field: "conclusion", values: [{ kind: "string", raw: "failure" }] },
+      {
+        field: "retries",
+        values: [
+          { kind: "number", raw: "0" },
+          { kind: "number", raw: "-2" },
+          { kind: "number", raw: "9007199254740991" },
+        ],
+      },
+      {
+        field: "draft",
+        values: [
+          { kind: "boolean", raw: "true" },
+          { kind: "boolean", raw: "false" },
+        ],
+      },
+      {
+        field: "mixed",
+        values: [
+          { kind: "string", raw: "5" },
+          { kind: "number", raw: "5" },
+          { kind: "string", raw: "true" },
+          { kind: "boolean", raw: "true" },
+        ],
+      },
+    ]);
+    expect(serializeConditions(draft)).toEqual({ ok: true, conditions: stored.conditions });
+  });
+
+  test("clearing or omitting conditions does not restrict and omits conditions from the filter body", () => {
+    expect(serializeConditions([])).toEqual({ ok: true, conditions: [] });
+    const patch = buildGitHubPatchBody({
+      draft: defaultGitHubDraft(),
+      excludeActors: [],
+      scopeMode: "current",
+      upgradeConfirmed: false,
+      conditions: [],
+    });
+    expect(patch).toEqual({
+      ok: true,
+      body: { filter: { types: ["github.issue.opened", "github.pull_request.*"] } },
+    });
+  });
+
+  test("invalid condition drafts fail instead of dropping rows or coercing types", () => {
+    const stringValue = (raw: string) => ({ kind: "string" as const, raw });
+    const condition = (field: string, values: Array<{ kind: "string" | "number" | "boolean"; raw: string }> = [stringValue("failure")]) => ({
+      field,
+      values,
+    });
+
+    const valid = serializeConditions([condition("conclusion")]);
+    expect(valid).toEqual({ ok: true, conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] });
+
+    const fieldCases = ["", "   ", "a.b", "a-b", "a b", "字段", "a".repeat(65)];
+    for (const field of fieldCases) {
+      const result = serializeConditions([condition(field)]);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("字段");
+    }
+    const okField = serializeConditions([condition("a".repeat(64))]);
+    expect(okField.ok).toBe(true);
+    expect(serializeConditions([condition("_under_score_9")]).ok).toBe(true);
+
+    expect(serializeConditions([condition("conclusion", [])]).ok).toBe(false);
+    const row64 = "x".repeat(64);
+    const row65 = "x".repeat(65);
+    const values32 = Array.from({ length: 32 }, (_, i) => stringValue("v" + i));
+    const values33 = Array.from({ length: 33 }, (_, i) => stringValue("v" + i));
+    expect(serializeConditions([condition("f", values32)]).ok).toBe(true);
+    expect(serializeConditions([condition("f", values33)]).ok).toBe(false);
+    expect(serializeConditions(Array.from({ length: 16 }, () => condition("conclusion"))).ok).toBe(true);
+    expect(serializeConditions(Array.from({ length: 17 }, () => condition("conclusion"))).ok).toBe(false);
+
+    const stringCases = ["", "x".repeat(257)];
+    for (const raw of stringCases) {
+      expect(serializeConditions([condition("f", [stringValue(raw)])]).ok).toBe(false);
+    }
+    expect(serializeConditions([condition("f", [stringValue("x".repeat(256))])]).ok).toBe(true);
+    expect(serializeConditions([condition("f", [stringValue("x".repeat(256))])])).toEqual({
+      ok: true,
+      conditions: [{ field: "f", operator: "in", values: ["x".repeat(256)] }],
+    });
+
+    const badNumbers = ["", "1.5", "abc", "1e3", "5px", "9007199254740992", "-9007199254740992"];
+    for (const raw of badNumbers) {
+      expect(serializeConditions([condition("f", [{ kind: "number", raw }])]).ok).toBe(false);
+    }
+    expect(serializeConditions([condition("f", [{ kind: "number", raw: "9007199254740991" }, { kind: "number", raw: "-9007199254740991" }])])).toEqual({
+      ok: true,
+      conditions: [{ field: "f", operator: "in", values: [9007199254740991, -9007199254740991] }],
+    });
+
+    for (const raw of ["yes", "1", "TRUE", ""]) {
+      expect(serializeConditions([condition("f", [{ kind: "boolean", raw }])]).ok).toBe(false);
+    }
+
+    const mixedRows = serializeConditions([condition("conclusion"), condition("bad.field")]);
+    expect(mixedRows.ok).toBe(false);
+    if (!mixedRows.ok) expect(mixedRows.error).toContain("第 2 个条件");
+
+    const builder = buildGitHubFilter(defaultGitHubDraft(), ["bot"], [condition("bad.field")]);
+    expect(builder.ok).toBe(false);
+    const patch = buildGitHubPatchBody({
+      draft: defaultGitHubDraft(),
+      excludeActors: [],
+      scopeMode: "current",
+      upgradeConfirmed: false,
+      conditions: [condition("conclusion", [stringValue("")])],
+    });
+    expect(patch.ok).toBe(false);
+    const preview = buildGitHubPreviewRequest({
+      sourceId: "src-1",
+      draft: defaultGitHubDraft(),
+      excludeActors: [],
+      scopeMode: "current",
+      conditions: [condition("conclusion", [{ kind: "boolean", raw: "yes" }])],
+    });
+    expect(preview.ok).toBe(false);
+  });
+
+  test("hydration keeps invalid rows and values so serialization can reject them", () => {
+    const draft = draftFromSubscriptionConditions({
+      conditions: [
+        { field: "x", operator: "in", values: [null, { nested: true }] },
+        { field: "y", values: "not-array" },
+        null,
+      ],
+    });
+    expect(draft).toHaveLength(3);
+    expect(draft[0]?.values).toHaveLength(2);
+    expect(draft[0]?.values.every((value) => value.kind === "invalid")).toBe(true);
+    expect(draft[1]?.values).toEqual([]);
+    expect(serializeConditions(draft).ok).toBe(false);
+  });
+
+  test("add, edit and remove condition rows and typed values keep siblings", () => {
+    let draft: ConditionDraft[] = [];
+    draft = addConditionRow(draft);
+    expect(draft).toEqual([{ field: "", values: [{ kind: "string", raw: "" }] }]);
+    draft = updateConditionField(draft, 0, "conclusion");
+    draft = updateConditionValueRaw(draft, 0, 0, "failure");
+    draft = addConditionValue(draft, 0);
+    draft = updateConditionValueKind(draft, 0, 1, "number");
+    draft = updateConditionValueRaw(draft, 0, 1, "42");
+    expect(serializeConditions(draft)).toEqual({
+      ok: true,
+      conditions: [{ field: "conclusion", operator: "in", values: ["failure", 42] }],
+    });
+    draft = removeConditionValue(draft, 0, 0);
+    expect(serializeConditions(draft)).toEqual({
+      ok: true,
+      conditions: [{ field: "conclusion", operator: "in", values: [42] }],
+    });
+    draft = addConditionRow(draft);
+    draft = updateConditionField(draft, 1, "is_draft");
+    draft = updateConditionValueKind(draft, 1, 0, "boolean");
+    draft = updateConditionValueRaw(draft, 1, 0, "false");
+    expect(draft).toHaveLength(2);
+    expect(serializeConditions(draft)).toEqual({
+      ok: true,
+      conditions: [
+        { field: "conclusion", operator: "in", values: [42] },
+        { field: "is_draft", operator: "in", values: [false] },
+      ],
+    });
+    draft = removeConditionRow(draft, 0);
+    expect(draft).toEqual([{ field: "is_draft", values: [{ kind: "boolean", raw: "false" }] }]);
+  });
+
+  test("failure shortcut adds conclusion in failure once without dropping existing conditions", () => {
+    const existing: ConditionDraft[] = [{ field: "retries", values: [{ kind: "number", raw: "3" }] }];
+    const draft = applyFailureConditionShortcut(existing);
+    expect(draft).toEqual([
+      ...existing,
+      { field: "conclusion", values: [{ kind: "string", raw: "failure" }] },
+    ]);
+    expect(serializeConditions(draft)).toEqual({
+      ok: true,
+      conditions: [
+        { field: "retries", operator: "in", values: [3] },
+        { field: "conclusion", operator: "in", values: ["failure"] },
+      ],
+    });
+    expect(applyFailureConditionShortcut(draft)).toEqual(draft);
+    const conclusion: ConditionDraft[] = [{ field: "conclusion", values: [{ kind: "string", raw: "cancelled" }] }];
+    expect(applyFailureConditionShortcut(conclusion)).toEqual([
+      { field: "conclusion", values: [{ kind: "string", raw: "cancelled" }, { kind: "string", raw: "failure" }] },
+    ]);
+    const full: ConditionDraft[] = Array.from({ length: 16 }, (_, i) => ({
+      field: "f" + i,
+      values: [{ kind: "string", raw: "x" }],
+    }));
+    expect(applyFailureConditionShortcut(full)).toEqual(full);
+
+    const withSuccess: ConditionDraft[] = [{ field: "conclusion", values: [{ kind: "string", raw: "success" }] }];
+    expect(applyFailureConditionShortcut(withSuccess)).toEqual([
+      {
+        field: "conclusion",
+        values: [
+          { kind: "string", raw: "success" },
+          { kind: "string", raw: "failure" },
+        ],
+      },
+    ]);
+    const alreadyFailure: ConditionDraft[] = [
+      {
+        field: "conclusion",
+        values: [
+          { kind: "string", raw: "success" },
+          { kind: "string", raw: "failure" },
+        ],
+      },
+    ];
+    expect(applyFailureConditionShortcut(alreadyFailure)).toEqual(alreadyFailure);
+
+    const thirtyOne: ConditionDraft[] = [
+      {
+        field: "conclusion",
+        values: Array.from({ length: 31 }, (_, i) => ({ kind: "string" as const, raw: "v" + i })),
+      },
+    ];
+    const atLimit = applyFailureConditionShortcut(thirtyOne);
+    expect(atLimit[0]?.values).toHaveLength(32);
+    expect(atLimit[0]?.values[31]).toEqual({ kind: "string", raw: "failure" });
+    expect(serializeConditions(atLimit).ok).toBe(true);
+
+    const fullValues: ConditionDraft[] = [
+      {
+        field: "conclusion",
+        values: Array.from({ length: 32 }, (_, i) => ({ kind: "string" as const, raw: "v" + i })),
+      },
+    ];
+    expect(applyFailureConditionShortcut(fullValues)).toEqual(fullValues);
+    expect(applyFailureConditionShortcut(fullValues)[0]?.values).toHaveLength(32);
+
+    const sixteenWithConclusion: ConditionDraft[] = [
+      { field: "conclusion", values: [{ kind: "string", raw: "success" }] },
+      ...Array.from({ length: 15 }, (_, i) => ({
+        field: "f" + i,
+        values: [{ kind: "string" as const, raw: "x" }],
+      })),
+    ];
+    expect(applyFailureConditionShortcut(sixteenWithConclusion)[0]?.values).toHaveLength(2);
+  });
+});
+describe("subscription condition editor form", () => {
+  const storedConditions = [
+    { field: "conclusion", operator: "in", values: ["failure"] },
+    { field: "retries", operator: "in", values: [0, -2] },
+    { field: "draft", operator: "in", values: [true, false] },
+    { field: "mixed", operator: "in", values: ["5", 5, "true", true] },
+  ];
+  const storedSubscription = {
+    id: "sub-cond",
+    consumer_id: "con-1",
+    source_id: "src-gh",
+    enabled: true,
+    scope_mode: "current" as const,
+    filter: {
+      types: ["github.workflow_run.completed"],
+      exclude_actors: ["dependabot[bot]"],
+      conditions: storedConditions,
+    },
+    created_at: "2026-12-29T00:00:00Z",
+    updated_at: "2026-12-29T00:00:00Z",
+  };
+
+  test("condition editor renders for GitHub and generic sources with failure shortcut, all-conditions rule and missing-field warning", () => {
+    for (const source of [githubSource, genericSource]) {
+      const html = renderToStaticMarkup(
+        createElement(SubscriptionForm, {
+          mode: "create",
+          consumers: [consumer],
+          sources: [source],
+          onCancel: () => {},
+          onSave: async () => {},
+        }),
+      );
+      expect(html).toContain("事件条件");
+      expect(html).toContain("加入失败结果（failure）");
+      expect(html).not.toContain("失败快捷条件：conclusion = failure");
+      expect(html).toContain("保留已选结果");
+      expect(html).toContain("添加条件");
+      expect(html).toContain("所有条件都必须满足");
+      expect(html).toContain("缺失字段");
+      expect(html).toContain("PR");
+    }
+  });
+
+  function shortcutButton(html: string): string {
+    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    return buttons.find((button) => button.includes("加入失败结果（failure）")) ?? "";
+  }
+
+  test("failure shortcut states OR explicitly and disables when failure exists or values are full", () => {
+    const renderEdit = (conditions: Array<{ field: string; operator: "in"; values: Array<string | number | boolean> }>) =>
+      renderToStaticMarkup(
+        createElement(SubscriptionForm, {
+          mode: "edit",
+          consumers: [consumer],
+          sources: [githubSource],
+          editSource: githubSource,
+          subscription: {
+            ...storedSubscription,
+            filter: { ...storedSubscription.filter, conditions },
+          },
+          onCancel: () => {},
+          onSave: async () => {},
+        }),
+      );
+    const withSuccess = renderEdit([{ field: "conclusion", operator: "in", values: ["success"] }]);
+    const enabledButton = shortcutButton(withSuccess);
+    expect(enabledButton).toContain("加入失败结果（failure）");
+    expect(enabledButton).not.toContain("disabled");
+    expect(withSuccess).toContain("保留已选结果");
+
+    const withFailure = renderEdit([{ field: "conclusion", operator: "in", values: ["success", "failure"] }]);
+    expect(shortcutButton(withFailure)).toContain("disabled");
+
+    const fullValues = Array.from({ length: 32 }, (_, i) => "v" + i);
+    const withFullValues = renderEdit([{ field: "conclusion", operator: "in", values: fullValues }]);
+    expect(shortcutButton(withFullValues)).toContain("disabled");
+
+    const withRoom = renderEdit([{ field: "conclusion", operator: "in", values: fullValues.slice(0, 31) }]);
+    expect(shortcutButton(withRoom)).not.toContain("disabled");
+  });
+
+  test("GitHub edit form echoes typed conditions and actor exclusions and exposes row controls", () => {
+    const html = renderToStaticMarkup(
+      createElement(SubscriptionForm, {
+        mode: "edit",
+        consumers: [consumer],
+        sources: [githubSource],
+        editSource: githubSource,
+        subscription: storedSubscription,
+        onCancel: () => {},
+        onSave: async () => {},
+        onPreview: async () => emptyPreview,
+      }),
+    );
+    expect(html).toContain('value="dependabot[bot]"');
+    expect(html).toContain('value="conclusion"');
+    expect(html).toContain('value="retries"');
+    expect(html).toContain('value="failure"');
+    expect(html).toContain('value="draft"');
+    expect(html).toContain('value="mixed"');
+    expect(html).toContain('value="true"');
+    expect(html).toContain('value="false"');
+    expect(html).toContain('value="-2"');
+    expect(html).toContain("删除条件");
+    expect(html).toContain("添加值");
+    expect(html).toContain("移除");
+    expect(html).toContain("保存修改");
+  });
+
+  test("generic edit form echoes stored conditions and actor exclusions", () => {
+    const html = renderToStaticMarkup(
+      createElement(SubscriptionForm, {
+        mode: "edit",
+        consumers: [consumer],
+        sources: [genericSource],
+        editSource: genericSource,
+        subscription: {
+          ...storedSubscription,
+          id: "sub-gen-cond",
+          source_id: "src-gen",
+          filter: {
+            types: ["custom.event"],
+            exclude_actors: ["bot"],
+            conditions: storedConditions,
+          },
+        },
+        onCancel: () => {},
+        onSave: async () => {},
+      }),
+    );
+    expect(html).toContain('value="bot"');
+    expect(html).toContain('value="conclusion"');
+    expect(html).toContain('value="failure"');
+    expect(html).toContain('value="mixed"');
+    expect(html).toContain("事件类型白名单（逗号分隔，留空匹配全部）");
+  });
+
+  test("preview panel labels condition exclusions explicitly", () => {
+    const html = renderToStaticMarkup(
+      createElement(SubscriptionPreviewPanel, {
+        result: {
+          sample_size: 1,
+          matched_count: 0,
+          items: [
+            {
+              event_id: "evt-c",
+              type: "github.workflow_run.completed",
+              matched: false,
+              reasons: ["condition"],
+            },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain("事件摘要字段不满足条件");
+    expect(html).toContain("条件排除");
+    expect(html).not.toContain("排除原因：condition");
+  });
+
+  test("generic filter builder preserves typed conditions and actor exclusions and rejects invalid drafts", async () => {
+    const mod = await import("../src/components/subscriptions/subscription-form.tsx");
+    const build = (mod as Record<string, unknown>).buildSubscriptionFilterFromForm as
+      | ((input: {
+          types: readonly string[];
+          excludeActors: readonly string[];
+          conditions: readonly ConditionDraft[];
+        }) =>
+          | { ok: true; filter: { types?: string[]; exclude_actors?: string[]; conditions?: unknown } }
+          | { ok: false; error: string })
+      | undefined;
+    expect(typeof build).toBe("function");
+    if (!build) return;
+    const conditions: ConditionDraft[] = [
+      { field: "conclusion", values: [{ kind: "string", raw: "failure" }] },
+      {
+        field: "retries",
+        values: [
+          { kind: "number", raw: "3" },
+          { kind: "boolean", raw: "true" },
+        ],
+      },
+    ];
+    expect(build({ types: [" custom.event ", ""], excludeActors: [" bot "], conditions })).toEqual({
+      ok: true,
+      filter: {
+        types: ["custom.event"],
+        exclude_actors: ["bot"],
+        conditions: [
+          { field: "conclusion", operator: "in", values: ["failure"] },
+          { field: "retries", operator: "in", values: [3, true] },
+        ],
+      },
+    });
+    expect(build({ types: [], excludeActors: [], conditions: [] })).toEqual({ ok: true, filter: {} });
+    const invalid = build({
+      types: [],
+      excludeActors: [],
+      conditions: [{ field: "a.b", values: [{ kind: "string", raw: "x" }] }],
+    });
+    expect(invalid.ok).toBe(false);
   });
 });

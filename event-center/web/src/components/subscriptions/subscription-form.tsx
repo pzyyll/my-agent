@@ -1,4 +1,4 @@
-import type { Consumer, Source, Subscription } from "@event-center/sdk/generated";
+import type { Consumer, Source, Subscription, SubscriptionCondition } from "@event-center/sdk/generated";
 import { Eye } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { splitCSV } from "../../lib/format.ts";
@@ -8,19 +8,45 @@ import {
   buildGitHubPreviewRequest,
   defaultGitHubDraft,
   draftFromGitHubFilter,
+  draftFromSubscriptionConditions,
+  serializeConditions,
+  type ConditionDraft,
   type GitHubFilterDraft,
   type GitHubScopeMode,
   type PreviewRequestBody,
   type SubscriptionPreview,
 } from "../../lib/github-event-selection.ts";
 import { ProblemAlert, Select } from "../ui/primitives.tsx";
+import { ConditionEditor } from "./condition-editor.tsx";
 import { GitHubFilterEditor } from "./github-filter-editor.tsx";
 import { SubscriptionPreviewPanel } from "./subscription-preview.tsx";
 
 export type SubscriptionFilterBody = {
   types?: string[];
   exclude_actors?: string[];
+  conditions?: SubscriptionCondition[];
 };
+
+export function buildSubscriptionFilterFromForm(params: {
+  types: readonly string[];
+  excludeActors: readonly string[];
+  conditions?: readonly ConditionDraft[];
+}):
+  | { ok: true; filter: SubscriptionFilterBody }
+  | { ok: false; error: string } {
+  const serialized = serializeConditions(params.conditions ?? []);
+  if (!serialized.ok) return serialized;
+  const types = params.types.map((type) => type.trim()).filter(Boolean);
+  const actors = params.excludeActors.map((actor) => actor.trim()).filter(Boolean);
+  return {
+    ok: true,
+    filter: {
+      ...(types.length > 0 ? { types } : {}),
+      ...(actors.length > 0 ? { exclude_actors: actors } : {}),
+      ...(serialized.conditions.length > 0 ? { conditions: serialized.conditions } : {}),
+    },
+  };
+}
 
 export type SaveSubscriptionPayload =
   | {
@@ -114,6 +140,9 @@ export function SubscriptionForm({
   const [excludeRaw, setExcludeRaw] = useState(() =>
     editing ? (subscription.filter.exclude_actors ?? []).join(", ") : "dependabot[bot]",
   );
+  const [conditions, setConditions] = useState<ConditionDraft[]>(() =>
+    editing ? draftFromSubscriptionConditions(subscription.filter) : [],
+  );
   const [formError, setFormError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   const [previewResult, setPreviewResult] = useState<SubscriptionPreview | null>(null);
@@ -191,6 +220,12 @@ export function SubscriptionForm({
     resetPreview();
   };
 
+  const handleConditionsChange = (next: ConditionDraft[]) => {
+    setConditions(next);
+    setFormError(null);
+    resetPreview();
+  };
+
   const handlePreview = async () => {
     if (!onPreview || !isGitHubWebhook) return;
     setFormError(null);
@@ -199,6 +234,7 @@ export function SubscriptionForm({
       draft: githubDraft,
       excludeActors: splitCSV(excludeRaw),
       scopeMode,
+      conditions,
       ...(editing ? { subscriptionId: subscription.id } : {}),
       upgradeConfirmed,
     });
@@ -232,6 +268,7 @@ export function SubscriptionForm({
             excludeActors: exclude,
             scopeMode,
             upgradeConfirmed,
+            conditions,
           });
           if (!built.ok) {
             setFormError(new Error(built.error));
@@ -244,7 +281,7 @@ export function SubscriptionForm({
             setSaving(false);
           }
         } else {
-          const built = buildGitHubFilter(githubDraft, exclude);
+          const built = buildGitHubFilter(githubDraft, exclude, conditions);
           if (!built.ok) {
             setFormError(new Error(built.error));
             return;
@@ -266,11 +303,16 @@ export function SubscriptionForm({
         return;
       }
 
-      const types = splitCSV(genericTypesRaw);
-      const filter: SubscriptionFilterBody = {
-        ...(types.length > 0 ? { types } : {}),
-        ...(exclude.length > 0 ? { exclude_actors: exclude } : {}),
-      };
+      const built = buildSubscriptionFilterFromForm({
+        types: splitCSV(genericTypesRaw),
+        excludeActors: exclude,
+        conditions,
+      });
+      if (!built.ok) {
+        setFormError(new Error(built.error));
+        return;
+      }
+      const filter = built.filter;
       if (editing) {
         setSaving(true);
         try {
@@ -373,6 +415,8 @@ export function SubscriptionForm({
             onChange={(e) => handleExcludeChange(e.target.value)}
           />
         </div>
+
+        <ConditionEditor conditions={conditions} onChange={handleConditionsChange} />
 
         {isGitHubWebhook && onPreview && (previewLoading || previewResult !== null || previewError !== null) && (
           <SubscriptionPreviewPanel

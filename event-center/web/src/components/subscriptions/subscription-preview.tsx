@@ -1,9 +1,14 @@
 import {
+  CONDITION_PREVIEW_REASON_LABEL,
   describePreviewReason,
   PREVIEW_SAMPLE_LIMIT,
   type SubscriptionPreview,
 } from "../../lib/github-event-selection.ts";
 import { ProblemAlert } from "../ui/primitives.tsx";
+
+function previewReasonLabel(reason: string): string {
+  return reason === "condition" ? CONDITION_PREVIEW_REASON_LABEL : describePreviewReason(reason);
+}
 
 export function SubscriptionPreviewPanel({
   result,
@@ -30,6 +35,7 @@ export function SubscriptionPreviewPanel({
         <li>重复请求：返回成功但不新增事件，不会出现在样本中。</li>
         <li>模拟命中：只是筛选规则的计算结果，不代表已创建投递或消费方已处理。</li>
         <li>上游 Hook 注册类别：未知（预览接口不提供 GitHub Hook 实际订阅的类别，样本外的事件可能未被接收）。</li>
+        <li>条件排除（condition）：事件摘要字段缺失、为 null、为复合值，或值/类型不在该条件允许的列表中。</li>
       </ul>
       {error ? <ProblemAlert error={error} onDismiss={onDismissError} /> : null}
       {result && (
@@ -59,7 +65,7 @@ export function SubscriptionPreviewPanel({
                     <div className="mt-1 text-[var(--color-muted)]">
                       {item.matched && item.reasons.length === 0
                         ? "排除原因：无"
-                        : `排除原因：${item.reasons.map(describePreviewReason).join("；") || "—"}`}
+                        : `排除原因：${item.reasons.map(previewReasonLabel).join("；") || "—"}`}
                     </div>
                   </li>
                 ))}

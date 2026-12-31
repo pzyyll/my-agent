@@ -1,8 +1,36 @@
+import type { SubscriptionCondition } from "@event-center/sdk/generated";
+
 export type GitHubScopeMode = "legacy_v1" | "legacy_v2" | "current";
 
 export type SubscriptionFilterLike = {
   types?: string[];
   exclude_actors?: string[];
+  conditions?: unknown;
+};
+
+type ConditionValue = SubscriptionCondition["values"][number];
+
+export type ConditionFilter = {
+  types?: string[];
+  exclude_actors?: string[];
+  conditions?: SubscriptionCondition[];
+};
+
+export const MAX_CONDITIONS = 16;
+export const MAX_CONDITION_VALUES = 32;
+export const MAX_CONDITION_FIELD_LENGTH = 64;
+export const MAX_CONDITION_STRING_LENGTH = 256;
+
+export type ConditionValueKind = "string" | "number" | "boolean" | "invalid";
+
+export type ConditionValueDraft = {
+  kind: ConditionValueKind;
+  raw: string;
+};
+
+export type ConditionDraft = {
+  field: string;
+  values: ConditionValueDraft[];
 };
 
 export type GitHubFilterDraft = {
@@ -12,7 +40,7 @@ export type GitHubFilterDraft = {
 
 export type PreviewRequestBody = {
   source_id: string;
-  filter: { types?: string[]; exclude_actors?: string[] };
+  filter: ConditionFilter;
   subscription_id?: string;
   upgrade_scope?: boolean;
 };
@@ -335,18 +363,223 @@ function normalizeActors(actors: readonly string[]): string[] {
   return actors.map((a) => a.trim()).filter(Boolean);
 }
 
+const CONDITION_FIELD_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
+const CONDITION_INTEGER_PATTERN = /^-?(0|[1-9]\d*)$/;
+
+function serializeConditionValue(
+  value: ConditionValueDraft,
+  conditionIndex: number,
+  valueIndex: number,
+): { ok: true; value: ConditionValue } | { ok: false; error: string } {
+  const where = `第 ${conditionIndex + 1} 个条件的第 ${valueIndex + 1} 个值`;
+  switch (value.kind) {
+    case "string": {
+      const length = [...value.raw].length;
+      if (length < 1 || length > MAX_CONDITION_STRING_LENGTH) {
+        return { ok: false, error: `${where}必须是 1–${MAX_CONDITION_STRING_LENGTH} 个字符的字符串` };
+      }
+      return { ok: true, value: value.raw };
+    }
+    case "number": {
+      const raw = value.raw.trim();
+      if (!CONDITION_INTEGER_PATTERN.test(raw)) {
+        return { ok: false, error: `${where}必须是安全整数` };
+      }
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed)) {
+        return { ok: false, error: `${where}必须是安全整数` };
+      }
+      return { ok: true, value: Object.is(parsed, -0) ? 0 : parsed };
+    }
+    case "boolean": {
+      const raw = value.raw.trim();
+      if (raw === "true") return { ok: true, value: true };
+      if (raw === "false") return { ok: true, value: false };
+      return { ok: false, error: `${where}必须是布尔值 true 或 false` };
+    }
+    default:
+      return { ok: false, error: `${where}的类型不受支持` };
+  }
+}
+
+function valueDraftFromStored(value: unknown): ConditionValueDraft {
+  if (typeof value === "string") return { kind: "string", raw: value };
+  if (typeof value === "number") return { kind: "number", raw: String(value) };
+  if (typeof value === "boolean") return { kind: "boolean", raw: value ? "true" : "false" };
+  let raw: string;
+  try {
+    raw = JSON.stringify(value) ?? String(value);
+  } catch {
+    raw = String(value);
+  }
+  return { kind: "invalid", raw };
+}
+
+export function draftFromSubscriptionConditions(filter: SubscriptionFilterLike | null | undefined): ConditionDraft[] {
+  const conditions = filter?.conditions;
+  if (!Array.isArray(conditions)) return [];
+  return conditions.map((entry) => {
+    if (typeof entry !== "object" || entry === null) return { field: "", values: [] };
+    const record = entry as { field?: unknown; values?: unknown };
+    return {
+      field: typeof record.field === "string" ? record.field : "",
+      values: Array.isArray(record.values) ? record.values.map(valueDraftFromStored) : [],
+    };
+  });
+}
+
+export function newConditionDraft(): ConditionDraft {
+  return { field: "", values: [{ kind: "string", raw: "" }] };
+}
+
+export function addConditionRow(conditions: readonly ConditionDraft[]): ConditionDraft[] {
+  return [...conditions, newConditionDraft()];
+}
+
+export function updateConditionField(
+  conditions: readonly ConditionDraft[],
+  conditionIndex: number,
+  field: string,
+): ConditionDraft[] {
+  return conditions.map((condition, index) => (index === conditionIndex ? { ...condition, field } : condition));
+}
+
+export function addConditionValue(
+  conditions: readonly ConditionDraft[],
+  conditionIndex: number,
+): ConditionDraft[] {
+  return conditions.map((condition, index) =>
+    index === conditionIndex
+      ? { ...condition, values: [...condition.values, { kind: "string", raw: "" }] }
+      : condition,
+  );
+}
+
+export function updateConditionValueKind(
+  conditions: readonly ConditionDraft[],
+  conditionIndex: number,
+  valueIndex: number,
+  kind: ConditionValueKind,
+): ConditionDraft[] {
+  return conditions.map((condition, index) => {
+    if (index !== conditionIndex) return condition;
+    return {
+      ...condition,
+      values: condition.values.map((value, valueIdx) => (valueIdx === valueIndex ? { ...value, kind } : value)),
+    };
+  });
+}
+
+export function updateConditionValueRaw(
+  conditions: readonly ConditionDraft[],
+  conditionIndex: number,
+  valueIndex: number,
+  raw: string,
+): ConditionDraft[] {
+  return conditions.map((condition, index) => {
+    if (index !== conditionIndex) return condition;
+    return {
+      ...condition,
+      values: condition.values.map((value, valueIdx) => (valueIdx === valueIndex ? { ...value, raw } : value)),
+    };
+  });
+}
+
+export function removeConditionValue(
+  conditions: readonly ConditionDraft[],
+  conditionIndex: number,
+  valueIndex: number,
+): ConditionDraft[] {
+  return conditions.map((condition, index) =>
+    index === conditionIndex
+      ? { ...condition, values: condition.values.filter((_, valueIdx) => valueIdx !== valueIndex) }
+      : condition,
+  );
+}
+
+export function removeConditionRow(conditions: readonly ConditionDraft[], conditionIndex: number): ConditionDraft[] {
+  return conditions.filter((_, index) => index !== conditionIndex);
+}
+
+export function canApplyFailureConditionShortcut(conditions: readonly ConditionDraft[]): boolean {
+  const conclusion = conditions.find((condition) => condition.field.trim() === "conclusion");
+  if (!conclusion) return conditions.length < MAX_CONDITIONS;
+  if (conclusion.values.some((value) => value.kind === "string" && value.raw === "failure")) return false;
+  return conclusion.values.length < MAX_CONDITION_VALUES;
+}
+
+export function applyFailureConditionShortcut(conditions: readonly ConditionDraft[]): ConditionDraft[] {
+  const failureValue: ConditionValueDraft = { kind: "string", raw: "failure" };
+  const conclusionIndex = conditions.findIndex((condition) => condition.field.trim() === "conclusion");
+  if (conclusionIndex === -1) {
+    if (conditions.length >= MAX_CONDITIONS) return [...conditions];
+    return [...conditions, { field: "conclusion", values: [failureValue] }];
+  }
+  const conclusion = conditions[conclusionIndex]!;
+  if (conclusion.values.some((value) => value.kind === "string" && value.raw === "failure")) {
+    return [...conditions];
+  }
+  if (conclusion.values.length >= MAX_CONDITION_VALUES) return [...conditions];
+  return conditions.map((condition, index) =>
+    index === conclusionIndex ? { ...condition, values: [...condition.values, failureValue] } : condition,
+  );
+}
+
+export function serializeConditions(
+  conditions: readonly ConditionDraft[],
+): { ok: true; conditions: SubscriptionCondition[] } | { ok: false; error: string } {
+  if (conditions.length > MAX_CONDITIONS) {
+    return { ok: false, error: `最多允许 ${MAX_CONDITIONS} 个条件` };
+  }
+  const serialized: SubscriptionCondition[] = [];
+  for (let i = 0; i < conditions.length; i += 1) {
+    const condition = conditions[i]!;
+    const field = condition.field.trim();
+    if (!field) {
+      return { ok: false, error: `第 ${i + 1} 个条件的字段不能为空` };
+    }
+    if (!CONDITION_FIELD_PATTERN.test(field)) {
+      return {
+        ok: false,
+        error: `第 ${i + 1} 个条件的字段只能是 1–${MAX_CONDITION_FIELD_LENGTH} 个 ASCII 字母、数字或下划线`,
+      };
+    }
+    if (condition.values.length < 1) {
+      return { ok: false, error: `第 ${i + 1} 个条件至少需要 1 个值` };
+    }
+    if (condition.values.length > MAX_CONDITION_VALUES) {
+      return { ok: false, error: `第 ${i + 1} 个条件最多允许 ${MAX_CONDITION_VALUES} 个值` };
+    }
+    const values: ConditionValue[] = [];
+    for (let j = 0; j < condition.values.length; j += 1) {
+      const result = serializeConditionValue(condition.values[j]!, i, j);
+      if (!result.ok) return result;
+      values.push(result.value);
+    }
+    serialized.push({ field, operator: "in", values });
+  }
+  return { ok: true, conditions: serialized };
+}
+
 function serializeFilter(
   draft: GitHubFilterDraft,
   excludeActors: readonly string[],
-): { ok: true; filter: { types: string[]; exclude_actors?: string[] } } | { ok: false; error: string } {
+  conditions: readonly ConditionDraft[] = [],
+): {
+  ok: true;
+  filter: { types: string[]; exclude_actors?: string[]; conditions?: SubscriptionCondition[] };
+} | { ok: false; error: string } {
   const serialized = serializeGitHubDraft(draft);
   if (!serialized.ok) return serialized;
+  const serializedConditions = serializeConditions(conditions);
+  if (!serializedConditions.ok) return serializedConditions;
   const actors = normalizeActors(excludeActors);
   return {
     ok: true,
     filter: {
       types: serialized.types,
       ...(actors.length > 0 ? { exclude_actors: actors } : {}),
+      ...(serializedConditions.conditions.length > 0 ? { conditions: serializedConditions.conditions } : {}),
     },
   };
 }
@@ -354,8 +587,12 @@ function serializeFilter(
 export function buildGitHubFilter(
   draft: GitHubFilterDraft,
   excludeActors: readonly string[],
-): { ok: true; filter: { types: string[]; exclude_actors?: string[] } } | { ok: false; error: string } {
-  return serializeFilter(draft, excludeActors);
+  conditions: readonly ConditionDraft[] = [],
+): {
+  ok: true;
+  filter: { types: string[]; exclude_actors?: string[]; conditions?: SubscriptionCondition[] };
+} | { ok: false; error: string } {
+  return serializeFilter(draft, excludeActors, conditions);
 }
 
 export function buildGitHubPatchBody(params: {
@@ -363,10 +600,17 @@ export function buildGitHubPatchBody(params: {
   excludeActors: readonly string[];
   scopeMode: GitHubScopeMode;
   upgradeConfirmed: boolean;
+  conditions?: readonly ConditionDraft[];
 }):
-  | { ok: true; body: { filter: { types: string[]; exclude_actors?: string[] }; upgrade_scope?: true } }
+  | {
+      ok: true;
+      body: {
+        filter: { types: string[]; exclude_actors?: string[]; conditions?: SubscriptionCondition[] };
+        upgrade_scope?: true;
+      };
+    }
   | { ok: false; error: string } {
-  const built = serializeFilter(params.draft, params.excludeActors);
+  const built = serializeFilter(params.draft, params.excludeActors, params.conditions ?? []);
   if (!built.ok) return built;
   return {
     ok: true,
@@ -384,10 +628,11 @@ export function buildGitHubPreviewRequest(params: {
   scopeMode: GitHubScopeMode;
   subscriptionId?: string;
   upgradeConfirmed?: boolean;
+  conditions?: readonly ConditionDraft[];
 }): { ok: true; body: PreviewRequestBody } | { ok: false; error: string } {
   const sourceId = params.sourceId.trim();
   if (!sourceId) return { ok: false, error: "请选择要预览的 GitHub webhook Source" };
-  const built = serializeFilter(params.draft, params.excludeActors);
+  const built = serializeFilter(params.draft, params.excludeActors, params.conditions ?? []);
   if (!built.ok) return built;
   const upgrade = isLegacyScope(params.scopeMode) && params.upgradeConfirmed === true;
   return {
@@ -401,6 +646,8 @@ export function buildGitHubPreviewRequest(params: {
   };
 }
 
+export const CONDITION_PREVIEW_REASON_LABEL = "事件摘要字段不满足条件";
+
 export function describePreviewReason(reason: string): string {
   switch (reason) {
     case "legacy_scope":
@@ -409,6 +656,8 @@ export function describePreviewReason(reason: string): string {
       return "事件类型未匹配筛选";
     case "actor":
       return "作者在排除列表中";
+    case "condition":
+      return CONDITION_PREVIEW_REASON_LABEL;
     default:
       return reason;
   }
