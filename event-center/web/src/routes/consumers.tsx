@@ -9,6 +9,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
   ConfirmDialog,
+  CopyButton,
   Modal,
   ProblemAlert,
   StatusBadge,
@@ -109,6 +110,13 @@ export function ConsumersPage() {
                   <div className="text-xs text-[var(--color-muted)] mt-0.5">创建于 {formatTime(c.created_at)}</div>
                 </div>
                 <StatusBadge status={c.status} />
+              </div>
+              <div className="flex items-start gap-2 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-bold text-[var(--color-muted)]">consumer_id</div>
+                  <div className="font-mono-code text-xs break-all">{c.id}</div>
+                </div>
+                <CopyButton value={c.id} label="复制" />
               </div>
               <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--color-border)] mt-auto">
                 <div className="flex items-center gap-2 text-xs font-semibold">

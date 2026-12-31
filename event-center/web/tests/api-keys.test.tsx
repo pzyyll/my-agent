@@ -106,6 +106,9 @@ describe("scope-only API keys", () => {
     const html = renderWithProviders(client, createElement(ConsumersPage));
 
     expect(html).toContain("repo-inbox");
+    expect(html).toContain("con-1");
+    expect(html).toContain("consumer_id");
+    expect(html).toContain("复制");
     expect(html).not.toContain("签发 Key");
     expect(html).not.toContain("签发消费凭据");
     expect(html).not.toContain("Consumer API Key");
