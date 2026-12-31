@@ -11,7 +11,7 @@ import {
   type ReplaySourceLike,
 } from "../../lib/github-history.ts";
 import { formatTime } from "../../lib/format.ts";
-import { CopyButton } from "../ui/primitives.tsx";
+import { CopyButton, InlineNotice } from "../ui/primitives.tsx";
 
 export type HistoryEventLike = {
   id: string;
@@ -149,12 +149,9 @@ export function EventPayloadPanel({
 }) {
   return (
     <div className="ec-card p-5 space-y-3">
-      <div className="ec-alert ec-alert-info-solid !py-2 !px-3 text-xs">
-        <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
-        <span>
-          外部事件属于不可信数据，仅用于观测排查与投递确认。CloudEvent 与标准化摘要均为 Event Center 归一化后的数据，不是 GitHub 原始请求体；原始请求体仅在点击下载后返回。
-        </span>
-      </div>
+      <InlineNotice id="event-untrusted-data" tone="info" className="!py-2 !px-3" icon={<ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />}>
+        外部事件属于不可信数据，仅用于观测排查与投递确认。CloudEvent 与标准化摘要均为 Event Center 归一化后的数据，不是 GitHub 原始请求体；原始请求体仅在点击下载后返回。
+      </InlineNotice>
       <Tabs.Root defaultValue="cloudevent">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border)] pb-1">
           <Tabs.List className="ec-tablist border-b-0">

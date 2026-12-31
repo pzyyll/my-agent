@@ -62,6 +62,7 @@ describe("scope-only API keys", () => {
     expect(html).toContain("全局消费权限");
     expect(html).toContain("任意启用中的 Consumer");
     expect(html).toContain("consumer_id");
+    expect(html).toContain("关闭提示");
   });
 
   test("warns when deliveries:consume is selected in the create form", () => {
@@ -89,6 +90,7 @@ describe("scope-only API keys", () => {
     expect(withConsume).toContain("全局消费权限");
     expect(withConsume).toContain("任意启用中的 Consumer");
     expect(withConsume).toContain("consumer_id");
+    expect(withConsume).toContain("关闭提示");
   });
 
   test("Consumers page has no key issuance and explains consumer_id selection", () => {

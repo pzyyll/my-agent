@@ -4,6 +4,7 @@ import { AlertTriangle, Plus } from "lucide-react";
 import { useState } from "react";
 import {
   ConfirmDialog,
+  InlineNotice,
   Modal,
   ProblemAlert,
   SecretRevealModal,
@@ -108,10 +109,9 @@ export function ApiKeyCreateForm({
         </div>
       </div>
       {scopes.includes(GLOBAL_CONSUME_SCOPE) && (
-        <div className="ec-alert ec-alert-warning-dashed" role="alert">
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+        <InlineNotice persist={false}>
           <GlobalConsumeNotice />
-        </div>
+        </InlineNotice>
       )}
       <ProblemAlert error={createError} onDismiss={onDismissError} />
       <div className="flex justify-end gap-2 pt-2">
@@ -184,15 +184,14 @@ export function ApiKeysPage() {
     <div className="space-y-4">
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="ec-alert ec-alert-warning-dashed flex-1 min-w-[280px]">
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-          <div className="text-xs leading-relaxed space-y-1">
+        <InlineNotice id="api-keys-authorization" className="flex-1 min-w-[280px]">
+          <div className="space-y-1">
             <GlobalConsumeNotice />
             <p>
               API Key 统一按 Scopes 授权，不绑定 Consumer；明文仅在创建时返回一次，列表接口永远不返回明文或 <code className="font-mono-code">key_hash</code>。
             </p>
           </div>
-        </div>
+        </InlineNotice>
         <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           创建 API Key

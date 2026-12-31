@@ -157,6 +157,63 @@ export function ProblemAlert({
   );
 }
 
+// ---- Dismissible inline notice ----
+
+const INLINE_NOTICE_PREFIX = "ec-inline-notice:";
+
+function inlineNoticeDismissed(id: string): boolean {
+  try {
+    return localStorage.getItem(INLINE_NOTICE_PREFIX + id) === "dismissed";
+  } catch {
+    return false;
+  }
+}
+
+export function InlineNotice({
+  id,
+  children,
+  className = "",
+  tone = "warning",
+  persist = true,
+  icon,
+}: {
+  id?: string;
+  children: ReactNode;
+  className?: string;
+  tone?: "warning" | "info";
+  persist?: boolean;
+  icon?: ReactNode;
+}) {
+  const storageKey = id && persist ? id : null;
+  const [open, setOpen] = useState(() => (storageKey ? !inlineNoticeDismissed(storageKey) : true));
+  if (!open) return null;
+  const toneClass = tone === "info" ? "ec-alert-info-solid" : "ec-alert-warning-dashed";
+  return (
+    <div className={`ec-alert ${toneClass} ${className}`} role="note">
+      {icon ?? (tone === "info"
+        ? <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+        : <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />)}
+      <div className="min-w-0 flex-1 text-xs leading-relaxed">{children}</div>
+      <button
+        type="button"
+        className="ec-btn ec-btn-ghost ec-btn-sm !min-h-0 !h-6 !w-6 !p-0 shrink-0"
+        aria-label="关闭提示"
+        onClick={() => {
+          setOpen(false);
+          if (!storageKey) return;
+          try {
+            localStorage.setItem(INLINE_NOTICE_PREFIX + storageKey, "dismissed");
+          } catch {
+            // Closing still applies for this view when storage is unavailable.
+          }
+        }}
+      >
+        <X className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 // ---- Modal (Base UI Dialog) ----
 
 export function Modal({
