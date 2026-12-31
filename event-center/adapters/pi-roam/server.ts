@@ -13,6 +13,7 @@ import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from ".
 import { githubRegistrar } from "./github.server.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 import { serveProvider } from "./provider.server.ts";
+import { serveRoutines } from "./routines.server.ts";
 import { serveSettings } from "./settings.server.ts";
 
 type DeliveryEvent = { id: string; type: string; source_id: string; subject?: string; payload: Record<string, unknown>; occurred_at: string };
@@ -98,6 +99,7 @@ export default defineFacet((host) => {
   };
   const settings = serveSettings(host, wake);
   serveProvider(host, settings);
+  serveRoutines(host, settings);
   availabilityHub = serveAvailability(host, settings);
   serveToolSwitches(host, EventCenterToolsKind, EVENT_CENTER_SWITCHES, EventCenterSwitches);
 
@@ -163,12 +165,14 @@ export default defineFacet((host) => {
           }
           const runners = targets.map((cfg) => {
             const client = new EventCenterClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, consumerId: cfg.consumerId });
+            const report = settings.trackConsumer(cfg.session, cfg.baseUrl, cfg.consumerId);
             const consumer = new EventConsumer({
               client,
               limit: cfg.limit,
               waitSeconds: cfg.waitSeconds,
               transport: cfg.transport,
               signal,
+              onState: report,
               onError: (error) => {
                 console.warn(sanitizeConsumerError(error));
               },
@@ -182,7 +186,7 @@ export default defineFacet((host) => {
                 }, ctx);
               },
             });
-            return consumer.run();
+            return consumer.run().finally(() => report("disconnected"));
           });
           await Promise.allSettled(runners);
           // If consumers exited without a settings revision (e.g., fatal 401/403), park until settings change or shutdown.

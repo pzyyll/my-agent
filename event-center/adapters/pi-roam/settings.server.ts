@@ -5,7 +5,7 @@
 import { type Ctx, type FacetHost, type PiRoamPrincipal, type Static, arr, method, nul, obj, str, union, invalid, query } from "@earendil-works/pi-roam/v1";
 import { admitOwner, OneThing, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { EventCenterClient } from "@event-center/sdk";
+import { EventCenterClient, type ConsumerState } from "@event-center/sdk";
 import { EventCenterSettings, EventCenterSettingsKind } from "./contract.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 
@@ -85,6 +85,57 @@ async function removeSecret(ctx: Context, token: string): Promise<void> {
 
 export type SettingsService = ReturnType<typeof serveSettings>;
 export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => void) {
+  // Only the current runner may update the session. Clearing or replacing its entry retires its callbacks.
+  type StreamListener = (state: ConsumerState | "unknown") => void;
+  const observations = new Map<string, { baseUrl: string; consumerId: string; state: ConsumerState }>();
+  const streamListeners = new Map<string, Set<StreamListener>>();
+  function notifyStream(session: string, state: ConsumerState | "unknown") {
+    const listeners = streamListeners.get(session);
+    if (!listeners) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(state);
+      } catch {
+        // The observer's context ended before its detach ran.
+      }
+    }
+  }
+  function markChanged() {
+    observations.clear();
+    for (const session of streamListeners.keys()) notifyStream(session, "unknown");
+    changed();
+  }
+  function trackConsumer(session: string, baseUrl: string, consumerId: string) {
+    const current = { baseUrl, consumerId, state: "connecting" as ConsumerState };
+    observations.set(session, current);
+    notifyStream(session, current.state);
+    return (state: ConsumerState) => {
+      if (observations.get(session) !== current || current.state === state) return;
+      current.state = state;
+      notifyStream(session, state);
+    };
+  }
+  function consumerState(session: string, baseUrl: string, consumerId: string): ConsumerState | "unknown" {
+    const current = observations.get(session);
+    return current && current.baseUrl === baseUrl && current.consumerId === consumerId ? current.state : "unknown";
+  }
+  function followConsumer(session: string, onChange: StreamListener) {
+    let listeners = streamListeners.get(session);
+    if (!listeners) {
+      listeners = new Set();
+      streamListeners.set(session, listeners);
+    }
+    listeners.add(onChange);
+    return {
+      value: (observations.get(session)?.state ?? "unknown") as ConsumerState | "unknown",
+      detach: () => {
+        const current = streamListeners.get(session);
+        if (!current) return;
+        current.delete(onChange);
+        if (current.size === 0) streamListeners.delete(session);
+      },
+    };
+  }
   thingServer(host, EventCenterSettingsKind, { implement: () => ({}) });
   host.serve(Store, (_params, self) => {
     const table = self.table(Table);
@@ -164,7 +215,7 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       }
       if (!consumer?.id || consumer.status === "disabled") throw new Error("event-center: this session's consumer is unavailable");
       await store.put({ session, baseUrl: config.baseUrl, consumerId: consumer.id, token: "" }, ctx);
-      if (!session.startsWith(PROVIDER_PREFIX)) changed();
+      if (!session.startsWith(PROVIDER_PREFIX)) markChanged();
       return { consumerId: consumer.id };
     })();
     provisioning.set(cacheKey, work);
@@ -190,7 +241,7 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       if (input === undefined) {
         await store.save({ ...row, [column]: "" }, ctx);
         if (slot === "token") await discardLegacySecrets(ctx);
-        changed();
+        markChanged();
         await removeSecret(ctx, token);
         return view({ ...row, [column]: "" });
       }
@@ -198,7 +249,7 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       if (token) await replaceSecret(ctx, token, input.trim());
       else await store.save({ ...row, [column]: await putSecret(ctx, input.trim()) }, ctx);
       if (slot === "token") await discardLegacySecrets(ctx);
-      changed();
+      markChanged();
       return view(await store.read({}, ctx));
     });
     return {
@@ -210,7 +261,7 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
         const row = { admin: "", consumer: "", github: "", ...before, baseUrl, session: "", consumerId: "", consumer: "" };
         await store.save(row, ctx);
         if (before && before.baseUrl !== baseUrl) await clearSessionConsumers(ctx);
-        changed();
+        markChanged();
         return view(row);
       }),
       setSecret: ({ slot, value }, ctx) => update(ctx, slot, value),
@@ -226,5 +277,15 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       return { consumerId: identity.consumerId, baseUrl: config.baseUrl, apiKey: config.admin };
     });
   }
-  return { connection, ensureConsumer, pluginConsumer, listConsumers };
+  // Non-provisioning lookup of a session's consumer: absent until a management tool or provider provisioned it.
+  async function lookupSessionConsumer(ctx: Context, session: string) {
+    const config = await connection(ctx, ["token"]);
+    if (!config.baseUrl || !config.admin) return { configured: false as const };
+    const row = await (await ctx.get(SessionStore, {})).get({ session }, ctx);
+    const consumer = row && row.baseUrl === config.baseUrl && row.consumerId
+      ? { baseUrl: config.baseUrl, apiKey: config.admin, consumerId: row.consumerId }
+      : undefined;
+    return { configured: true as const, ...(consumer ? { consumer } : {}) };
+  }
+  return { connection, ensureConsumer, pluginConsumer, listConsumers, lookupSessionConsumer, trackConsumer, consumerState, followConsumer };
 }

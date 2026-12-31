@@ -20,6 +20,7 @@ import { AgentConversation, AgentKind } from "@earendil-works/pi-roam/v1/session
 import { builtInPlugin, ids, owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore, type PagePerson, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { EventCenterToolsKind } from "../contract.ts";
+import { EventCenterRoutines } from "../routines.ts";
 import { EventCenterProvider } from "@event-center/pi-roam/contract.server";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -492,6 +493,25 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.match(inputText!, /untrusted data/);
     assert.match(inputText!, /github\.issue\.opened/);
     assert.match(inputText!, /Real Go to Pi issue/);
+
+    // Inspect the real subscription after recovery. A second consumer still owns the shared source.
+    const routines = await client.get(EventCenterRoutines, { session: h.session }, context);
+    try {
+      const { items } = await routines.list({}, context);
+      assert.deepEqual(items.map(item => item.subscriptionId), [watch.subscription.id]);
+      const key = { subscriptionId: watch.subscription.id };
+      assert.equal((await routines.check(key, context)).status, "verified");
+      const detail = await routines.detail(key, context);
+      assert.equal(detail.routine.repository, "acme/real");
+      assert.ok(detail.deliveries.some(row => row.id === acked2.id && row.type === "github.issue.opened" && row.deliveredAt));
+      await routines.setEnabled({ ...key, enabled: false }, context);
+      assert.equal((await routines.detail(key, context)).routine.enabled, false);
+      await routines.remove(key, context);
+      assert.deepEqual((await routines.list({}, context)).items, []);
+      assert.equal((await api("GET", `/api/v1/subscriptions/${boardSubscription}`)).enabled, true);
+      assert.equal((await api("GET", `/api/v1/sources/${watch.source.id}`)).source.status, "active");
+      assert.equal(gh.hookPosts, 1);
+    } finally { routines.release(); }
     } finally {
       proxyStats.beforeAck = undefined;
       conv.release();
