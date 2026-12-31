@@ -262,7 +262,7 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
         const before = await store.read({}, ctx);
         const baseUrl = endpoint(args.baseUrl);
         if (before && before.baseUrl !== baseUrl && before.admin) throw invalid("args", "Remove the Event Center token before changing servers");
-        const row = { admin: "", consumer: "", github: "", ...before, baseUrl, session: "", consumerId: "", consumer: "" };
+        const row = { admin: "", github: "", ...before, baseUrl, session: "", consumerId: "", consumer: "" };
         await store.save(row, ctx);
         if (before && before.baseUrl !== baseUrl) await clearSessionConsumers(ctx);
         markChanged();

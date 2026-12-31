@@ -173,7 +173,7 @@ test("server plugins reuse one global key, pass consumer ids, and keep mappings 
         assert.equal(calls.at(-1)?.auth, "Bearer management-secret-two");
         assert.equal(calls.at(-1)?.body.consumer_id, "c0");
       } finally { provider.release(); }
-      const directory = await c.get(EventCenterSourceDirectory, {}, c);
+      const directory = await c.get(EventCenterSourceDirectory, {});
       try {
         assert.deepEqual(await directory.list({}, c), { sources: [
           { id: "s1", label: "Issues", provider: "github", repository: "acme/repo" },

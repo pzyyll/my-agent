@@ -27,7 +27,11 @@ class PluginAvailabilityReader {
   private loopPromise: Promise<void> | null = null;
   private readonly waiters = new Set<Waiter>();
 
-  constructor(private readonly resolveIdentity: (signal: AbortSignal) => Promise<{ baseUrl: string; apiKey: string; consumerId: string }>) {}
+  private readonly resolveIdentity: (signal: AbortSignal) => Promise<{ baseUrl: string; apiKey: string; consumerId: string }>;
+
+  constructor(resolveIdentity: PluginAvailabilityReader["resolveIdentity"]) {
+    this.resolveIdentity = resolveIdentity;
+  }
 
   private revision(): string {
     return `${this.epoch}:${this.counter}`;

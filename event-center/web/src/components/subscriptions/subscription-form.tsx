@@ -205,7 +205,7 @@ export function SubscriptionForm({
       <div className="flex flex-col flex-1 min-h-0">
         <div className="flex-1 overflow-y-auto p-5">
           <div role="status" className="ec-card p-3 text-xs text-[var(--color-muted)]">
-            {editing ? "找不到该订阅绑定的 Source。" : "找不到所选 Source。"}
+            {editing ? "正在加载实际订阅的 Source…" : "找不到所选 Source。"}
           </div>
         </div>
         <footer className="px-5 py-3.5 bg-[var(--color-base-200)] border-t border-[var(--color-border)] shrink-0 flex justify-end gap-2">
