@@ -135,6 +135,57 @@ describe("Event Center SDK", () => {
     await expect(refusing(delivery.event, delivery, new AbortController().signal)).rejects.toThrow("session refused");
   });
 
+  test("rules filters require /healthz subscription_rules before createSubscription or patchSubscription", async () => {
+    const calls: Array<{ method: string; url: string; body: any }> = [];
+    let health: any = { status: "ok", version: "test", subscription_rules: true };
+    let healthStatus = 200;
+    const fetchMock = (async (url: any, init: any) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      calls.push({ method, url: u, body: init.body ? JSON.parse(init.body) : undefined });
+      if (u.endsWith("/healthz")) return healthStatus === 200 ? Response.json(health) : Response.json({ title: "Unavailable" }, { status: healthStatus });
+      if (method === "POST") return Response.json({ id: "sub-1", filter: {} }, { status: 201 });
+      return Response.json({ id: "sub-1", enabled: false, filter: {} });
+    }) as any;
+    const client = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: fetchMock });
+    const rules = [
+      { types: ["github.issue.opened", "github.pull_request.*"] },
+      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "timed_out"] }] },
+    ];
+    const filter = { rules, exclude_actors: ["blocked"] };
+    await client.createSubscription({ consumer_id: "c1", source_id: "s1", filter });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz", "POST https://ec.test/api/v1/subscriptions"]);
+    expect(calls[1]!.body.filter).toEqual(filter);
+    calls.length = 0;
+    await client.patchSubscription("sub-1", { filter });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz", "PATCH https://ec.test/api/v1/subscriptions/sub-1"]);
+    expect(calls[1]!.body.filter).toEqual(filter);
+    for (const oldHealth of [{ status: "ok", version: "old" }, { status: "ok", version: "old", subscription_rules: false }]) {
+      health = oldHealth;
+      calls.length = 0;
+      await expect(client.createSubscription({ consumer_id: "c1", source_id: "s1", filter })).rejects.toThrow(/subscription rules/i);
+      expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz"]);
+      calls.length = 0;
+      await expect(client.patchSubscription("sub-1", { filter })).rejects.toThrow(/subscription rules/i);
+      expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz"]);
+    }
+    healthStatus = 503;
+    calls.length = 0;
+    await expect(client.createSubscription({ consumer_id: "c1", source_id: "s1", filter })).rejects.toThrow();
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz"]);
+    healthStatus = 200;
+    health = { status: "ok", version: "old" };
+    calls.length = 0;
+    await client.createSubscription({ consumer_id: "c1", source_id: "s1", filter: { types: ["github.issue.opened"] } });
+    await client.patchSubscription("sub-1", { filter: { types: ["github.pull_request.*"] } });
+    await client.patchSubscription("sub-1", { enabled: false });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST https://ec.test/api/v1/subscriptions",
+      "PATCH https://ec.test/api/v1/subscriptions/sub-1",
+      "PATCH https://ec.test/api/v1/subscriptions/sub-1",
+    ]);
+  });
+
   test("GitHub registration failure keeps a pending_repair state instead of a duplicate source", async () => {
     const created = { source: { id: "src-1" }, webhook: { url: "https://events.test/hooks/wh_1" }, webhook_secret: "sec" };
     const fakeClient: any = { async createSource() { return created; }, async listSources() { return { items: [] }; } };

@@ -345,6 +345,50 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.equal(clearedPersisted.scope_mode, "current");
     assert.equal(clearedPersisted.enabled, true);
 
+    // Real grouped-rules round trip: watch with an explicit filter never rewrites a differing subscription,
+    // and set_subscription_rules replaces types/conditions in place while preserving exclusion, scope and enabled.
+    const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
+    const defaultTypes = ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"];
+    const groupedRules = [
+      { types: ["github.issue.opened", "github.pull_request.*"] },
+      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in" as const, values: ["failure", "startup_failure", "timed_out"] }] },
+    ];
+    const explicitGroupedFilter = { rules: groupedRules, exclude_actors: ["blocked"] };
+    const mismatch = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify({ rules: groupedRules })} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(!mismatch.error, "watch_github_repository explicit filter lookup succeeded: " + JSON.stringify(mismatch));
+    assert.equal(mismatch.subscription.id, watch.subscription.id);
+    assert.match(mismatch.pending_repair?.reason ?? "", /subscription_filter_mismatch/);
+    assert.equal(gh.hookPosts, 1, "existing GitHub hook is reused with default categories");
+    const afterMismatch = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.deepEqual(afterMismatch.filter, { types: defaultTypes });
+    assert.equal("rules" in afterMismatch.filter, false);
+
+    await api("PATCH", `/api/v1/subscriptions/${watch.subscription.id}`, { filter: { types: defaultTypes, exclude_actors: ["blocked"] } });
+    const setRules = await runCodemode(`try { return await tools.${rulesTool}({ subscription_id: "${watch.subscription.id}", rules: ${JSON.stringify(groupedRules)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(!setRules.error, "set_subscription_rules succeeded: " + JSON.stringify(setRules));
+    assert.deepEqual(setRules.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+    assert.equal("types" in setRules.filter, false);
+    assert.equal("conditions" in setRules.filter, false);
+    assert.equal(setRules.scope_mode, "current");
+    assert.equal(setRules.enabled, true);
+    const rulesPersisted = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.deepEqual(rulesPersisted.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+    assert.equal(rulesPersisted.scope_mode, "current");
+    assert.equal(rulesPersisted.enabled, true);
+
+    const oldToolRejected = await runCodemode(`try { return { ok: await tools.${conditionsTool}({ subscription_id: "${watch.subscription.id}", conditions: [] }) }; } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(oldToolRejected.error, "set_subscription_conditions rejects grouped subscriptions");
+    const unchangedRules = await api("GET", `/api/v1/subscriptions/${watch.subscription.id}`);
+    assert.deepEqual(unchangedRules.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+
+    const reusedExplicit = await runCodemode(`try { return await tools.${watchTool}({ repository: "acme/real", register: true, filter: ${JSON.stringify(explicitGroupedFilter)} }); } catch (error) { return { error: String(error && error.message ? error.message : error) }; }`);
+    assert.ok(!reusedExplicit.error, "watch_github_repository reuses a matching grouped subscription: " + JSON.stringify(reusedExplicit));
+    assert.equal(reusedExplicit.subscription.id, watch.subscription.id);
+    assert.equal(reusedExplicit.pending_repair, undefined);
+    assert.equal(reusedExplicit.registration.id, 9001);
+    assert.deepEqual(reusedExplicit.subscription.filter, { exclude_actors: ["blocked"], rules: groupedRules });
+    assert.equal(gh.hookPosts, 1);
+
     const boardSubscription = await t.host.root(async (root) => {
       const board = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
       try {
@@ -398,6 +442,21 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       `EXPLAIN (FORMAT TEXT) SELECT EXISTS (SELECT 1 FROM deliveries d1 WHERE d1.consumer_id = '${consumer.id}' AND ((d1.status IN ('pending', 'retry') AND d1.next_attempt_at <= now()) OR (d1.status = 'leased' AND d1.lease_expires_at <= now()))), (SELECT min(d2.next_attempt_at) FROM deliveries d2 WHERE d2.consumer_id = '${consumer.id}' AND d2.status IN ('pending', 'retry') AND d2.next_attempt_at > now()), (SELECT min(d3.lease_expires_at) FROM deliveries d3 WHERE d3.consumer_id = '${consumer.id}' AND d3.status = 'leased' AND d3.lease_expires_at > now()), now()`,
     );
     console.log(`[explain-schedule]\n${explainPlan}`);
+
+    // Provider rules subscription round trip runs after the idle window so its setup cannot shift idle stats.
+    const mailRulesId = await t.host.root(async (root) => {
+      const mail = await root.get(EventCenterProvider, { plugin: "example.mail" });
+      try {
+        const input = { sourceId: watch.source.id, filter: explicitGroupedFilter };
+        const sub = await mail.subscribe(input, root);
+        assert.deepEqual(await mail.subscribe(input, root), sub);
+        await assert.rejects(mail.subscribe({ sourceId: watch.source.id, filter: { rules: [{ types: ["github.issue.opened"] }], exclude_actors: ["blocked"] } }, root), /subscription_filter_mismatch/);
+        return sub.subscriptionId;
+      } finally { mail.release(); }
+    }, context);
+    const mailPersisted = await api("GET", `/api/v1/subscriptions/${mailRulesId}`);
+    assert.deepEqual(mailPersisted.filter, explicitGroupedFilter);
+    await api("DELETE", `/api/v1/subscriptions/${mailRulesId}`);
 
     // Open the session's main conversation BEFORE sending webhooks so the proxy proves commit happens strictly before ACK!
     const main = await t.host.root(async (root) => {

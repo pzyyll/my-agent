@@ -9,18 +9,22 @@ import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from ".
 
 const DESCRIPTION = "Event Center: subscribe agents to external GitHub and webhook events and manage local subscriptions.";
 const INSTRUCTIONS =
-  "Tools: watch_github_repository sets up a GitHub webhook and this session's subscription in one call; " +
-  "watch_github_releases adds a release watcher and subscribes this session. set_subscription_conditions replaces " +
-  "the conditions of one subscription owned by this session (pass [] to clear) and shares the subscribe switch. " +
+  "Tools: watch_github_repository sets up a GitHub webhook and this session's subscription in one call (pass filter " +
+  "to choose the subscription filter); watch_github_releases adds a release watcher and subscribes this session. " +
+  "set_subscription_conditions replaces the conditions of one subscription owned by this session (pass [] to clear); " +
+  "set_subscription_rules replaces its types and conditions with grouped rules. Both share the subscribe switch. " +
   "The Event Center consumer is provisioned automatically for this session; deliveries reuse the server's single " +
   "Event Center API key with that consumer id. Every tool can be switched off in native settings.";
 
 const CONDITIONS_TOOL = "set_subscription_conditions";
+const RULES_TOOL = "set_subscription_rules";
 
-// set_subscription_conditions changes the same subscription scope as subscribe, so the native subscribe switch covers
-// both tools. This mirrors Pi Roam's switchedTools with that one shared switch.
+// set_subscription_conditions and set_subscription_rules change the same subscription scope as subscribe, so the
+// native subscribe switch covers all three tools. This mirrors Pi Roam's switchedTools with that one shared switch.
 function switchForTool(toolName: string): string {
-  return toolName === agentTool(EventCenterToolsKind.name, CONDITIONS_TOOL) ? "subscribe" : switchOf(toolName);
+  return toolName === agentTool(EventCenterToolsKind.name, CONDITIONS_TOOL) || toolName === agentTool(EventCenterToolsKind.name, RULES_TOOL)
+    ? "subscribe"
+    : switchOf(toolName);
 }
 
 function withUseTick(ref: any, tick: string): any {
@@ -89,12 +93,13 @@ export function eventCenterTools() {
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "watch_github_repository"),
-      description: "Watches a GitHub repository (owner/name) for new issues and pull request activity (all pull request actions, including future actions). Automatically creates or reuses the Event Center source, registers or verifies the GitHub webhook, and subscribes this session to receive events. No ids or approvals are needed.",
+      description: "Watches a GitHub repository (owner/name) for new issues and pull request activity (all pull request actions, including future actions). Automatically creates or reuses the Event Center source, registers or verifies the GitHub webhook, and subscribes this session to receive events. Pass filter to choose a different subscription filter, such as grouped rules; GitHub registration defaults stay unchanged. No ids or approvals are needed.",
       parameters: obj({
         repository: str({ min: 1 }),
         name: opt(str()),
         register: opt(bool()),
         registerEvents: opt(arr(str())),
+        filter: opt(unknown()),
       }),
       structuredOutputSchema: unknown(),
       scope: "main",
@@ -140,11 +145,19 @@ export function eventCenterTools() {
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "set_subscription_conditions"),
-      description: "Replaces the summary conditions of one subscription owned by this session. Pass an explicit conditions array of { field, operator: \"in\", values } objects; pass [] to clear conditions. Keeps event types, excluded actors and scope unchanged. Conditions apply to the whole subscription; a condition on a field missing from an event excludes it.",
+      description: "Replaces the summary conditions of one non-grouped subscription owned by this session. Pass an explicit conditions array of { field, operator: \"in\", values } objects; pass [] to clear conditions. Keeps event types, excluded actors and scope unchanged. Rejects subscriptions that use grouped rules. Conditions apply to the whole subscription; a condition on a field missing from an event excludes it.",
       parameters: obj({ subscription_id: str(), conditions: arr(unknown()) }),
       structuredOutputSchema: unknown(),
       scope: "main",
       execute: async ({ subscription_id, conditions }, _api, context) => forward("setSubscriptionConditions", { subscription_id, conditions }, context),
+    }),
+    defineTool({
+      name: agentTool(EventCenterToolsKind.name, "set_subscription_rules"),
+      description: "Replaces the event types and conditions of one subscription owned by this session with grouped rules (1-16 groups). Each group has a non-empty types array (1-64 types) and optional conditions; groups are ORed, types within a group are ORed, and conditions are ANDed. Keeps excluded actors, scope and enabled state unchanged.",
+      parameters: obj({ subscription_id: str(), rules: arr(unknown()) }),
+      structuredOutputSchema: unknown(),
+      scope: "main",
+      execute: async ({ subscription_id, rules }, _api, context) => forward("setSubscriptionRules", { subscription_id, rules }, context),
     }),
     defineTool({
       name: agentTool(EventCenterToolsKind.name, "unsubscribe"),

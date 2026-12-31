@@ -385,14 +385,14 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       assert.deepEqual(shared, {
         subscriptionId: "sub-shared", sourceId: "src-shared", consumerId: consumerA, name: "Shared repo", repository: "acme/shared",
         kind: "github", enabled: true, sourceStatus: "active", consumerStatus: "active",
-        types: ["github.issue.opened", "github.pull_request.*"], excludeActors: ["dependabot[bot]"], scopeMode: "current",
+        types: ["github.issue.opened", "github.pull_request.*"], conditions: [], rules: [], excludeActors: ["dependabot[bot]"], scopeMode: "current",
         lastReceivedAt: "2026-12-31T11:00:00Z", lastDeliveredAt: "2026-12-31T10:00:02Z", failed: true,
       });
       const watch = snapshotEditor.items.find(item => item.subscriptionId === subWatch.id);
       assert.deepEqual(watch, {
         subscriptionId: "sub-watch", sourceId: "src-watch", consumerId: consumerA, name: "Release watch", repository: "acme/widget",
         kind: "watcher", enabled: false, sourceStatus: "active", consumerStatus: "active",
-        types: ["github.release.published"], excludeActors: [], scopeMode: "legacy_v1", intervalSeconds: 900, failed: false,
+        types: ["github.release.published"], conditions: [], rules: [], excludeActors: [], scopeMode: "legacy_v1", intervalSeconds: 900, failed: false,
       });
       const generic = snapshotEditor.items.find(item => item.subscriptionId === subGeneric.id);
       assert.ok(generic);
@@ -624,6 +624,76 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       }
       assert.equal(JSON.stringify({ subscriptions: ec.subscriptions, sources: ec.sources }), snapshotBeforeFailure);
       assert.ok(ec.requests.slice(mark).every((r) => r.method === "GET"), "a failed detail mutates nothing");
+    });
+
+    await t.test("grouped rules are exposed with sanitized conditions and never expose unknown filter fields", async () => {
+      const { consumerA } = seedDetailFixtures();
+      const rules = [
+        { types: ["github.issue.opened", "github.pull_request.*"] },
+        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+        { types: ["github.pull_request.opened"] },
+      ];
+      addSubscription({
+        id: "sub-rules", consumer_id: consumerA, source_id: "src-gh", enabled: true,
+        filter: { rules, exclude_actors: ["blocked"], secret: "filter-secret" },
+        scope_mode: "current", created_at: "2026-12-31T13:00:00Z",
+      });
+      addSubscription({
+        id: "sub-conditions", consumer_id: consumerA, source_id: "src-gh", enabled: true,
+        filter: { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", 1, true] }] },
+        scope_mode: "current", created_at: "2026-12-31T13:01:00Z",
+      });
+      addSubscription({
+        id: "sub-dirty", consumer_id: consumerA, source_id: "src-gh", enabled: true,
+        filter: {
+          rules: [
+            {
+              types: ["github.issue.opened", "", 7, "x".repeat(300)],
+              conditions: [
+                { field: "conclusion", operator: "in", values: ["failure", "1", 1, true, null, { nested: "condition-secret" }], token: "condition-secret" },
+                { field: "bad field", operator: "in", values: ["ok"] },
+                { field: "conclusion", operator: "neq", values: ["failure"] },
+                { field: "conclusion", operator: "in", values: [] },
+              ],
+              secret: "rule-secret",
+            },
+            { types: ["github.release.published"], secret: "second-rule-secret" },
+            "garbage",
+          ],
+          secret: "filter-secret",
+        },
+        scope_mode: "current", created_at: "2026-12-31T13:02:00Z",
+      });
+
+      const listed = await listOf(readerClient, sessionA);
+      const item = listed.items.find((entry) => entry.subscriptionId === "sub-rules");
+      assert.deepEqual(item, {
+        subscriptionId: "sub-rules", sourceId: "src-gh", consumerId: consumerA, name: "pi-x-ide", repository: "acme/pi-x-ide",
+        kind: "github", enabled: true, sourceStatus: "active", consumerStatus: "active",
+        types: [], conditions: [], rules: [
+          { types: ["github.issue.opened", "github.pull_request.*"], conditions: [] },
+          { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+          { types: ["github.pull_request.opened"], conditions: [] },
+        ],
+        excludeActors: ["blocked"], scopeMode: "current", failed: false,
+      });
+      const detail = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-rules" }, ctx));
+      assert.deepEqual(detail.routine, item);
+
+      const conditioned = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-conditions" }, ctx));
+      assert.deepEqual(conditioned.routine.conditions, [{ field: "conclusion", operator: "in", values: ["failure", 1, true] }]);
+      assert.deepEqual(conditioned.routine.rules, []);
+
+      const dirty = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-dirty" }, ctx));
+      assert.deepEqual(dirty.routine.rules, [
+        { types: ["github.issue.opened"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "1", 1, true] }] },
+        { types: ["github.release.published"], conditions: [] },
+        { types: [], conditions: [] },
+      ]);
+      const serialized = JSON.stringify({ listed, detail, conditioned, dirty });
+      for (const leak of ["filter-secret", "rule-secret", "second-rule-secret", "condition-secret", "x".repeat(280)]) {
+        assert.equal(serialized.includes(leak), false, "routine never leaks " + leak);
+      }
     });
 
     await t.test("detail reads recent events with bounded concurrency and ignores deliveries outside the subscription and consumer", async () => {

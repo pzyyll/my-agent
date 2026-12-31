@@ -118,11 +118,31 @@ export default defineFacet((host) => {
       });
       return { tools, client, consumerId: consumer.consumerId };
     };
+    const ownedSubscription = async (ctx: Parameters<typeof settings.ensureConsumer>[0], subscription_id: string) => {
+      const { client, consumerId } = await sessionTools(ctx);
+      let current: any;
+      try {
+        current = await client.getSubscription(subscription_id);
+      } catch (error) {
+        if (error instanceof EventCenterError && error.status === 404) throw invalid("args", "subscription not found for this session");
+        throw error;
+      }
+      if (current?.consumer_id !== consumerId) throw invalid("args", "subscription not found for this session");
+      const existing = current.filter && typeof current.filter === "object" && !Array.isArray(current.filter) ? { ...(current.filter as Record<string, unknown>) } : {};
+      return { client, existing };
+    };
+    const filterObject = (filter: unknown): Record<string, unknown> | undefined => {
+      if (filter === undefined) return undefined;
+      if (filter === null || typeof filter !== "object" || Array.isArray(filter)) throw invalid("args", "filter must be an object");
+      return filter as Record<string, unknown>;
+    };
     return {
       listSources: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? ""),
       watchGithubRepository: async (args, ctx) => {
+        const { filter, ...rest } = args;
+        const explicitFilter = filterObject(filter);
         const { tools, consumerId } = await sessionTools(ctx, true);
-        return tools.events_watch_github_repository({ ...args, consumer_id: consumerId, register: args.register ?? true });
+        return tools.events_watch_github_repository({ ...rest, ...(explicitFilter === undefined ? {} : { filter: explicitFilter }), consumer_id: consumerId, register: args.register ?? true });
       },
       watchGithubReleases: async (args, ctx) => {
         const { tools, consumerId } = await sessionTools(ctx);
@@ -131,24 +151,26 @@ export default defineFacet((host) => {
       createWebhook: async (args, ctx) => (await sessionTools(ctx)).tools.events_create_webhook(args),
       listSubscriptions: async ({ query }: { query?: string }, ctx) => (await sessionTools(ctx)).tools.events_list_subscriptions(query ?? ""),
       subscribe: async ({ source_id, filter }, ctx) => {
+        const explicitFilter = filterObject(filter);
         const { tools, consumerId } = await sessionTools(ctx);
-        return tools.events_subscribe({ consumer_id: consumerId, source_id, ...(filter === undefined ? {} : { filter }) });
+        return tools.events_subscribe({ consumer_id: consumerId, source_id, ...(explicitFilter === undefined ? {} : { filter: explicitFilter }) });
       },
       setSubscriptionConditions: async ({ subscription_id, conditions }, ctx) => {
         if (!Array.isArray(conditions)) throw invalid("args", "conditions must be an explicit array; pass [] to clear");
-        const { client, consumerId } = await sessionTools(ctx);
-        let current: any;
-        try {
-          current = await client.getSubscription(subscription_id);
-        } catch (error) {
-          if (error instanceof EventCenterError && error.status === 404) throw invalid("args", "subscription not found for this session");
-          throw error;
-        }
-        if (current?.consumer_id !== consumerId) throw invalid("args", "subscription not found for this session");
-        const existing = current.filter && typeof current.filter === "object" && !Array.isArray(current.filter) ? { ...(current.filter as Record<string, unknown>) } : {};
+        const { client, existing } = await ownedSubscription(ctx, subscription_id);
+        if (Object.prototype.hasOwnProperty.call(existing, "rules")) throw invalid("args", "subscription uses grouped rules; use set_subscription_rules");
         delete existing.conditions;
         const filter = conditions.length > 0 ? { ...existing, conditions } : existing;
         return client.patchSubscription(subscription_id, { filter });
+      },
+      setSubscriptionRules: async ({ subscription_id, rules }, ctx) => {
+        if (!Array.isArray(rules)) throw invalid("args", "rules must be an explicit array; pass 1-16 rule groups");
+        if (rules.length === 0) throw invalid("args", "rules must contain at least one rule group");
+        const { client, existing } = await ownedSubscription(ctx, subscription_id);
+        delete existing.types;
+        delete existing.conditions;
+        existing.rules = rules;
+        return client.patchSubscription(subscription_id, { filter: existing });
       },
       unsubscribe: async ({ subscription_id }, ctx) => (await sessionTools(ctx)).tools.events_unsubscribe(subscription_id),
       pause: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_pause(source_id),

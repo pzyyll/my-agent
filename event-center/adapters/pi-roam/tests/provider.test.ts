@@ -563,3 +563,108 @@ test("a consuming server rejects a subscription whose stored conditions differ f
     http.close();
   }
 });
+
+test("a consuming server validates grouped rules, rejects dropped or different stored rules, and reuses equivalent rules", async () => {
+  const consumers: { id: string; name: string; status: string }[] = [];
+  const subscriptions: any[] = [];
+  let health: any = { status: "ok", version: "test", subscription_rules: true };
+  let storedFilterFor: (requestedFilter: any) => any = (filter) => filter;
+  const http = createServer(async (req, res) => {
+    const url = new URL(req.url!, "http://localhost");
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+    const send = (value: unknown, status = 200) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(value));
+    };
+    if (url.pathname === "/healthz") return send(health);
+    if (url.pathname === "/api/v1/deliveries/stream") {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform" });
+      res.write(": connected\n\n");
+      req.on("close", () => res.end());
+      return;
+    }
+    if (url.pathname === "/api/v1/consumers") {
+      if (req.method === "GET") return send({ items: consumers });
+      const consumer = { name: body.name, id: `c${consumers.length}`, status: "active" };
+      consumers.push(consumer);
+      return send(consumer, 201);
+    }
+    if (url.pathname === "/api/v1/subscriptions" && req.method === "GET") return send({ items: subscriptions });
+    if (url.pathname === "/api/v1/subscriptions" && req.method === "POST") {
+      const row = { id: `sub-${subscriptions.length + 1}`, consumer_id: body.consumer_id, source_id: body.source_id, enabled: true, filter: storedFilterFor(body.filter ?? {}), scope_mode: "current" };
+      subscriptions.push(row);
+      return send(row, 201);
+    }
+    return send({ detail: "not found" }, 404);
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  const addr = http.address();
+  assert.ok(addr && typeof addr === "object");
+  let host: TestServer | undefined;
+  try {
+    host = await testServer({ plugins: [root], leaveOut: ["ssh"] }, ctx);
+    const page = await host.client(await owner(host, ctx), ctx);
+    const settings = await page.get(EventCenterSettings, {}, ctx);
+    await settings.save({ baseUrl: `http://127.0.0.1:${addr.port}` }, ctx);
+    await settings.setSecret({ slot: "token", value: "management-secret" }, ctx);
+    settings.release();
+    const rules = [
+      { types: ["github.issue.opened", "github.pull_request.*"] },
+      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "timed_out"] }] },
+    ];
+    const filter = { rules, exclude_actors: ["blocked"] };
+    const subscribe = (sourceId: string, requestedFilter: any, accept?: (error: unknown) => boolean) => host!.host.root(async (c) => {
+      const provider = await c.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try {
+        const result = await provider.subscribe({ sourceId, filter: requestedFilter }, c);
+        return { result };
+      } catch (error) {
+        if (accept) { assert.ok(accept(error), "unexpected error: " + String(error)); return { error: String(error) }; }
+        throw error;
+      } finally { provider.release(); }
+    }, ctx);
+
+    health = { status: "ok", version: "old" };
+    const old = await subscribe("src-old", filter, () => true);
+    assert.match(old.error ?? "", /failed/);
+    assert.equal(subscriptions.length, 0, "an old server receives no subscription write with rules");
+
+    health = { status: "ok", version: "test", subscription_rules: true };
+    storedFilterFor = (requested) => { const { rules: _rules, ...rest } = requested; return rest; };
+    const dropped = await subscribe("src-drop", filter, (error) => /subscription_filter_mismatch/.test(String(error)));
+    assert.match(dropped.error ?? "", /subscription_filter_mismatch/);
+    assert.equal(subscriptions.length, 1);
+
+    storedFilterFor = (requested) => ({ ...requested, rules: [requested.rules[0], { ...requested.rules[1], conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }] });
+    const different = await subscribe("src-different", filter, (error) => /subscription_filter_mismatch/.test(String(error)));
+    assert.match(different.error ?? "", /subscription_filter_mismatch/);
+    assert.equal(subscriptions.length, 2);
+
+    storedFilterFor = (requested) => requested.rules ? requested : { ...requested, rules: [{ types: ["github.issue.opened"] }] };
+    const legacyAsked = await subscribe("src-legacy-asked", { types: ["github.issue.opened"], exclude_actors: ["blocked"] }, (error) => /subscription_filter_mismatch/.test(String(error)));
+    assert.match(legacyAsked.error ?? "", /subscription_filter_mismatch/);
+
+    storedFilterFor = (requested) => requested;
+    const matched = await subscribe("src-match", filter);
+    assert.ok(matched.result?.subscriptionId);
+    const countAfterMatch = subscriptions.length;
+    const reordered = {
+      rules: [
+        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["timed_out", "failure"] }] },
+        { types: ["github.pull_request.*", "github.issue.opened"] },
+      ],
+      exclude_actors: ["blocked"],
+    };
+    const reused = await subscribe("src-match", reordered);
+    assert.equal(reused.result?.subscriptionId, matched.result?.subscriptionId);
+    assert.equal(subscriptions.length, countAfterMatch, "equivalent rules reuse the subscription");
+    const typesOnly = await subscribe("src-match", { types: ["github.issue.opened"], exclude_actors: ["blocked"] }, (error) => /subscription_filter_mismatch/.test(String(error)));
+    assert.match(typesOnly.error ?? "", /subscription_filter_mismatch/);
+  } finally {
+    await host?.close(ctx);
+    http.closeAllConnections();
+    http.close();
+  }
+});

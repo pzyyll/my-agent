@@ -202,7 +202,71 @@ export function sameSubscriptionConditions(left: unknown, right: unknown): boole
   return canonical !== undefined && canonical === canonicalConditions(right);
 }
 
+function canonicalRules(rules: unknown): string | undefined {
+  if (rules === undefined || rules === null) return "[]";
+  if (!Array.isArray(rules)) return undefined;
+  const groups = new Set<string>();
+  for (const rule of rules) {
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) return undefined;
+    const record = rule as Record<string, unknown>;
+    if (Object.keys(record).some((key) => key !== "types" && key !== "conditions")) return undefined;
+    if (!Array.isArray(record.types)) return undefined;
+    const types = new Set<string>();
+    for (const type of record.types) {
+      if (typeof type !== "string" || type.length === 0) return undefined;
+      types.add(type);
+    }
+    const conditions = canonicalConditions(record.conditions);
+    if (conditions === undefined) return undefined;
+    groups.add(JSON.stringify([[...types].sort(), conditions]));
+  }
+  return "[" + [...groups].sort().join(",") + "]";
+}
+
+/** True when both grouped rule lists impose the same restriction. Group, type, condition and value order do not matter; JSON type does. */
+export function sameSubscriptionRules(left: unknown, right: unknown): boolean {
+  const canonical = canonicalRules(left);
+  return canonical !== undefined && canonical === canonicalRules(right);
+}
+
+function explicitFilterObject(value: unknown): Record<string, unknown> {
+  if (value === undefined) return {};
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new ToolStateError("filter_invalid");
+  return value as Record<string, unknown>;
+}
+
+function hasRulesFilter(filter: unknown): boolean {
+  return !!filter && typeof filter === "object" && !Array.isArray(filter) && Object.prototype.hasOwnProperty.call(filter, "rules") && (filter as Record<string, unknown>).rules !== undefined;
+}
+
+function sameExcludedActors(left: unknown, right: unknown): boolean {
+  const normalize = (value: unknown): Set<string> | undefined => {
+    if (value === undefined || value === null) return new Set();
+    if (!Array.isArray(value)) return undefined;
+    const set = new Set<string>();
+    for (const actor of value) {
+      if (typeof actor !== "string") return undefined;
+      set.add(actor);
+    }
+    return set;
+  };
+  const a = normalize(left), b = normalize(right);
+  if (a === undefined || b === undefined || a.size !== b.size) return false;
+  for (const actor of a) if (!b.has(actor)) return false;
+  return true;
+}
+
 function filterSatisfies(existingFilter: any, requestedFilter: Record<string, unknown>): boolean {
+  const requestedHasRules = hasRulesFilter(requestedFilter);
+  const existingHasRules = hasRulesFilter(existingFilter);
+  if (requestedHasRules || existingHasRules) {
+    // Grouped rules are a distinct filter form: never reuse or rewrite a legacy filter, or the reverse.
+    if (!requestedHasRules || !existingHasRules) return false;
+    if ((requestedFilter as any).types !== undefined || (requestedFilter as any).conditions !== undefined) return false;
+    if (existingFilter.types !== undefined || existingFilter.conditions !== undefined) return false;
+    if (!sameSubscriptionRules(existingFilter.rules, (requestedFilter as any).rules)) return false;
+    return sameExcludedActors(existingFilter.exclude_actors, (requestedFilter as any).exclude_actors);
+  }
   if (!sameSubscriptionConditions(existingFilter?.conditions, (requestedFilter as any)?.conditions)) return false;
   const requested = (requestedFilter as any)?.types;
   if (!Array.isArray(requested) || requested.length === 0) return true;
@@ -321,11 +385,12 @@ export function createAgentTools(options: AgentToolsOptions) {
       await authorize({ operation: "list_sources", repository: "*" });
       return (await client.listSources(query)).items ?? [];
     },
-    async events_watch_github_repository(input: { repository: string; name?: string; register?: boolean; consumer_id?: string; registerEvents?: string[] }) {
+    async events_watch_github_repository(input: { repository: string; name?: string; register?: boolean; consumer_id?: string; registerEvents?: string[]; filter?: Record<string, unknown> }) {
       await authorize({ operation: "watch_github_repository", repository: input.repository });
       // Authorization for a GitHub write is checked before any source creation/lookup: a watch-only grant cannot
       // create a source or touch GitHub merely because the model passed register:true.
       if (input.register) await authorize({ operation: "register_hook", repository: input.repository });
+      const explicitFilter = input.filter === undefined ? undefined : explicitFilterObject(input.filter);
       const body = { name: input.name ?? `GitHub ${input.repository}`, kind: "webhook", provider: "github", external_id: input.repository };
       let created: any;
       let existing: any;
@@ -368,7 +433,8 @@ export function createAgentTools(options: AgentToolsOptions) {
       const consumerId = input.consumer_id ?? options.consumerId;
       let subscription: any;
       if (consumerId) {
-        const ensured = await ensureSubscription(client, consumerId, source.id, { types: REPO_SUBSCRIPTION_TYPES });
+        const requestedFilter = explicitFilter ?? { types: REPO_SUBSCRIPTION_TYPES };
+        const ensured = await ensureSubscription(client, consumerId, source.id, requestedFilter);
         subscription = ensured.subscription;
         if (ensured.pendingReason) reasons.push(ensured.pendingReason);
       }
@@ -429,8 +495,9 @@ export function createAgentTools(options: AgentToolsOptions) {
     },
     async events_subscribe(input: Record<string, unknown>) {
       await authorize({ operation: "subscribe", repository: "*" });
+      const explicitFilter = input.filter === undefined ? undefined : explicitFilterObject(input.filter);
       if (typeof input.consumer_id === "string" && typeof input.source_id === "string") {
-        const filter = (input.filter && typeof input.filter === "object" ? input.filter : {}) as Record<string, unknown>;
+        const filter = explicitFilter ?? {};
         const ensured = await ensureSubscription(client, input.consumer_id, input.source_id, filter);
         if (ensured.pendingReason) return { subscription: ensured.subscription, pending_repair: { repository: "*", sourceId: input.source_id, reason: ensured.pendingReason, webhookUrl: "", ...(ensured.subscription?.id ? { subscriptionId: ensured.subscription.id } : {}) } };
         return ensured.subscription;

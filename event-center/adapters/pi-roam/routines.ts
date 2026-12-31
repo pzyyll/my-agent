@@ -1,12 +1,27 @@
 // Routines contract shared by the server and the web facet. One Event Center subscription is one routine of a
 // session. The server authorizes the caller on the current session, filters the read-only directory by each target
 // session's read tick, and checks subscription ownership before it reads details or changes anything.
-import { arr, bool, int, method, obj, oneOf, opt, str, SessionId, type Static, Server } from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, method, obj, oneOf, opt, str, union, SessionId, type Static, Server } from "@earendil-works/pi-roam/v1";
 import { eventCenterPlugin } from "./plugin.ts";
 
 /** Transport state observed from the session's active consumer runner, or unknown without one. */
 export const RoutineStream = oneOf("connecting", "connected", "reconnecting", "disconnected", "unknown");
 export type RoutineStream = Static<typeof RoutineStream>;
+
+/** One summary condition of a subscription filter: the top-level summary `field` equals any listed value. */
+export const RoutineCondition = obj({
+  field: str(),
+  operator: oneOf("in"),
+  values: arr(union([str(), bool(), int()])),
+});
+export type RoutineCondition = Static<typeof RoutineCondition>;
+
+/** One OR group of a grouped subscription filter: any listed type with all listed conditions. */
+export const RoutineRule = obj({
+  types: arr(str()),
+  conditions: arr(RoutineCondition),
+});
+export type RoutineRule = Static<typeof RoutineRule>;
 
 export const Routine = obj({
   subscriptionId: str(),
@@ -19,6 +34,8 @@ export const Routine = obj({
   sourceStatus: str(),
   consumerStatus: str(),
   types: arr(str()),
+  conditions: arr(RoutineCondition),
+  rules: arr(RoutineRule),
   excludeActors: arr(str()),
   scopeMode: str(),
   intervalSeconds: opt(int()),

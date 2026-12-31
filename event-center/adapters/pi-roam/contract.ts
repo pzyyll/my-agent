@@ -36,6 +36,7 @@ export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
       register: opt(bool()),
       consumer_id: opt(str()),
       registerEvents: opt(arr(str())),
+      filter: opt(unknown()),
     }), unknown()),
     watchGithubReleases: method(obj({
       repository: str({ min: 1 }),
@@ -48,6 +49,7 @@ export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
     listSubscriptions: method(obj({ query: opt(str()) }), unknown()),
     subscribe: method(obj({ source_id: str(), filter: opt(unknown()) }), unknown()),
     setSubscriptionConditions: method(obj({ subscription_id: str(), conditions: arr(unknown()) }), unknown()),
+    setSubscriptionRules: method(obj({ subscription_id: str(), rules: arr(unknown()) }), unknown()),
     unsubscribe: method(obj({ subscription_id: str() }), unknown()),
     pause: method(obj({ source_id: str() }), unknown()),
     resume: method(obj({ source_id: str() }), unknown()),

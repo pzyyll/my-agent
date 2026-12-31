@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EventCenterClient } from "../src/client.ts";
+import { EventCenterClient, EventCenterError } from "../src/client.ts";
 import { EventConsumer, type ClaimedDelivery } from "../src/consumer.ts";
 import { createPiRoamAdapter } from "../src/pi-roam-adapter.ts";
 import { createAgentTools, createGitHubRegistrar } from "../src/agent-tools.ts";
@@ -462,6 +462,147 @@ describe("Event Center rework", () => {
     expect(created).toHaveLength(1);
     expect(created[0].filter).toEqual(filter);
     expect(createdResult.id).toBe("sub-new");
+  });
+
+  test("watch_github_repository accepts an explicit filter without changing GitHub registration defaults or rewriting subscriptions", async () => {
+    const rules = [
+      { types: ["github.issue.opened", "github.pull_request.*"] },
+      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+    ];
+    const explicitFilter = { rules, exclude_actors: ["blocked"] };
+    const source = { id: "src-rules", provider: "github", kind: "webhook", external_id: "acme/rules", status: "active", metadata: {} };
+    const webhook = { source_id: "src-rules", url: "https://events.test/hooks/wh_rules" };
+    let hookEvents: string[] | undefined;
+    let patchCalls = 0;
+    const created: any[] = [];
+    let subscription: any = undefined;
+    const makeClient = (): any => ({
+      async createSource() { return { source, webhook, webhook_secret: "whsec_rules" }; },
+      async listSources() { return { items: [{ source, webhook }] }; },
+      async listSubscriptions() { return { items: subscription ? [subscription] : [] }; },
+      async createSubscription(body: any) { created.push(body.filter); subscription = { id: "sub-rules", consumer_id: body.consumer_id, source_id: body.source_id, enabled: true, filter: body.filter }; return subscription; },
+      async patchSource(_id: string, body: any) { return { source: { ...source, metadata: body.metadata } }; },
+      async patchSubscription() { patchCalls++; throw new Error("must not rewrite subscription"); },
+      async getSource() { return { source, webhook }; },
+    });
+    const registrar: any = { async list() { return []; }, async register(input: any) { hookEvents = input.events; return { id: 88 }; } };
+    const first: any = await createAgentTools({ client: makeClient(), registerGitHubWebhook: registrar, consumerId: "cons-1" })
+      .events_watch_github_repository({ repository: "acme/rules", register: true, filter: explicitFilter });
+    expect(first.created).toBe(true);
+    expect(first.subscription.id).toBe("sub-rules");
+    expect(created).toEqual([explicitFilter]);
+    expect(hookEvents).toEqual(["issues", "pull_request", "release", "workflow_run", "ping"]);
+
+    const reused: any = await createAgentTools({ client: makeClient(), consumerId: "cons-1" })
+      .events_watch_github_repository({ repository: "acme/rules", filter: explicitFilter });
+    expect(reused.subscription.id).toBe("sub-rules");
+    expect(reused.pending_repair).toBeUndefined();
+    expect(created).toHaveLength(1);
+
+    const existingDefault = { id: "sub-default", consumer_id: "cons-1", source_id: "src-rules", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] } };
+    subscription = existingDefault;
+    const conflictClient = makeClient();
+    conflictClient.createSource = async () => { throw new EventCenterError(409, { title: "Conflict" }); };
+    const conflict: any = await createAgentTools({ client: conflictClient, consumerId: "cons-1" })
+      .events_watch_github_repository({ repository: "acme/rules", register: false, filter: explicitFilter });
+    expect(conflict.pending_repair.reason).toContain("subscription_filter_mismatch");
+    expect(conflict.subscription).toBe(existingDefault);
+    expect(existingDefault.filter.types).toEqual(["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
+    expect(patchCalls).toBe(0);
+    expect(created).toHaveLength(1);
+
+    subscription = undefined;
+    const empty: any = await createAgentTools({ client: makeClient(), consumerId: "cons-1" })
+      .events_watch_github_repository({ repository: "acme/rules", register: false, filter: {} });
+    expect(empty.pending_repair).toBeUndefined();
+    expect(created.at(-1)).toEqual({});
+  });
+
+  test("events_subscribe preserves grouped rules, reuses equivalent rules, and reports differences without rewriting", async () => {
+    const rules = [
+      { types: ["github.issue.opened", "github.pull_request.*"] },
+      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "timed_out"] }] },
+    ];
+    const filter = { rules, exclude_actors: ["blocked"] };
+    const created: any[] = [];
+    const creatingClient: any = {
+      async listSubscriptions() { return { items: [] }; },
+      async createSubscription(body: any) { created.push(body); return { id: "sub-rules", ...body }; },
+      async patchSubscription() { throw new Error("must not patch"); },
+    };
+    const result: any = await createAgentTools({ client: creatingClient, consumerId: "cons-1" })
+      .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter });
+    expect(created).toHaveLength(1);
+    expect(created[0].filter).toEqual(filter);
+    expect(result.id).toBe("sub-rules");
+
+    const reordered = { rules: [
+      { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["timed_out", "failure"] }] },
+      { types: ["github.pull_request.*", "github.issue.opened"] },
+    ], exclude_actors: ["blocked"] };
+    const narrowedCondition = { ...rules[1], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] };
+    const reuseCases: Array<{ existing: any; requested: any; reuse: boolean }> = [
+      { existing: filter, requested: reordered, reuse: true },
+      { existing: { rules, exclude_actors: ["blocked", "dependabot[bot]"] }, requested: filter, reuse: false },
+      { existing: filter, requested: { rules }, reuse: false },
+      { existing: filter, requested: { rules, exclude_actors: ["blocked", "blocked"] }, reuse: true },
+      { existing: { rules, exclude_actors: ["blocked", "alice"] }, requested: { rules, exclude_actors: ["alice", "blocked"] }, reuse: true },
+      { existing: { rules, exclude_actors: ["blocked", "alice"] }, requested: filter, reuse: false },
+      { existing: filter, requested: { rules, exclude_actors: ["blocked", "other"] }, reuse: false },
+      { existing: filter, requested: { rules: [...rules, { types: ["github.release.published"] }], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: filter, requested: { rules: [rules[0], narrowedCondition], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] }, requested: filter, reuse: false },
+      { existing: filter, requested: { types: ["github.issue.opened"], exclude_actors: ["blocked"] }, reuse: false },
+      { existing: { types: ["github.pull_request.*"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }, requested: { rules: [{ types: ["github.pull_request.*"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }] }, reuse: false },
+    ];
+    for (const { existing, requested, reuse } of reuseCases) {
+      const subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-1", enabled: true, filter: existing };
+      let createCalls = 0, patchCalls = 0;
+      const client: any = {
+        async listSubscriptions() { return { items: [subscription] }; },
+        async createSubscription() { createCalls++; throw new Error("must not create"); },
+        async patchSubscription() { patchCalls++; throw new Error("must not patch"); },
+      };
+      const result: any = await createAgentTools({ client, consumerId: "cons-1" })
+        .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: requested });
+      expect(createCalls).toBe(0);
+      expect(patchCalls).toBe(0);
+      if (reuse) {
+        expect(result).toBe(subscription);
+      } else {
+        expect(result.subscription).toBe(subscription);
+        expect(result.pending_repair.reason).toContain("subscription_filter_mismatch");
+        expect(subscription.filter).toBe(existing);
+      }
+    }
+  });
+
+  test("invalid explicit filters are rejected instead of creating an all-events subscription", async () => {
+    const calls: string[] = [];
+    const client: any = {
+      async createSource() { calls.push("createSource"); return { source: { id: "src-1" }, webhook: { url: "https://events.test/hooks/wh_1" } }; },
+      async listSources() { calls.push("listSources"); return { items: [] }; },
+      async listSubscriptions() { calls.push("listSubscriptions"); return { items: [] }; },
+      async createSubscription() { calls.push("createSubscription"); return { id: "sub-1" }; },
+      async patchSubscription() { calls.push("patchSubscription"); return {}; },
+    };
+    const tools = createAgentTools({ client, consumerId: "cons-1" });
+    for (const bad of [[], ["github.issue.opened"], "github.issue.opened", 1, true, null]) {
+      await expect(tools.events_watch_github_repository({ repository: "acme/repo", filter: bad as any })).rejects.toThrow(/filter/i);
+      await expect(tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: bad as any })).rejects.toThrow(/filter/i);
+    }
+    expect(calls).toEqual([]);
+    const created: any[] = [];
+    const creatingClient: any = {
+      async listSources() { return { items: [] }; },
+      async listSubscriptions() { return { items: [] }; },
+      async createSubscription(body: any) { created.push(body.filter); return { id: "sub-ok", ...body }; },
+      async createSource() { return { source: { id: "src-2" }, webhook: { url: "https://events.test/hooks/wh_2" } }; },
+    };
+    const okTools = createAgentTools({ client: creatingClient, consumerId: "cons-1" });
+    await okTools.events_subscribe({ consumer_id: "cons-1", source_id: "src-2" });
+    await okTools.events_watch_github_repository({ repository: "acme/ok" });
+    expect(created).toEqual([{}, { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] }]);
   });
 
   test("register:true checks register_hook before createSource, so a watch-only grant performs zero writes", async () => {

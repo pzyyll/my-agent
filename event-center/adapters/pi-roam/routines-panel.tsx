@@ -24,15 +24,17 @@ import {
   useMessages,
   useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { messages, type RoutinesWords } from "./messages.ts";
 import {
   EventCenterRoutines,
   type Routine,
   type RoutineCheck,
+  type RoutineCondition,
   type RoutineDelivery,
   type RoutineDetail,
   type RoutineDirectory,
+  type RoutineRule,
   type RoutineSnapshot,
   type RoutineStream,
 } from "./routines.ts";
@@ -1066,7 +1068,18 @@ function DetailView({
             />
           </Group>
           <Group title={t("sessionSubscriptions")}>
-            {routine.types.length > 0 ? (
+            {routine.rules.length > 0 ? (
+              routine.rules.map((rule, index) => (
+                <RuleRows
+                  key={index}
+                  rule={rule}
+                  index={index}
+                  total={routine.rules.length}
+                  routine={routine}
+                  t={t}
+                />
+              ))
+            ) : routine.types.length > 0 ? (
               routine.types.map((type) => (
                 <InfoRow
                   key={type}
@@ -1075,9 +1088,12 @@ function DetailView({
                   value=""
                 />
               ))
-            ) : (
+            ) : routine.conditions.length === 0 ? (
               <InfoRow label={t("allEventsInScope")} value="" />
-            )}
+            ) : null}
+            {routine.rules.length === 0
+              ? routine.conditions.map((condition, index) => <ConditionRow key={index} condition={condition} />)
+              : null}
             <InfoRow
               label={t("excludedActors")}
               value={routine.excludeActors.length > 0 ? routine.excludeActors.join(", ") : t("noneValue")}
@@ -1155,6 +1171,58 @@ function DetailView({
   );
 }
 
+function RuleRows({
+  rule,
+  index,
+  total,
+  routine,
+  t,
+}: {
+  readonly rule: RoutineRule;
+  readonly index: number;
+  readonly total: number;
+  readonly routine: Routine;
+  readonly t: RoutinesWords;
+}) {
+  return (
+    <Fragment>
+      <InfoRow label={t("ruleGroup", index + 1, total)} description={t("ruleGroupHint")} value="" />
+      {rule.types.length > 0 ? (
+        rule.types.map((type, typeIndex) => (
+          <InfoRow
+            key={typeIndex}
+            label={friendlyType(type, t, routine.scopeMode)}
+            description={<span className={styles.mono}>{type}</span>}
+            value=""
+          />
+        ))
+      ) : (
+        <InfoRow label={t("unconfiguredTypes")} value="" />
+      )}
+      {rule.conditions.map((condition, conditionIndex) => (
+        <ConditionRow key={conditionIndex} condition={condition} />
+      ))}
+    </Fragment>
+  );
+}
+
+function filterJson(routine: Routine): string {
+  return JSON.stringify({
+    types: routine.types,
+    ...(routine.conditions.length > 0 ? { conditions: routine.conditions } : {}),
+    ...(routine.rules.length > 0 ? { rules: routine.rules } : {}),
+  });
+}
+
+function conditionText(condition: RoutineCondition): string {
+  const values = condition.values.map((value) => (typeof value === "string" ? value : String(value))).join(", ");
+  return `${condition.field} in ${values}`;
+}
+
+function ConditionRow({ condition }: { readonly condition: RoutineCondition }) {
+  return <InfoRow label={<span className={styles.mono}>{conditionText(condition)}</span>} value="" />;
+}
+
 function EnableRow({
   routine,
   canEdit,
@@ -1218,7 +1286,7 @@ function TechView({ routine, t }: { readonly routine: Routine; readonly t: Routi
         <InfoRow label={t("transport")} value={t("transportSse")} />
         <InfoRow
           label={t("eventFilters")}
-          description={<span className={styles.mono}>{JSON.stringify({ types: routine.types })}</span>}
+          description={<span className={styles.mono}>{filterJson(routine)}</span>}
           value=""
         />
         <InfoRow
@@ -1626,13 +1694,21 @@ function friendlyType(type: string, t: RoutinesWords, scopeMode?: string): strin
 
 function typeSummary(routine: Routine, t: RoutinesWords): string {
   const types =
-    routine.types.length === 0
-      ? t("allEventsInScope")
-      : routine.types.map((type) => friendlyType(type, t, routine.scopeMode)).join(" · ");
+    routine.rules.length > 0
+      ? t("ruleGroupsSummary", routine.rules.length)
+      : routine.types.length > 0
+        ? routine.types.map((type) => friendlyType(type, t, routine.scopeMode)).join(" · ")
+        : "";
+  const parts = [
+    types,
+    ...(routine.rules.length === 0 && routine.conditions.length > 0 ? [t("conditionCount", routine.conditions.length)] : []),
+  ].filter((part) => part !== "");
+  if (parts.length === 0) parts.push(t("allEventsInScope"));
+  const summary = parts.join(" · ");
   if (routine.kind === "watcher" && routine.intervalSeconds !== undefined && routine.intervalSeconds > 0) {
-    return `${types} · ${pollLabel(routine.intervalSeconds, t)}`;
+    return `${summary} · ${pollLabel(routine.intervalSeconds, t)}`;
   }
-  return routine.kind === "webhook" ? `${t("triggerWebhook")} · ${types}` : types;
+  return routine.kind === "webhook" ? `${t("triggerWebhook")} · ${summary}` : summary;
 }
 
 function streamInfo(stream: RoutineStream, t: RoutinesWords): Health {

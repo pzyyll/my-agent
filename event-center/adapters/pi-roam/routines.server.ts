@@ -27,7 +27,7 @@ import {
   type Subscription,
 } from "@event-center/sdk";
 import { githubRegistrar } from "./github.server.ts";
-import { EventCenterRoutines, type Routine, type RoutineDirectory, type RoutineCheck, type RoutineDelivery, type RoutineDetail, type RoutineSnapshot } from "./routines.ts";
+import { EventCenterRoutines, type Routine, type RoutineCondition, type RoutineDirectory, type RoutineCheck, type RoutineDelivery, type RoutineDetail, type RoutineRule, type RoutineSnapshot } from "./routines.ts";
 import type { SettingsService } from "./settings.server.ts";
 
 const ALLOW: Admission<Record<string, never>> = allow({});
@@ -39,6 +39,14 @@ const MAX_CONCURRENCY = 4;
 const SAFE_ERROR_CODES = new Set(["inbox_write_failed", "retry_later", "session_refused"]);
 const REPOSITORY_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const REPOSITORY_NAME = /^[A-Za-z0-9._-]{1,100}$/;
+/** Bounds of the stored filter contract; malformed or oversized upstream filter data is dropped, never shown. */
+const MAX_RULE_GROUPS = 16;
+const MAX_RULE_TYPES = 64;
+const MAX_TYPE_LENGTH = 256;
+const MAX_CONDITIONS = 16;
+const MAX_CONDITION_VALUES = 32;
+const MAX_CONDITION_STRING_LENGTH = 256;
+const CONDITION_FIELD = /^[A-Za-z0-9_]{1,64}$/;
 
 type Identity = { baseUrl: string; apiKey: string; consumerId: string };
 type Summary = { lastReceivedAt?: string; lastDeliveredAt?: string; failed: boolean };
@@ -188,6 +196,61 @@ function safeErrorCode(value: unknown): string | undefined {
   return typeof value === "string" && SAFE_ERROR_CODES.has(value) ? value : undefined;
 }
 
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+function safeCondition(raw: unknown): RoutineCondition | undefined {
+  const record = recordOf(raw);
+  if (!record || record.operator !== "in") return undefined;
+  const field = record.field;
+  if (typeof field !== "string" || !CONDITION_FIELD.test(field) || !Array.isArray(record.values)) return undefined;
+  const values: RoutineCondition["values"] = [];
+  for (const value of record.values) {
+    if (values.length >= MAX_CONDITION_VALUES) break;
+    if (typeof value === "string") {
+      const length = [...value].length;
+      if (length >= 1 && length <= MAX_CONDITION_STRING_LENGTH) values.push(value);
+    } else if (typeof value === "boolean" || (typeof value === "number" && Number.isSafeInteger(value))) {
+      values.push(value);
+    }
+  }
+  if (values.length === 0) return undefined;
+  return { field, operator: "in", values };
+}
+
+function safeConditions(raw: unknown): RoutineCondition[] {
+  if (!Array.isArray(raw)) return [];
+  const conditions: RoutineCondition[] = [];
+  for (const item of raw) {
+    if (conditions.length >= MAX_CONDITIONS) break;
+    const condition = safeCondition(item);
+    if (condition) conditions.push(condition);
+  }
+  return conditions;
+}
+
+function safeRuleTypes(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const types: string[] = [];
+  for (const item of raw) {
+    if (types.length >= MAX_RULE_TYPES) break;
+    if (typeof item === "string" && item.length >= 1 && [...item].length <= MAX_TYPE_LENGTH) types.push(item);
+  }
+  return types;
+}
+
+function safeRules(raw: unknown): RoutineRule[] {
+  if (!Array.isArray(raw)) return [];
+  const rules: RoutineRule[] = [];
+  for (const item of raw) {
+    if (rules.length >= MAX_RULE_GROUPS) break;
+    const record = recordOf(item) ?? {};
+    rules.push({ types: safeRuleTypes(record.types), conditions: safeConditions(record.conditions) });
+  }
+  return rules;
+}
+
 function ownedDeliveries(page: DeliveryList | undefined, subscriptionId: string, consumerId: string): Delivery[] {
   const items = Array.isArray(page?.items) ? page.items : [];
   return items.filter((delivery) => delivery.subscription_id === subscriptionId && delivery.consumer_id === consumerId);
@@ -261,6 +324,12 @@ function routineOf(
   const rawInterval = watcher?.interval_seconds ?? watcher?.config.interval_seconds;
   const intervalSeconds = typeof rawInterval === "number" && Number.isInteger(rawInterval) ? rawInterval : undefined;
   const kind = kindOf(entry);
+  const filter = subscription.filter as {
+    types?: string[];
+    exclude_actors?: string[];
+    conditions?: unknown;
+    rules?: unknown;
+  };
   return {
     subscriptionId: subscription.id,
     sourceId: subscription.source_id,
@@ -271,8 +340,10 @@ function routineOf(
     enabled: subscription.enabled,
     sourceStatus: source?.status ?? "unknown",
     consumerStatus,
-    types: [...(subscription.filter.types ?? [])],
-    excludeActors: [...(subscription.filter.exclude_actors ?? [])],
+    types: [...(filter.types ?? [])],
+    conditions: safeConditions(filter.conditions),
+    rules: safeRules(filter.rules),
+    excludeActors: [...(filter.exclude_actors ?? [])],
     scopeMode: subscription.scope_mode,
     ...(kind === "watcher" && intervalSeconds !== undefined ? { intervalSeconds } : {}),
     ...(summary.lastReceivedAt ? { lastReceivedAt: summary.lastReceivedAt } : {}),

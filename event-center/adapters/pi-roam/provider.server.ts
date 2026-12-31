@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { type Ctx, type FacetHost, type PiRoamPrincipal, invalid } from "@earendil-works/pi-roam/v1";
-import { createAgentTools, EventCenterClient, EventCenterError, sameSubscriptionConditions } from "@event-center/sdk";
+import { createAgentTools, EventCenterClient, EventCenterError, sameSubscriptionConditions, sameSubscriptionRules } from "@event-center/sdk";
 import { EventCenterProvider, EventCenterSourceDirectory } from "./contract.server.ts";
 import type { SettingsService } from "./settings.server.ts";
 
@@ -59,6 +59,9 @@ export function serveProvider(host: FacetHost<PiRoamPrincipal>, settings: Settin
           }
         }
         if (!sameSubscriptionConditions(sub.filter?.conditions, filter?.conditions)) {
+          throw invalid("args", "subscription_filter_mismatch");
+        }
+        if (!sameSubscriptionRules(sub.filter?.rules, filter?.rules)) {
           throw invalid("args", "subscription_filter_mismatch");
         }
         return { subscriptionId: sub.id };

@@ -131,7 +131,7 @@ async function withSession(ecUrl: string, fn: (h: any, t: any) => Promise<void>)
 }
 
 async function startConditionServer() {
-  const state = { consumers: [] as any[], subscriptions: [] as any[], requests: [] as { method: string; path: string; body: any }[], seq: 0 };
+  const state = { consumers: [] as any[], subscriptions: [] as any[], sources: [] as any[], requests: [] as { method: string; path: string; body: any }[], seq: 0 };
   const server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://127.0.0.1");
     const send = (status: number, value: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
@@ -143,6 +143,26 @@ async function startConditionServer() {
     }
     const b = await body(req);
     state.requests.push({ method: req.method ?? "GET", path: u.pathname, body: b });
+    if (req.method === "GET" && u.pathname === "/healthz") return send(200, { status: "ok", version: "test", subscription_rules: true });
+    if (req.method === "POST" && u.pathname === "/api/v1/sources") {
+      if (state.sources.some((x) => x.source.kind === b.kind && x.source.provider === b.provider && x.source.external_id === b.external_id)) return send(409, { title: "Conflict" });
+      const source = { id: `src-${++state.seq}`, name: b.name, kind: b.kind, provider: b.provider, external_id: b.external_id, status: "active", metadata: {} };
+      const row = { source, webhook: { source_id: source.id, url: `https://events.test/hooks/${source.id}`, verification_type: "hmac_sha256" }, webhook_secret: "once_secret" };
+      state.sources.push(row);
+      return send(201, row);
+    }
+    if (req.method === "GET" && u.pathname === "/api/v1/sources") return send(200, { items: state.sources });
+    const sourceMatch = /^\/api\/v1\/sources\/([^/]+)$/.exec(u.pathname);
+    if (sourceMatch) {
+      const row = state.sources.find((x) => x.source.id === sourceMatch[1]);
+      if (!row) return send(404, { title: "Not Found" });
+      if (req.method === "GET") return send(200, row);
+      if (req.method === "PATCH") {
+        if (b.metadata) row.source.metadata = b.metadata;
+        if (b.status) row.source.status = b.status;
+        return send(200, { source: row.source });
+      }
+    }
     if (req.method === "GET" && u.pathname === "/api/v1/consumers") return send(200, { items: state.consumers });
     if (req.method === "POST" && u.pathname === "/api/v1/consumers") {
       if (state.consumers.some((c) => c.name === b.name)) return send(409, { title: "Conflict" });
@@ -269,6 +289,7 @@ test("set_subscription_conditions is withheld together with subscribe when that 
     await withSession(ec.url, async (h, t) => {
       const subscribeTool = agentTool(EventCenterToolsKind.name, "subscribe");
       const setTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
+      const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
       const first = await runScript(h, `
         try { const sub = await tools.${subscribeTool}({ source_id: "src-1", filter: { types: ["github.workflow_run.completed"] } }); return { sub }; }
         catch (error) { return { error: String(error) }; }
@@ -283,13 +304,173 @@ test("set_subscription_conditions is withheld together with subscribe when that 
         const out = {};
         try { await tools.${subscribeTool}({ source_id: "src-off", filter: { types: ["github.issue.opened"] } }); out.subscribe = "unexpected"; } catch (error) { out.subscribe = String(error); }
         try { await tools.${setTool}({ subscription_id: "${subId}", conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }); out.set = "unexpected"; } catch (error) { out.set = String(error); }
+        try { await tools.${rulesTool}({ subscription_id: "${subId}", rules: [{ types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }] }); out.rules = "unexpected"; } catch (error) { out.rules = String(error); }
         return out;
       `);
       assert.notEqual(off.subscribe, "unexpected");
       assert.notEqual(off.set, "unexpected");
+      assert.notEqual(off.rules, "unexpected");
       assert.equal(ec.state.requests.filter((r) => r.method === "PATCH").length, 0);
       assert.equal(ec.state.subscriptions.find((s) => s.id === subId).filter.conditions, undefined);
+      assert.equal(ec.state.subscriptions.find((s) => s.id === subId).filter.rules, undefined);
       assert.equal(ec.state.subscriptions.length, 1);
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("watch_github_repository passes an explicit grouped filter to the session subscription and never rewrites a different one", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  try {
+    await withSession(ec.url, async (h) => {
+      const watchTool = agentTool(EventCenterToolsKind.name, "watch_github_repository");
+      const rules = [
+        { types: ["github.issue.opened", "github.pull_request.*"] },
+        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
+      ];
+      const filter = { rules, exclude_actors: ["blocked"] };
+      const code = `
+        try {
+          const first = await tools.${watchTool}({ repository: "acme/rules", register: false, filter: ${JSON.stringify(filter)} });
+          const reused = await tools.${watchTool}({ repository: "acme/rules", register: false, filter: ${JSON.stringify(filter)} });
+          const different = await tools.${watchTool}({ repository: "acme/rules", register: false, filter: { rules: [{ types: ["github.issue.opened"] }] } });
+          const byDefault = await tools.${watchTool}({ repository: "acme/rules", register: false });
+          return { first, reused, different, byDefault };
+        } catch (error) { return { error: String(error) }; }
+      `;
+      const result = await runScript(h, code);
+      assert.ok(!result.error, result.error);
+      assert.ok(result.first.subscription.id);
+      assert.deepEqual(result.first.subscription.filter, filter);
+      assert.equal(result.first.pending_repair, undefined);
+      assert.equal(result.reused.subscription.id, result.first.subscription.id);
+      assert.equal(result.reused.pending_repair, undefined);
+      assert.ok(result.different.pending_repair.reason.includes("subscription_filter_mismatch"));
+      assert.ok(result.byDefault.pending_repair.reason.includes("subscription_filter_mismatch"));
+      assert.equal(ec.state.subscriptions.length, 1);
+      assert.deepEqual(ec.state.subscriptions[0].filter, filter);
+      assert.equal(ec.state.requests.filter((r) => r.method === "PATCH").length, 0);
+      assert.equal(ec.state.requests.filter((r) => r.method === "POST" && r.path === "/api/v1/subscriptions").length, 1);
+      assert.ok(ec.state.requests.some((r) => r.method === "GET" && r.path === "/healthz"));
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("set_subscription_rules replaces types and conditions with grouped rules in place while preserving exclusions, scope and enabled", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  try {
+    await withSession(ec.url, async (h) => {
+      const subscribeTool = agentTool(EventCenterToolsKind.name, "subscribe");
+      const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
+      const recordTypes = ["github.issue.opened", "github.pull_request.*"];
+      const firstRules = [
+        { types: recordTypes },
+        { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", 1, "1", true] }] },
+      ];
+      const secondRules = [{ types: ["github.pull_request.*"], conditions: [{ field: "draft", operator: "in", values: [false] }] }];
+      const code = `
+        try {
+          const sub = await tools.${subscribeTool}({ source_id: "src-legacy", filter: { types: ["github.workflow_run.completed", "github.pull_request.*"], exclude_actors: ["dependabot[bot]"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] } });
+          const first = await tools.${rulesTool}({ subscription_id: sub.id, rules: ${JSON.stringify(firstRules)} });
+          const replaced = await tools.${rulesTool}({ subscription_id: sub.id, rules: ${JSON.stringify(secondRules)} });
+          let missing = "unexpected";
+          try { await tools.${rulesTool}({ subscription_id: sub.id }); } catch (error) { missing = String(error); }
+          let empty = "unexpected";
+          try { await tools.${rulesTool}({ subscription_id: sub.id, rules: [] }); } catch (error) { empty = String(error); }
+          return { sub, first, replaced, missing, empty };
+        } catch (error) { return { error: String(error) }; }
+      `;
+      const result = await runScript(h, code);
+      assert.ok(!result.error, result.error);
+      assert.equal(result.sub.scope_mode, "legacy_v2");
+      assert.equal(result.first.id, result.sub.id);
+      assert.deepEqual(result.first.filter, { exclude_actors: ["dependabot[bot]"], rules: firstRules });
+      assert.equal("types" in result.first.filter, false);
+      assert.equal("conditions" in result.first.filter, false);
+      assert.equal(result.first.scope_mode, "legacy_v2");
+      assert.equal(result.first.enabled, true);
+      assert.deepEqual(result.replaced.filter, { exclude_actors: ["dependabot[bot]"], rules: secondRules });
+      assert.equal(result.replaced.scope_mode, "legacy_v2");
+      assert.notEqual(result.missing, "unexpected");
+      assert.notEqual(result.empty, "unexpected");
+      const patches = ec.state.requests.filter((r) => r.method === "PATCH");
+      assert.equal(patches.length, 2);
+      assert.deepEqual(patches.map((r) => Object.keys(r.body)), [["filter"], ["filter"]]);
+      assert.deepEqual(patches[0]!.body.filter, { exclude_actors: ["dependabot[bot]"], rules: firstRules });
+      assert.deepEqual(patches[1]!.body.filter, { exclude_actors: ["dependabot[bot]"], rules: secondRules });
+      assert.equal(ec.state.subscriptions.length, 1);
+      assert.deepEqual(ec.state.subscriptions[0].filter, { exclude_actors: ["dependabot[bot]"], rules: secondRules });
+      assert.equal(ec.state.subscriptions[0].scope_mode, "legacy_v2");
+      assert.equal(ec.state.subscriptions[0].enabled, true);
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("set_subscription_conditions rejects grouped rule subscriptions without writing", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  const rules = [{ types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] }];
+  ec.state.subscriptions.push({ id: "sub-grouped", consumer_id: "consumer-1", source_id: "src-1", enabled: true, filter: { rules, exclude_actors: ["bot"] }, scope_mode: "current" });
+  try {
+    await withSession(ec.url, async (h) => {
+      const setTool = agentTool(EventCenterToolsKind.name, "set_subscription_conditions");
+      const code = `
+        const out = {};
+        try { await tools.${setTool}({ subscription_id: "sub-grouped", conditions: [{ field: "conclusion", operator: "in", values: ["success"] }] }); out.set = "unexpected"; } catch (error) { out.set = String(error); }
+        try { await tools.${setTool}({ subscription_id: "sub-grouped", conditions: [] }); out.clear = "unexpected"; } catch (error) { out.clear = String(error); }
+        return out;
+      `;
+      const result = await runScript(h, code);
+      assert.notEqual(result.set, "unexpected");
+      assert.notEqual(result.clear, "unexpected");
+      assert.equal(ec.state.requests.filter((r) => r.method === "PATCH").length, 0);
+      assert.deepEqual(ec.state.subscriptions[0].filter, { rules, exclude_actors: ["bot"] });
+      assert.equal(ec.state.subscriptions[0].scope_mode, "current");
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("set_subscription_rules rejects subscriptions outside the current session without writing", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  ec.state.consumers.push({ id: "consumer-other", name: "pi-roam-other-session", status: "active" });
+  ec.state.subscriptions.push({ id: "sub-other", consumer_id: "consumer-other", source_id: "src-1", enabled: true, filter: { types: ["github.issue.opened"], exclude_actors: ["bot"] }, scope_mode: "current" });
+  try {
+    await withSession(ec.url, async (h) => {
+      const rulesTool = agentTool(EventCenterToolsKind.name, "set_subscription_rules");
+      const code = `
+        const out = {};
+        try { await tools.${rulesTool}({ subscription_id: "sub-other", rules: [{ types: ["github.pull_request.*"] }] }); out.other = "unexpected"; } catch (error) { out.other = String(error); }
+        try { await tools.${rulesTool}({ subscription_id: "sub-missing", rules: [{ types: ["github.pull_request.*"] }] }); out.missing = "unexpected"; } catch (error) { out.missing = String(error); }
+        return out;
+      `;
+      const result = await runScript(h, code);
+      assert.notEqual(result.other, "unexpected");
+      assert.notEqual(result.missing, "unexpected");
+      assert.equal(ec.state.requests.filter((r) => r.method === "PATCH").length, 0);
+      assert.deepEqual(ec.state.subscriptions[0].filter, { types: ["github.issue.opened"], exclude_actors: ["bot"] });
+      assert.equal(ec.state.subscriptions[0].scope_mode, "current");
+    });
+  } finally { ec.server.closeAllConnections(); ec.server.close(); }
+});
+
+test("watch_github_repository and subscribe reject non-object explicit filters without writing", { timeout: 45000 }, async () => {
+  const ec = await startConditionServer();
+  try {
+    await withSession(ec.url, async (h) => {
+      const watchTool = agentTool(EventCenterToolsKind.name, "watch_github_repository");
+      const subscribeTool = agentTool(EventCenterToolsKind.name, "subscribe");
+      const code = `
+        const out = {};
+        try { await tools.${watchTool}({ repository: "acme/bad", register: false, filter: [] }); out.watchArray = "unexpected"; } catch (error) { out.watchArray = String(error); }
+        try { await tools.${watchTool}({ repository: "acme/bad", register: false, filter: "github.issue.opened" }); out.watchString = "unexpected"; } catch (error) { out.watchString = String(error); }
+        try { await tools.${subscribeTool}({ source_id: "src-1", filter: [] }); out.subscribeArray = "unexpected"; } catch (error) { out.subscribeArray = String(error); }
+        try { await tools.${subscribeTool}({ source_id: "src-1", filter: null }); out.subscribeNull = "unexpected"; } catch (error) { out.subscribeNull = String(error); }
+        return out;
+      `;
+      const result = await runScript(h, code);
+      for (const key of ["watchArray", "watchString", "subscribeArray", "subscribeNull"]) assert.notEqual(result[key], "unexpected");
+      assert.equal(ec.state.sources.length, 0);
+      assert.equal(ec.state.subscriptions.length, 0);
+      assert.equal(ec.state.consumers.length, 0);
+      assert.equal(ec.state.requests.length, 0);
     });
   } finally { ec.server.closeAllConnections(); ec.server.close(); }
 });

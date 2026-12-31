@@ -7,6 +7,7 @@ import {
   createSource as createSourceOperation,
   createSubscription as createSubscriptionOperation,
   deleteSubscription as deleteSubscriptionOperation,
+  getHealthz as getHealthzOperation,
   getSource as getSourceOperation,
   getSubscription as getSubscriptionOperation,
   listConsumers as listConsumersOperation,
@@ -27,6 +28,7 @@ import {
   type CreateSubscriptionRequest,
   type Delivery,
   type EventList,
+  type Health,
   type ListConsumersData,
   type ListEventsData,
   type ListSourcesData,
@@ -46,11 +48,11 @@ import {
   type Client,
 } from "./generated/client/index.ts";
 
-import { EventCenterError, MissingConsumerIdError, type EventCenterProblem } from "./errors.ts";
+import { EventCenterError, MissingConsumerIdError, SubscriptionRulesUnsupportedError, type EventCenterProblem } from "./errors.ts";
 import { openAvailabilityStream, type AvailabilityEvent, type StreamOptions } from "./stream.ts";
 
 export type * from "./generated/index.ts";
-export { EventCenterError, MissingConsumerIdError, type EventCenterProblem };
+export { EventCenterError, MissingConsumerIdError, SubscriptionRulesUnsupportedError, type EventCenterProblem };
 
 export type EventCenterOptions = { baseUrl: string; apiKey?: string; consumerId?: string; fetch?: typeof fetch };
 
@@ -233,7 +235,19 @@ export class EventCenterClient {
       }),
     );
   }
-  createSubscription(input: Record<string, unknown>): Promise<Subscription> {
+  getHealthz(): Promise<Health> {
+    return this.finish<Health>(getHealthzOperation({ client: this.api }));
+  }
+  private async requireSubscriptionRulesSupport(operation: string, input: Record<string, unknown>): Promise<void> {
+    const filter = input?.filter;
+    if (!filter || typeof filter !== "object" || Array.isArray(filter)) return;
+    if ((filter as Record<string, unknown>).rules === undefined) return;
+    // Older servers ignore unknown filter keys and can widen a rules subscription to all events.
+    const health = await this.getHealthz();
+    if (health?.subscription_rules !== true) throw new SubscriptionRulesUnsupportedError(operation);
+  }
+  async createSubscription(input: Record<string, unknown>): Promise<Subscription> {
+    await this.requireSubscriptionRulesSupport("createSubscription", input);
     return this.finish<Subscription>(
       createSubscriptionOperation({
         client: this.api,
@@ -246,7 +260,8 @@ export class EventCenterClient {
       getSubscriptionOperation({ client: this.api, path: { id } }),
     );
   }
-  patchSubscription(id: string, input: Record<string, unknown>): Promise<Subscription> {
+  async patchSubscription(id: string, input: Record<string, unknown>): Promise<Subscription> {
+    await this.requireSubscriptionRulesSupport("patchSubscription", input);
     return this.finish<Subscription>(
       patchSubscriptionOperation({
         client: this.api,

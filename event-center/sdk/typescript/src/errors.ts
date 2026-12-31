@@ -26,3 +26,13 @@ export class MissingConsumerIdError extends Error {
     this.operation = operation;
   }
 }
+
+/** Refusal to write a rules filter to a server that may ignore it and widen the subscription. */
+export class SubscriptionRulesUnsupportedError extends Error {
+  readonly operation: string;
+  constructor(operation: string) {
+    super(`event-center: server does not support subscription rules; refusing ${operation} with filter.rules`);
+    this.name = "SubscriptionRulesUnsupportedError";
+    this.operation = operation;
+  }
+}
