@@ -401,13 +401,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 title="切换 Light (bumblebee) / Dark (sunset)"
                 onClick={handleToggleTheme}
               >
-                <span className="theme-icon-moon items-center gap-1.5">
+                <span className="theme-icon-moon">
                   <Moon className="w-4 h-4" aria-hidden="true" />
-                  <span className="hidden sm:inline text-xs">Dark</span>
                 </span>
-                <span className="theme-icon-sun items-center gap-1.5">
+                <span className="theme-icon-sun">
                   <Sun className="w-4 h-4" aria-hidden="true" />
-                  <span className="hidden sm:inline text-xs">Light</span>
                 </span>
               </button>
             </div>
