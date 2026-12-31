@@ -12,7 +12,7 @@ Event Center uses [Release Please](https://github.com/googleapis/release-please)
 
 After merging a Release PR in a checkout that runs the linked Pi Roam plugin, run `bun install` in `event-center/adapters` to synchronize the workspace version in `bun.lock`, then run `pi-roam apply`. The Docker build does not depend on the Bun lockfile.
 
-The Docker build, `mise run build` and `mise run dev` stamp `version.txt` into the Go binary with `-ldflags "-X github.com/czllo/event-center/server/internal/buildinfo.Version=<version>"`. `GET /healthz` and `GET /readyz` return the running version in the `version` field, and the Web Admin sidebar displays it. Binaries built without the flag report `dev`.
+The published image build and `mise run build` stamp `version.txt` into the Go binary with `-ldflags "-X github.com/czllo/event-center/server/internal/buildinfo.Version=<version>"`. `mise run dev` does not stamp a version. `GET /healthz` and `GET /readyz` return the running value in the `version` field, and the Web Admin sidebar displays it. An unstamped binary, including local dev, reports `dev`.
 
 `event-center/api/openapi.yaml` keeps its own API contract version. Go dependencies in `go.mod` and `go.sum` are not application versions. The root `release-please-config.json` and `.release-please-manifest.json` scope releases to the `event-center/` path. The manifest starts at `0.1.0`, matching the existing version files.
 
