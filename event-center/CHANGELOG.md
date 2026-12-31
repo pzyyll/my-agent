@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.8.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.7.0...event-center-v0.8.0) (2026-12-31)
+
+
+### Features
+
+* **event-center:** add consumer deletion with cascade cleanup ([b538c18](https://github.com/pzyyll/my-agent/commit/b538c18627d9f19a9633ceb1ffd93509de32c7e4))
+* **event-center:** add reusable custom Select styled from Stitch ([30304fa](https://github.com/pzyyll/my-agent/commit/30304fac7588705acb9293cedecab5fe80dfd9ad))
+* **event-center:** add source list cache pruning helper ([24206ae](https://github.com/pzyyll/my-agent/commit/24206ae3b8ee159732428bdf668487ed98872e60))
+* **event-center:** add SSE delivery stream, PG LISTEN hub, and deadline timers ([24f6050](https://github.com/pzyyll/my-agent/commit/24f6050520180494ff8c932a30440dfe5bae4d23))
+* **event-center:** edit and preview GitHub subscriptions against stored events ([1b0b54f](https://github.com/pzyyll/my-agent/commit/1b0b54f00337f8bb229505c849b0fbad424209c5))
+* **event-center:** explain missing prerequisites in subscription form ([960a802](https://github.com/pzyyll/my-agent/commit/960a80221116012504f1fa05343e7f920fea103e))
+* **event-center:** expose an abortable source directory ([59db61b](https://github.com/pzyyll/my-agent/commit/59db61b88fbcd9bb359e43f5063ba5c8ff43b306))
+* **event-center:** hard-delete sources with cascade cleanup ([f77a905](https://github.com/pzyyll/my-agent/commit/f77a905fa153cff34fcb9745b3cd1d2aac13b666))
+* **event-center:** optimize subscription modal with master-detail GitHub event picker ([4a02b6f](https://github.com/pzyyll/my-agent/commit/4a02b6fc836fd3ffdd78b92f76859fe85059d6f2))
+* **event-center:** persist signed GitHub events and restrict raw access to admins ([69614d8](https://github.com/pzyyll/my-agent/commit/69614d88211fd6d0d101d05f915641680cd5369a))
+* **event-center:** preserve legacy GitHub scope and match action wildcards ([7316f3f](https://github.com/pzyyll/my-agent/commit/7316f3f22e505c97617bbb505afbf18735ad9f51))
+* **event-center:** replay stored GitHub events to one matching subscriber atomically ([0611578](https://github.com/pzyyll/my-agent/commit/061157888527e95e5b8bfd538ca5c955edb031fb))
+* **event-center:** show GitHub receipt history and confirm targeted replay in Web Admin ([a75342f](https://github.com/pzyyll/my-agent/commit/a75342f1afd6ca8dda206046b1908feeed68921a))
+* **event-center:** subscribe new GitHub repository watches to all PR actions ([f112950](https://github.com/pzyyll/my-agent/commit/f112950ec32e494101c3ca71bd75b79ed1fcbe14))
+* **event-center:** support pull request edited and synchronize events ([2fd30b5](https://github.com/pzyyll/my-agent/commit/2fd30b5e9ed4ee725859043af90b6c971467bd8d))
+* **event-center:** switch SDK and Pi Roam adapter to SSE availability signals ([7082dca](https://github.com/pzyyll/my-agent/commit/7082dcaf3a0f73535776d121d84c86be7d5887ee))
+
+
+### Bug Fixes
+
+* **event-center:** classify legacy GitHub subscriptions on upgrade ([4d1dcb7](https://github.com/pzyyll/my-agent/commit/4d1dcb76ed2a14fc96b76a6b76c0e11d6d9a7aa1))
+* **event-center:** enforce deterministic 503 outage test and restore deadline on ClearContention ([f960552](https://github.com/pzyyll/my-agent/commit/f9605524b2dcce8ab89b5f6ddaac08d8ff9e1978))
+* **event-center:** harden cross-instance contention, refresh generation, and SSE write deadlines ([eaefdcf](https://github.com/pzyyll/my-agent/commit/eaefdcf22b9c81978be6c4e57eb07d52dd710101))
+* **event-center:** propagate abort to ACK/NACK, report sanitized errors, prove commit-before-ACK ([cbfd8a8](https://github.com/pzyyll/my-agent/commit/cbfd8a8383093dd07f00ea9bb4ee7a4d3a484bd8))
+* **event-center:** show modal errors in dialogs and allow dismissing alerts ([c89b924](https://github.com/pzyyll/my-agent/commit/c89b9241054bcf2e01cd76cd776daa93a90965c3))
+
 ## [0.7.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.6.1...event-center-v0.7.0) (2026-12-29)
 
 
