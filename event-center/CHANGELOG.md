@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.1.0...event-center-v1.2.0) (2026-12-31)
+
+
+### Features
+
+* **event-center:** edit grouped subscriptions and preserve rules in previews ([89cd68c](https://github.com/pzyyll/my-agent/commit/89cd68c0304c00ec65fdaa2274c18288a2bec6ea))
+* **event-center:** evaluate alternative subscription rules per event type ([076d4b8](https://github.com/pzyyll/my-agent/commit/076d4b8a1de4bade3d8bc80618e9319ff7829b80))
+* **event-center:** manage grouped subscriptions from sessions and display rules in Routines ([2b33426](https://github.com/pzyyll/my-agent/commit/2b33426c52a3f2136f57e7f2fe519da7129b2c89))
+
+
+### Bug Fixes
+
+* **event-center:** show pending subscription source and resolve adapter type errors ([625b8b0](https://github.com/pzyyll/my-agent/commit/625b8b08c85e2ef1648b57db26153211c35aa0ed))
+
 ## [1.1.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.0.0...event-center-v1.1.0) (2026-12-31)
 
 
