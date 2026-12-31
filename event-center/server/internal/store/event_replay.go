@@ -126,7 +126,7 @@ func (s *Store) ReplayEvent(ctx context.Context, p ReplayEventParams, render fun
 		}
 		actor, _ := payload["actor"].(string)
 		draft, _ := payload["draft"].(bool)
-		if !filter.Parse(subRow.Filter).MatchesGitHub(subRow.ScopeMode, eventRow.Type, actor, draft) {
+		if !filter.Parse(subRow.Filter).MatchesGitHubEvent(subRow.ScopeMode, eventRow.Type, actor, draft, payload) {
 			return fmt.Errorf("%w: event does not match subscription filter", ErrConflict)
 		}
 

@@ -153,6 +153,19 @@ export type SubscriptionFilter = {
      */
     types?: Array<string>;
     exclude_actors?: Array<string>;
+    /**
+     * Optional summary conditions applied to the whole subscription after the existing type, actor and scope checks. Every condition must match. Missing or empty conditions impose no restriction. Missing, null and composite event attributes do not match. Conditions are evaluated against the saved event summary, never the raw request body.
+     */
+    conditions?: Array<SubscriptionCondition>;
+};
+
+/**
+ * One attribute condition. The field is a literal top-level summary key of 1-64 ASCII letters, digits or underscores. The operator "in" matches when the attribute equals any listed value by exact case and JSON type. Values are strings of 1-256 characters, booleans, or safe integers between -9007199254740991 and 9007199254740991.
+ */
+export type SubscriptionCondition = {
+    field: string;
+    operator: 'in';
+    values: Array<string | boolean | number>;
 };
 
 export type Subscription = {
@@ -214,7 +227,7 @@ export type SubscriptionPreviewItem = {
     type: string;
     matched: boolean;
     /**
-     * Ordered exclusion reasons (legacy_scope, type, actor). Empty when matched is true.
+     * Ordered exclusion reasons (legacy_scope, type, actor, condition). Empty when matched is true. The condition reason never includes attribute names or values.
      */
     reasons: Array<string>;
 };

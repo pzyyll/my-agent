@@ -1,6 +1,9 @@
 package filter
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateGitHubTypes(t *testing.T) {
 	valid := [][]string{
@@ -191,5 +194,247 @@ func TestEvaluateGitHubReasons(t *testing.T) {
 	decision = draft.EvaluateGitHub("legacy_v2", "github.release.published", "alice", true)
 	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonLegacyScope {
 		t.Fatalf("legacy draft reasons = %v, want [legacy_scope]", decision.Reasons)
+	}
+}
+
+func TestConditionsMatchValuesAndTypedComparison(t *testing.T) {
+	f := Parse([]byte(`{"types":["generic.event"],"conditions":[{"field":"conclusion","operator":"in","values":["failure","cancelled"]},{"field":"run_attempt","operator":"in","values":[1]}]}`))
+	summary := func(conclusion any, attempt any) map[string]any {
+		m := map[string]any{}
+		if conclusion != nil {
+			m["conclusion"] = conclusion
+		}
+		if attempt != nil {
+			m["run_attempt"] = attempt
+		}
+		return m
+	}
+	if !f.MatchesEvent("generic.event", "alice", summary("failure", float64(1))) {
+		t.Error("first listed value did not match")
+	}
+	if !f.MatchesEvent("generic.event", "alice", summary("cancelled", float64(1))) {
+		t.Error("second listed value did not match (values must be OR)")
+	}
+	if f.MatchesEvent("generic.event", "alice", summary("success", float64(1))) {
+		t.Error("unlisted value matched")
+	}
+	if f.MatchesEvent("generic.event", "alice", summary("failure", float64(2))) {
+		t.Error("failing second condition matched (conditions must be AND)")
+	}
+	if f.MatchesEvent("generic.event", "alice", summary("failure", nil)) {
+		t.Error("missing second attribute matched")
+	}
+	if f.MatchesEvent("generic.event", "alice", summary("Failure", float64(1))) {
+		t.Error("string match must be exact case")
+	}
+	if f.MatchesEvent("generic.event", "alice", summary("failure", "1")) {
+		t.Error("string attribute must not match numeric condition value")
+	}
+	if f.MatchesEvent("generic.event", "alice", summary("failure", true)) {
+		t.Error("boolean attribute must not match numeric condition value")
+	}
+	if f.MatchesEvent("generic.event", "alice", summary("failure", float64(1.5))) {
+		t.Error("fractional attribute must not match integer condition value")
+	}
+
+	number := Parse([]byte(`{"conditions":[{"field":"count","operator":"in","values":[1]}]}`))
+	if !number.MatchesEvent("x", "", map[string]any{"count": float64(1)}) {
+		t.Error("number 1 did not match numeric 1")
+	}
+	for name, value := range map[string]any{"string": "1", "bool": true, "null": nil, "fraction": 1.5, "object": map[string]any{}, "array": []any{1.0}} {
+		if number.MatchesEvent("x", "", map[string]any{"count": value}) {
+			t.Errorf("%s attribute unexpectedly matched numeric condition", name)
+		}
+	}
+	stringy := Parse([]byte(`{"conditions":[{"field":"count","operator":"in","values":["1"]}]}`))
+	if stringy.MatchesEvent("x", "", map[string]any{"count": float64(1)}) {
+		t.Error("number attribute must not match string condition value")
+	}
+	if !stringy.MatchesEvent("x", "", map[string]any{"count": "1"}) {
+		t.Error("string attribute did not match string condition value")
+	}
+	boolean := Parse([]byte(`{"conditions":[{"field":"ok","operator":"in","values":[true]}]}`))
+	if !boolean.MatchesEvent("x", "", map[string]any{"ok": true}) {
+		t.Error("boolean true did not match")
+	}
+	for name, value := range map[string]any{"string": "true", "number": float64(1), "false": false} {
+		if boolean.MatchesEvent("x", "", map[string]any{"ok": value}) {
+			t.Errorf("%s attribute unexpectedly matched boolean true", name)
+		}
+	}
+	maxInt := Parse([]byte(`{"conditions":[{"field":"big","operator":"in","values":[9007199254740991]}]}`))
+	if !maxInt.MatchesEvent("x", "", map[string]any{"big": float64(9007199254740991)}) {
+		t.Error("maximum safe integer did not match")
+	}
+	if maxInt.MatchesEvent("x", "", map[string]any{"big": float64(9007199254740990)}) {
+		t.Error("different integer matched")
+	}
+}
+
+func TestConditionsUseLiteralTopLevelKeysAndMissingNoMatch(t *testing.T) {
+	f := Parse([]byte(`{"conditions":[{"field":"conclusion","operator":"in","values":["failure"]},{"field":"draft","operator":"in","values":[true]}]}`))
+	if !f.MatchesEvent("x", "", map[string]any{"conclusion": "failure", "draft": true}) {
+		t.Error("literal top-level attributes did not match")
+	}
+	if f.MatchesEvent("x", "", map[string]any{"conclusion": "failure", "draft": false}) {
+		t.Error("false did not fail boolean condition")
+	}
+	if f.MatchesEvent("x", "", map[string]any{"conclusion": "failure"}) {
+		t.Error("missing attribute matched")
+	}
+	if f.MatchesEvent("x", "", map[string]any{"conclusion": "failure", "draft": nil}) {
+		t.Error("null attribute matched")
+	}
+	if f.MatchesEvent("x", "", map[string]any{"conclusion": "failure", "draft": map[string]any{"value": true}}) {
+		t.Error("object attribute matched")
+	}
+	if f.MatchesEvent("x", "", map[string]any{"conclusion": "failure", "draft": []any{true}}) {
+		t.Error("array attribute matched")
+	}
+	if f.MatchesEvent("x", "", nil) {
+		t.Error("nil summary matched conditions")
+	}
+	composite := Parse([]byte(`{"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}`))
+	if composite.MatchesEvent("x", "", map[string]any{"nested": map[string]any{"conclusion": "failure"}}) {
+		t.Error("nested attribute matched non-literal key")
+	}
+	empty := Parse([]byte(`{"conditions":[]}`))
+	if !empty.MatchesEvent("x", "alice", nil) {
+		t.Error("empty conditions must impose no restriction")
+	}
+	missing := Parse([]byte(`{}`))
+	if !missing.MatchesEvent("x", "alice", nil) {
+		t.Error("missing conditions must impose no restriction")
+	}
+}
+
+func TestConditionsPreserveExistingRulesAndReasons(t *testing.T) {
+	current := Parse([]byte(`{"types":["github.pull_request.*"],"exclude_actors":["bot"],"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}`))
+	decision := current.EvaluateGitHubEvent("current", "github.pull_request.opened", "alice", false, map[string]any{"conclusion": "failure"})
+	if !decision.Matched || len(decision.Reasons) != 0 {
+		t.Fatalf("matching decision = %+v, want clean match", decision)
+	}
+	decision = current.EvaluateGitHubEvent("current", "github.issue.opened", "bot", false, map[string]any{"conclusion": "success"})
+	want := []string{ReasonType, ReasonActor, ReasonCondition}
+	if decision.Matched || len(decision.Reasons) != len(want) {
+		t.Fatalf("reasons = %v, want %v", decision.Reasons, want)
+	}
+	for i := range want {
+		if decision.Reasons[i] != want[i] {
+			t.Fatalf("reasons = %v, want %v", decision.Reasons, want)
+		}
+	}
+	// One condition reason only, without field names or values.
+	multi := Parse([]byte(`{"conditions":[{"field":"conclusion","operator":"in","values":["failure"]},{"field":"workflow_name","operator":"in","values":["Secret Workflow"]}]}`))
+	decision = multi.EvaluateEvent("x", "", map[string]any{"conclusion": "success", "workflow_name": "Other"})
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonCondition {
+		t.Fatalf("multi-condition reasons = %v, want single condition reason", decision.Reasons)
+	}
+
+	legacy := Parse([]byte(`{"types":["github.pull_request.opened"],"exclude_actors":["bot"],"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}`))
+	decision = legacy.EvaluateGitHubEvent("legacy_v1", "github.pull_request.opened", "alice", false, map[string]any{"conclusion": "success"})
+	if decision.Matched || len(decision.Reasons) != 1 || decision.Reasons[0] != ReasonCondition {
+		t.Fatalf("legacy condition reasons = %v, want [condition]", decision.Reasons)
+	}
+	decision = legacy.EvaluateGitHubEvent("legacy_v1", "github.pull_request.edited", "alice", false, map[string]any{"conclusion": "failure"})
+	if decision.Matched || len(decision.Reasons) != 2 || decision.Reasons[0] != ReasonLegacyScope || decision.Reasons[1] != ReasonType {
+		t.Fatalf("legacy scope reason lost: %+v", decision)
+	}
+	if legacy.MatchesGitHub("legacy_v1", "github.pull_request.opened", "alice", false) {
+		t.Error("old MatchesGitHub without a summary must not ignore conditions")
+	}
+	if current.MatchesGitHubEvent("current", "github.pull_request.opened", "alice", false, map[string]any{"conclusion": "failure"}) != true {
+		t.Error("MachtesGitHubEvent mismatch")
+	}
+	if current.Matches("github.pull_request.opened", "alice") {
+		t.Error("old Matches must not ignore conditions")
+	}
+	generic := Parse([]byte(`{"types":["deploy.finished"],"exclude_actors":["bot"],"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}`))
+	if !generic.MatchesEvent("deploy.finished", "alice", map[string]any{"conclusion": "failure"}) {
+		t.Error("MatchesEvent did not match exact type, actor and condition")
+	}
+	if generic.MatchesEvent("deploy.finished", "bot", map[string]any{"conclusion": "failure"}) {
+		t.Error("MatchesEvent ignored actor exclusion")
+	}
+	if generic.MatchesEvent("deploy.finished", "alice", map[string]any{"conclusion": "success"}) {
+		t.Error("MatchesEvent ignored condition")
+	}
+}
+
+func TestValidateRawConditions(t *testing.T) {
+	longField := strings.Repeat("a", 65)
+	longString := strings.Repeat("x", 257)
+	longStringOK := strings.Repeat("x", 256)
+	unicodeOK := strings.Repeat("界", 256)
+	unicodeTooLong := strings.Repeat("界", 257)
+	manyConditions := make([]string, 17)
+	for i := range manyConditions {
+		manyConditions[i] = `{"field":"f","operator":"in","values":["v"]}`
+	}
+	manyValues := make([]string, 33)
+	for i := range manyValues {
+		manyValues[i] = `1`
+	}
+	sixteenConditions := make([]string, 16)
+	for i := range sixteenConditions {
+		sixteenConditions[i] = `{"field":"f","operator":"in","values":["v"]}`
+	}
+	thirtyTwoValues := make([]string, 32)
+	for i := range thirtyTwoValues {
+		thirtyTwoValues[i] = `1`
+	}
+	valid := []string{
+		`{}`,
+		`{"types":["a"],"conditions":[]}`,
+		`{"conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}`,
+		`{"conditions":[{"field":"Conclusion_2","operator":"in","values":["Failure","ok",true,false,0,-1,9007199254740991,-9007199254740991]}]}`,
+		`{"conditions":[{"field":"s","operator":"in","values":["` + longStringOK + `"]}]}`,
+		`{"conditions":[{"field":"s","operator":"in","values":["` + unicodeOK + `"]}]}`,
+		`{"conditions":[` + strings.Join(sixteenConditions, ",") + `]}`,
+		`{"conditions":[{"field":"n","operator":"in","values":[` + strings.Join(thirtyTwoValues, ",") + `]}]}`,
+	}
+	for _, raw := range valid {
+		if err := ValidateRaw([]byte(raw)); err != nil {
+			t.Errorf("ValidateRaw(%s) = %v, want nil", raw, err)
+		}
+	}
+	invalid := []string{
+		`{"conditions":null}`,
+		`{"conditions":{}}`,
+		`{"conditions":"x"}`,
+		`{"conditions":[` + strings.Join(manyConditions, ",") + `]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[` + strings.Join(manyValues, ",") + `]}]}`,
+		`{"conditions":["x"]}`,
+		`{"conditions":[{"operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"a","values":["v"]}]}`,
+		`{"conditions":[{"field":"a","operator":"in"}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":["v"],"extra":1}]}`,
+		`{"conditions":[{"field":"a","operator":"equals","values":["v"]}]}`,
+		`{"conditions":[{"field":"a","operator":"IN","values":["v"]}]}`,
+		`{"conditions":[{"field":1,"operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"","operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"` + longField + `","operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"a.b","operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"a-b","operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"a b","operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"字段","operator":"in","values":["v"]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":null}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":{}}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[""]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":["` + longString + `"]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":["` + unicodeTooLong + `"]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[null]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[["x"]]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[{"x":1}]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[1.5]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[9007199254740992]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[-9007199254740992]}]}`,
+		`{"conditions":[{"field":"a","operator":"in","values":[1e20]}]}`,
+	}
+	for _, raw := range invalid {
+		if err := ValidateRaw([]byte(raw)); err == nil {
+			t.Errorf("ValidateRaw(%s) = nil, want validation error", raw)
+		}
 	}
 }

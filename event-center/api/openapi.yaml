@@ -1622,6 +1622,39 @@ components:
           type: array
           items:
             type: string
+        conditions:
+          type: array
+          maxItems: 16
+          description: Optional summary conditions applied to the whole subscription after the existing type, actor and scope checks. Every condition must match. Missing or empty conditions impose no restriction. Missing, null and composite event attributes do not match. Conditions are evaluated against the saved event summary, never the raw request body.
+          items:
+            $ref: "#/components/schemas/SubscriptionCondition"
+    SubscriptionCondition:
+      type: object
+      additionalProperties: false
+      description: One attribute condition. The field is a literal top-level summary key of 1-64 ASCII letters, digits or underscores. The operator "in" matches when the attribute equals any listed value by exact case and JSON type. Values are strings of 1-256 characters, booleans, or safe integers between -9007199254740991 and 9007199254740991.
+      required: [field, operator, values]
+      properties:
+        field:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9_]{1,64}$"
+        operator:
+          type: string
+          enum: [in]
+        values:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            oneOf:
+              - type: string
+                minLength: 1
+                maxLength: 256
+              - type: boolean
+              - type: integer
+                minimum: -9007199254740991
+                maximum: 9007199254740991
     Subscription:
       type: object
       required: [id, consumer_id, source_id, enabled, filter, scope_mode, created_at, updated_at]
@@ -1719,7 +1752,7 @@ components:
           type: boolean
         reasons:
           type: array
-          description: Ordered exclusion reasons (legacy_scope, type, actor). Empty when matched is true.
+          description: Ordered exclusion reasons (legacy_scope, type, actor, condition). Empty when matched is true. The condition reason never includes attribute names or values.
           items:
             type: string
     SubscriptionList:

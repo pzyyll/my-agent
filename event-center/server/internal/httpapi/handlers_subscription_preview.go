@@ -121,7 +121,7 @@ func previewProblemResponse(status int, title, detail string) gen.PreviewSubscri
 }
 
 // previewSubscription evaluates a candidate GitHub webhook filter without side effects. It reuses the dispatch
-// matcher (filter.EvaluateGitHub) and never reads raw event bodies.
+// matcher (filter.EvaluateGitHubEvent) against the saved event summary and never reads raw event bodies.
 func (s *Server) previewSubscription(ctx context.Context, in previewSubscriptionInput) (previewSubscriptionResult, error) {
 	var empty previewSubscriptionResult
 	principal, ok := principalFromCtx(ctx)
@@ -143,6 +143,9 @@ func (s *Server) previewSubscription(ctx context.Context, in previewSubscription
 	rawFilter := in.Filter
 	if len(rawFilter) == 0 {
 		rawFilter = json.RawMessage(`{}`)
+	}
+	if err := filter.ValidateRaw(rawFilter); err != nil {
+		return empty, &previewRequestError{Status: http.StatusBadRequest, Detail: err.Error()}
 	}
 	f := filter.Parse(rawFilter)
 	if err := filter.ValidateGitHubTypes(f.Types); err != nil {
@@ -193,7 +196,7 @@ func (s *Server) previewSubscription(ctx context.Context, in previewSubscription
 	for _, ev := range events {
 		actor, _ := ev.Payload["actor"].(string)
 		draft, _ := ev.Payload["draft"].(bool)
-		decision := f.EvaluateGitHub(scopeMode, ev.Type, actor, draft)
+		decision := f.EvaluateGitHubEvent(scopeMode, ev.Type, actor, draft, ev.Payload)
 		reasons := decision.Reasons
 		if reasons == nil {
 			reasons = []string{}

@@ -72,9 +72,9 @@ func (s *Store) DispatchEventTx(ctx context.Context, tx pgx.Tx, e EventRow, maxA
 		f := filter.Parse(x.Filter)
 		matches := false
 		if x.SourceKind == "webhook" && x.SourceProvider == "github" {
-			matches = f.MatchesGitHub(x.ScopeMode, e.Type, actor, draft)
+			matches = f.MatchesGitHubEvent(x.ScopeMode, e.Type, actor, draft, e.Payload)
 		} else {
-			matches = f.Matches(e.Type, actor)
+			matches = f.MatchesEvent(e.Type, actor, e.Payload)
 		}
 		if !matches {
 			continue

@@ -122,16 +122,17 @@ func consumerAPI(c store.ConsumerRow) gen.Consumer {
 }
 
 func subscriptionAPI(r store.SubscriptionRow) gen.Subscription {
-	var f FilterView
-	_ = json.Unmarshal(r.Filter, &f)
-	filter := gen.SubscriptionFilter{}
-	if len(f.Types) > 0 {
-		types := append([]string(nil), f.Types...)
-		filter.Types = &types
+	var filter gen.SubscriptionFilter
+	_ = json.Unmarshal(r.Filter, &filter)
+	// Empty arrays stay omitted in API responses, matching legacy stored filters.
+	if filter.Types != nil && len(*filter.Types) == 0 {
+		filter.Types = nil
 	}
-	if len(f.ExcludeActors) > 0 {
-		ex := append([]string(nil), f.ExcludeActors...)
-		filter.ExcludeActors = &ex
+	if filter.ExcludeActors != nil && len(*filter.ExcludeActors) == 0 {
+		filter.ExcludeActors = nil
+	}
+	if filter.Conditions != nil && len(*filter.Conditions) == 0 {
+		filter.Conditions = nil
 	}
 	scopeMode := r.ScopeMode
 	if scopeMode == "" {
@@ -173,24 +174,11 @@ func apiKeyCreated(key string, row store.APIKey) gen.APIKeyCreated {
 	return gen.APIKeyCreated{Id: uid(row.ID), Name: row.Name, Prefix: row.Prefix, Key: key, Scopes: append([]string(nil), row.Scopes...)}
 }
 
-// FilterView mirrors the structured subscription filter stored as JSON.
-type FilterView = struct {
-	Types         []string `json:"types,omitempty"`
-	ExcludeActors []string `json:"exclude_actors,omitempty"`
-}
-
 func filterJSON(f *gen.SubscriptionFilter) (json.RawMessage, error) {
 	if f == nil {
 		return json.RawMessage(`{}`), nil
 	}
-	view := FilterView{}
-	if f.Types != nil {
-		view.Types = append([]string(nil), (*f.Types)...)
-	}
-	if f.ExcludeActors != nil {
-		view.ExcludeActors = append([]string(nil), (*f.ExcludeActors)...)
-	}
-	b, err := json.Marshal(view)
+	b, err := json.Marshal(f)
 	if err != nil {
 		return nil, err
 	}
