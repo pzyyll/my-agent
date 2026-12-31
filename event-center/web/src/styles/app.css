@@ -12,7 +12,7 @@
   --depth: 0;
   --noise: 0;
 
-  /* Exact DaisyUI bumblebee (light) and sunset (dark) OKLCH tokens */
+  /* DaisyUI bumblebee (light, with secondary/info/error content tuned to WCAG AA >= 5.0:1) and sunset (dark) OKLCH tokens */
   --color-base-100: light-dark(oklch(100% 0 0), oklch(22% 0.019 237.69));
   --color-base-200: light-dark(oklch(97% 0 0), oklch(20% 0.019 237.69));
   --color-base-300: light-dark(oklch(92% 0 0), oklch(18% 0.019 237.69));
@@ -22,7 +22,7 @@
   --color-primary-content: light-dark(oklch(42% 0.095 57.708), oklch(14.94% 0.031 39.947));
 
   --color-secondary: light-dark(oklch(75% 0.183 55.934), oklch(72.537% 0.177 2.72));
-  --color-secondary-content: light-dark(oklch(40% 0.123 38.172), oklch(14.507% 0.035 2.72));
+  --color-secondary-content: light-dark(oklch(34.9% 0.107 38.172), oklch(14.507% 0.035 2.72));
 
   --color-accent: light-dark(oklch(0% 0 0), oklch(71.294% 0.166 299.844));
   --color-accent-content: light-dark(oklch(100% 0 0), oklch(14.258% 0.033 299.844));
@@ -31,7 +31,7 @@
   --color-neutral-content: light-dark(oklch(92% 0.003 48.717), oklch(70% 0.019 237.69));
 
   --color-info: light-dark(oklch(74% 0.16 232.661), oklch(85.559% 0.085 206.015));
-  --color-info-content: light-dark(oklch(39% 0.09 240.876), oklch(17.111% 0.017 206.015));
+  --color-info-content: light-dark(oklch(35.3% 0.081 240.876), oklch(17.111% 0.017 206.015));
 
   --color-success: light-dark(oklch(76% 0.177 163.223), oklch(85.56% 0.085 144.778));
   --color-success-content: light-dark(oklch(37% 0.077 168.94), oklch(17.112% 0.017 144.778));
@@ -40,7 +40,7 @@
   --color-warning-content: light-dark(oklch(41% 0.112 45.904), oklch(17.113% 0.016 74.427));
 
   --color-error: light-dark(oklch(70% 0.191 22.216), oklch(85.511% 0.078 16.886));
-  --color-error-content: light-dark(oklch(39% 0.141 25.723), oklch(17.102% 0.015 16.886));
+  --color-error-content: light-dark(oklch(29.2% 0.106 25.723), oklch(17.102% 0.015 16.886));
 
   /* Mix in oklab to avoid neutral powerless-hue magenta bug in Chromium */
   --color-muted: color-mix(in oklab, var(--color-base-content) 68%, var(--color-base-100));

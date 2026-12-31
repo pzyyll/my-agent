@@ -11,19 +11,19 @@ colors:
     primary: "#FDC700"
     primary-content: "#733E0A"
     secondary: "#FF8904"
-    secondary-content: "#7C2808"
+    secondary-content: "#661F06"
     accent: "#000000"
     accent-content: "#FFFFFF"
     neutral: "#433F3A"
     neutral-content: "#E6E4E3"
     info: "#00BAFE"
-    info-content: "#014A70"
+    info-content: "#023F61"
     success: "#00D390"
     success-content: "#004C39"
     warning: "#FCB700"
     warning-content: "#793205"
     error: "#FF6266"
-    error-content: "#801518"
+    error-content: "#550A0C"
     muted: "#575757"
     border: "#DEDEDE"
     border-strong: "#C4C4C4"
@@ -491,19 +491,19 @@ YAML tokens store exact sRGB `#RRGGBB` conversions for tooling compatibility. Th
 | `primary` | `oklch(85% 0.199 91.936)` | `#FDC700` | `oklch(74.703% 0.158 39.947)` | `#FF865B` | Primary CTAs, active nav item, checked switch, active tab underline, brand icon |
 | `primary-content` | `oklch(42% 0.095 57.708)` | `#733E0A` | `oklch(14.94% 0.031 39.947)` | `#160603` | Text and icons on `primary` surfaces |
 | `secondary` | `oklch(75% 0.183 55.934)` | `#FF8904` | `oklch(72.537% 0.177 2.72)` | `#FD6F9C` | Secondary semantic accent (used for `retry` delivery status badges) |
-| `secondary-content` | `oklch(40% 0.123 38.172)` | `#7C2808` | `oklch(14.507% 0.035 2.72)` | `#160409` | Text and icons on `secondary` surfaces |
+| `secondary-content` | `oklch(34.9% 0.107 38.172)` | `#661F06` | `oklch(14.507% 0.035 2.72)` | `#160409` | Text and icons on `secondary` surfaces (Light tuned to WCAG AA `5.01:1`) |
 | `accent` | `oklch(0% 0 0)` | `#000000` | `oklch(71.294% 0.166 299.844)` | `#B387FA` | High-emphasis secondary action (Passkey login, secret confirmation button) |
 | `accent-content` | `oklch(100% 0 0)` | `#FFFFFF` | `oklch(14.258% 0.033 299.844)` | `#0C0615` | Text and icons on `accent` surfaces |
 | `neutral` | `oklch(37% 0.01 67.558)` | `#433F3A` | `oklch(26% 0.019 237.69)` | `#1B262C` | Avatars, neutral buttons, count badges inside active nav items |
 | `neutral-content` | `oklch(92% 0.003 48.717)` | `#E6E4E3` | `oklch(70% 0.019 237.69)` | `#94A0A9` | Text and icons on `neutral` surfaces |
 | `info` | `oklch(74% 0.16 232.661)` | `#00BAFE` | `oklch(85.559% 0.085 206.015)` | `#89E0EB` | Informational alerts and `leased` status |
-| `info-content` | `oklch(39% 0.09 240.876)` | `#014A70` | `oklch(17.111% 0.017 206.015)` | `#071213` | Text and icons on `info` surfaces |
+| `info-content` | `oklch(35.3% 0.081 240.876)` | `#023F61` | `oklch(17.111% 0.017 206.015)` | `#071213` | Text and icons on `info` surfaces (Light tuned to WCAG AA `5.01:1`) |
 | `success` | `oklch(76% 0.177 163.223)` | `#00D390` | `oklch(85.56% 0.085 144.778)` | `#ADDFAD` | Ready status, `active` and `acknowledged` states |
 | `success-content` | `oklch(37% 0.077 168.94)` | `#004C39` | `oklch(17.112% 0.017 144.778)` | `#0B120B` | Text and icons on `success` surfaces |
 | `warning` | `oklch(82% 0.189 84.429)` | `#FCB700` | `oklch(85.569% 0.084 74.427)` | `#F1C892` | `paused` and `pending` states, watcher and secret warnings |
 | `warning-content` | `oklch(41% 0.112 45.904)` | `#793205` | `oklch(17.113% 0.016 74.427)` | `#140F08` | Text and icons on `warning` surfaces |
 | `error` | `oklch(70% 0.191 22.216)` | `#FF6266` | `oklch(85.511% 0.078 16.886)` | `#FFBBBD` | Destructive actions, `revoked` and `dead_letter` states, problem alerts |
-| `error-content` | `oklch(39% 0.141 25.723)` | `#801518` | `oklch(17.102% 0.015 16.886)` | `#160D0D` | Text and icons on `error` surfaces |
+| `error-content` | `oklch(29.2% 0.106 25.723)` | `#550A0C` | `oklch(17.102% 0.015 16.886)` | `#160D0D` | Text and icons on `error` surfaces (Light tuned to WCAG AA `5.01:1`) |
 | `muted` | `color-mix(in oklab, base-content 68%, base-100)` | `#575757` | `color-mix(in oklab, base-content 68%, base-100)` | `#6E8293` | Subtitles, metadata, placeholders, table headers, inactive tabs |
 | `border` | `oklch(90% 0 0)` | `#DEDEDE` | `oklch(31% 0.02 237.69)` | `#273239` | Default `1px` card, divider, header, sidebar, and row borders |
 | `border-strong` | `oklch(82% 0 0)` | `#C4C4C4` | `oklch(40% 0.022 237.69)` | `#3D4A52` | Controls, inputs, selects, modal frames, toast emphasis, mobile drawer |
@@ -638,7 +638,7 @@ Shared primitives live in `event-center/web/src/styles/app.css` and `event-cente
 - **Do** clear one-time secrets (`webhook_secret`, API keys, recovery codes) from client memory immediately when `SecretRevealModal` closes.
 - **Don't** mix `in oklch` inside `color-mix()` for neutral tones; always use `color-mix(in oklab, ...)` to avoid Chromium's neutral powerless-hue magenta bug.
 - **Don't** add heavy drop shadows by default; keep `--depth: 0` flat bordered styling unless the user explicitly enables `[data-depth="1"]`.
-- **Don't** rely solely on raw text or small-size `secondary`, `info`, or `error` solid fills in Light mode without awareness of the known WCAG contrast caveat below.
-- **Known WCAG AA Contrast Caveat (Shipped Values Preserved Verbatim):**
-  - Dark mode (`sunset`): all measured semantic foreground/background pairs score `7.37:1` – `12.62:1` (passes WCAG AA and AAA).
-  - Light mode (`bumblebee`): `base-content` (`18.10:1`), `primary` (`5.53:1`), `success` (`5.09:1`), and `warning` (`5.24:1`) pass WCAG AA (`4.5:1`). However, three shipped pairs fall **below** `4.5:1` for small normal text: `secondary-content` on `secondary` (`4.09:1`), `info-content` on `info` (`4.27:1`), and `error-content` on `error` (`3.54:1`). This document records the exact shipped tokens verbatim; avoid placing tiny body copy on those three solid Light fills without pairing bold labels, icons, or outline badge variants (or adjusting those three tokens in a future design pass).
+- **Do** maintain WCAG 2.1/2.2 AA contrast (`4.5:1` for normal/small text, `3:1` for large text and non-text UI boundaries) when introducing new color tokens or tinted surfaces.
+- **Verified WCAG AA Contrast Summary (sRGB Hex):**
+  - Light mode (`bumblebee`, tuned): all semantic pairs pass WCAG AA `4.5:1` with margin — `base-content`/`base-100` (`18.10:1`), `primary` (`5.51:1`), `secondary` (`5.01:1`, tuned from `4.08:1`), `info` (`5.01:1`, tuned from `4.27:1`), `success` (`5.12:1`), `warning` (`5.24:1`), and `error` (`5.01:1`, tuned from `3.53:1`). Soft/outline variants (`outline-info`, `outline-error`, `alert-error-soft`) remain above `8.6:1`.
+  - Dark mode (`sunset`): all measured semantic foreground/background pairs score `7.38:1` – `12.60:1` (passes WCAG AA and AAA).
