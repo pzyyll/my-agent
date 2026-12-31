@@ -21,3 +21,7 @@ UPDATE consumers
 SET name = sqlc.arg('name'), status = sqlc.arg('status'), updated_at = now()
 WHERE id = sqlc.arg('id')
 RETURNING updated_at;
+
+-- name: DeleteConsumer :execrows
+DELETE FROM consumers
+WHERE id = sqlc.arg('id');

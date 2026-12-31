@@ -1551,6 +1551,33 @@ export type CreateConsumerResponses = {
 
 export type CreateConsumerResponse = CreateConsumerResponses[keyof CreateConsumerResponses];
 
+export type DeleteConsumerData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/consumers/{id}';
+};
+
+export type DeleteConsumerErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+};
+
+export type DeleteConsumerError = DeleteConsumerErrors[keyof DeleteConsumerErrors];
+
+export type DeleteConsumerResponses = {
+    /**
+     * Consumer deleted
+     */
+    204: void;
+};
+
+export type DeleteConsumerResponse = DeleteConsumerResponses[keyof DeleteConsumerResponses];
+
 export type GetConsumerData = {
     body?: never;
     path: {

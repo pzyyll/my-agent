@@ -102,6 +102,18 @@ func (s *Store) PatchConsumer(ctx context.Context, id uuid.UUID, name, status *s
 	return c, err
 }
 
+// DeleteConsumer removes a consumer (subscriptions, deliveries and API keys cascade).
+func (s *Store) DeleteConsumer(ctx context.Context, id uuid.UUID) error {
+	rows, err := s.queries.DeleteConsumer(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return fmt.Errorf("%w: consumer", ErrNotFound)
+	}
+	return nil
+}
+
 func pgconnErr(err error) string {
 	var e *pgconn.PgError
 	if errors.As(err, &e) {

@@ -1,13 +1,15 @@
 import {
   createConsumer,
   createConsumerKey,
+  deleteConsumer,
   listConsumers,
   patchConsumer,
 } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Plus } from "lucide-react";
+import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
+  ConfirmDialog,
   Modal,
   ProblemAlert,
   SecretRevealModal,
@@ -31,6 +33,7 @@ export function ConsumersPage() {
   const [keyFor, setKeyFor] = useState<{ id: string; name: string } | null>(null);
   const [keyName, setKeyName] = useState("");
   const [issuedKey, setIssuedKey] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [createError, setCreateError] = useState<unknown>(null);
   const [keyError, setKeyError] = useState<unknown>(null);
@@ -87,6 +90,21 @@ export function ConsumersPage() {
     }
   };
 
+  const handleDelete = async (id: string) => {
+    setError(null);
+    try {
+      unwrap(await deleteConsumer({ path: { id } }));
+      toast.push("Consumer 已删除", "warning");
+      await qc.invalidateQueries({ queryKey: ["consumers"] });
+      await qc.invalidateQueries({ queryKey: ["overview"] });
+      await qc.invalidateQueries({ queryKey: ["subscriptions"] });
+      await qc.invalidateQueries({ queryKey: ["api-keys"] });
+      await qc.invalidateQueries({ queryKey: ["deliveries"] });
+    } catch (err) {
+      setError(err);
+    }
+  };
+
   const handleIssueKey = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!keyFor) return;
@@ -134,14 +152,25 @@ export function ConsumersPage() {
                   />
                   <span>{c.status === "active" ? "启用" : "已禁用"}</span>
                 </div>
-                <button
-                  type="button"
-                  className="ec-btn ec-btn-sm"
-                  onClick={() => openIssueKey({ id: c.id, name: c.name })}
-                >
-                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                  签发 Key
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="ec-btn ec-btn-sm"
+                    onClick={() => openIssueKey({ id: c.id, name: c.name })}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                    签发 Key
+                  </button>
+                  <button
+                    type="button"
+                    className="ec-btn ec-btn-sm ec-btn-error"
+                    aria-label={`删除 ${c.name}`}
+                    onClick={() => setDeleteTarget({ id: c.id, name: c.name })}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    删除
+                  </button>
+                </div>
               </div>
             </div>
           ))
@@ -183,6 +212,18 @@ export function ConsumersPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
+        title="删除 Consumer"
+        message={`确认删除 Consumer “${deleteTarget?.name ?? ""}” 吗？其关联的订阅、投递记录和 API Key 将一并删除，且不可恢复。`}
+        confirmLabel="确认删除"
+        destructive
+        onConfirm={() => {
+          if (deleteTarget) void handleDelete(deleteTarget.id);
+        }}
+      />
 
       <SecretRevealModal
         secret={issuedKey}

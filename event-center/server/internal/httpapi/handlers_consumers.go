@@ -96,6 +96,23 @@ func (s *Server) PatchConsumer(ctx context.Context, req gen.PatchConsumerRequest
 	return gen.PatchConsumer200JSONResponse(consumerAPI(row)), nil
 }
 
+// DeleteConsumer implements DELETE /api/v1/consumers/{id}.
+func (s *Server) DeleteConsumer(ctx context.Context, req gen.DeleteConsumerRequestObject) (gen.DeleteConsumerResponseObject, error) {
+	id, err := pathID(req.Id)
+	if err != nil {
+		p := newProblem(404, "", "Not Found", "consumer not found")
+		return gen.DeleteConsumer404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+	}
+	if err := s.store.DeleteConsumer(ctx, id); err != nil {
+		if isNotFound(err) {
+			p := newProblem(404, "", "Not Found", "consumer not found")
+			return gen.DeleteConsumer404ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(p)}, nil
+		}
+		return nil, err
+	}
+	return gen.DeleteConsumer204Response{}, nil
+}
+
 // CreateConsumerKey implements POST /api/v1/consumers/{id}/keys.
 func (s *Server) CreateConsumerKey(ctx context.Context, req gen.CreateConsumerKeyRequestObject) (gen.CreateConsumerKeyResponseObject, error) {
 	id, err := pathID(req.Id)

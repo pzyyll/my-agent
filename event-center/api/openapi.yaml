@@ -757,6 +757,15 @@ paths:
                 $ref: "#/components/schemas/Consumer"
         "404":
           $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteConsumer
+      tags: [consumers]
+      description: Deletes a consumer and cascades deletion to its subscriptions, deliveries and API keys.
+      responses:
+        "204":
+          description: Consumer deleted
+        "404":
+          $ref: "#/components/responses/Problem"
   /api/v1/consumers/{id}/keys:
     parameters:
       - $ref: "#/components/parameters/PathId"

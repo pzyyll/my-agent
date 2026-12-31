@@ -171,6 +171,7 @@ var scopeByRoute = map[string]string{
 	"POST /api/v1/consumers":                         "consumers:write",
 	"GET /api/v1/consumers/:id":                      "consumers:read",
 	"PATCH /api/v1/consumers/:id":                    "consumers:write",
+	"DELETE /api/v1/consumers/:id":                   "consumers:write",
 	"POST /api/v1/consumers/:id/keys":                "keys:manage",
 	"GET /api/v1/keys":                               "keys:manage",
 	"POST /api/v1/keys":                              "keys:manage",

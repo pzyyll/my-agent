@@ -36,6 +36,19 @@ func (q *Queries) CreateConsumer(ctx context.Context, arg CreateConsumerParams) 
 	return i, err
 }
 
+const deleteConsumer = `-- name: DeleteConsumer :execrows
+DELETE FROM consumers
+WHERE id = $1
+`
+
+func (q *Queries) DeleteConsumer(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteConsumer, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getConsumer = `-- name: GetConsumer :one
 SELECT id, name, status, created_at, updated_at
 FROM consumers
