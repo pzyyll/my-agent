@@ -1,7 +1,7 @@
 {
   "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
   "name": "event.center",
-  "version": "0.8.0",
+  "version": "1.0.0",
   "title": "Event Center",
   "description": "Delivers external events to Pi Roam sessions and provides management tools and a session Routines panel.",
   "icon": "forum",

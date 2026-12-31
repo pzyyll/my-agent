@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.0.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.8.0...event-center-v1.0.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **event-center:** authorize API keys by scope and select delivery queues explicitly
+
+### Features
+
+* **event-center:** authorize API keys by scope and select delivery queues explicitly ([13eab5c](https://github.com/pzyyll/my-agent/commit/13eab5c727cfe7b10be884dec50eb1eb36a2c0f1))
+* **event-center:** show running server version in sidebar ([31b0e01](https://github.com/pzyyll/my-agent/commit/31b0e01bcc887dab9b11a00c56d62abcc2ae3c3b))
+
+
+### Bug Fixes
+
+* **event-center:** let administrators dismiss inline notices ([b830dc9](https://github.com/pzyyll/my-agent/commit/b830dc913f9ff2e53a9c37bf2427bfdd526f0111))
+* **event-center:** report dev for the local development server ([3f1fbb2](https://github.com/pzyyll/my-agent/commit/3f1fbb2681322275fc57b2bd4c7494b35feb5ebc))
+* **event-center:** show and copy consumer ids in Web Admin ([e857a70](https://github.com/pzyyll/my-agent/commit/e857a703a82f3ef4b66139b633f98a9bdf15b4bf))
+
 ## [0.8.0](https://github.com/pzyyll/my-agent/compare/event-center-v0.7.0...event-center-v0.8.0) (2026-12-31)
 
 
