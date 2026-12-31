@@ -18,6 +18,7 @@ import {
   ConfirmDialog,
   Modal,
   ProblemAlert,
+  Select,
   ToggleSwitch,
   useToast,
 } from "../components/ui/primitives.tsx";
@@ -132,28 +133,34 @@ export function SubscriptionsPage() {
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="ec-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="ec-select !w-auto"
-            aria-label="按 Consumer 筛选"
+          <Select
+            className="!w-auto min-w-[10.5rem]"
+            ariaLabel="按 Consumer 筛选"
             value={search.consumer_id ?? ""}
-            onChange={(e) => updateFilter({ consumer_id: e.target.value, source_id: search.source_id })}
-          >
-            <option value="">全部 Consumer</option>
-            {consumersQuery.data?.items.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-          <select
-            className="ec-select !w-auto"
-            aria-label="按 Source 筛选"
+            onValueChange={(consumer_id) => updateFilter({ consumer_id, source_id: search.source_id })}
+            options={[
+              { value: "", label: "全部 Consumer" },
+              ...(consumersQuery.data?.items.map((c) => ({
+                value: c.id,
+                label: c.name,
+                meta: c.status !== "active" ? c.status : undefined,
+              })) ?? []),
+            ]}
+          />
+          <Select
+            className="!w-auto min-w-[10.5rem]"
+            ariaLabel="按 Source 筛选"
             value={search.source_id ?? ""}
-            onChange={(e) => updateFilter({ consumer_id: search.consumer_id, source_id: e.target.value })}
-          >
-            <option value="">全部 Source</option>
-            {sourcesQuery.data?.items.map((s) => (
-              <option key={s.source.id} value={s.source.id}>{s.source.name}</option>
-            ))}
-          </select>
+            onValueChange={(source_id) => updateFilter({ consumer_id: search.consumer_id, source_id })}
+            options={[
+              { value: "", label: "全部 Source" },
+              ...(sourcesQuery.data?.items.map((s) => ({
+                value: s.source.id,
+                label: s.source.name,
+                meta: s.source.kind === "webhook" && s.source.provider === "github" ? "GitHub" : s.source.kind,
+              })) ?? []),
+            ]}
+          />
         </div>
         <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { RotateCw } from "lucide-react";
 import { useState } from "react";
-import { ProblemAlert, StatusBadge, useToast } from "../components/ui/primitives.tsx";
+import { ProblemAlert, Select, StatusBadge, useToast } from "../components/ui/primitives.tsx";
 import { unwrap } from "../lib/api.ts";
 import { formatTime } from "../lib/format.ts";
 
@@ -60,28 +60,35 @@ export function DeliveriesPage() {
     <div className="space-y-4">
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="ec-card p-4 flex flex-wrap items-center gap-2">
-        <select
-          className="ec-select !w-auto"
-          aria-label="按投递状态筛选"
+        <Select
+          className="!w-auto min-w-[9.5rem]"
+          ariaLabel="按投递状态筛选"
           value={search.status ?? ""}
-          onChange={(e) => updateFilter({ status: e.target.value, subscription_id: search.subscription_id })}
-        >
-          <option value="">全部状态</option>
-          {["pending", "leased", "retry", "acknowledged", "dead_letter"].map((st) => (
-            <option key={st} value={st}>{st}</option>
-          ))}
-        </select>
-        <select
-          className="ec-select !w-auto"
-          aria-label="按订阅筛选"
+          onValueChange={(status) => updateFilter({ status, subscription_id: search.subscription_id })}
+          options={[
+            { value: "", label: "全部状态" },
+            ...["pending", "leased", "retry", "acknowledged", "dead_letter"].map((st) => ({
+              value: st,
+              label: st,
+            })),
+          ]}
+        />
+        <Select
+          className="!w-auto min-w-[10.5rem]"
+          ariaLabel="按订阅筛选"
           value={search.subscription_id ?? ""}
-          onChange={(e) => updateFilter({ status: search.status, subscription_id: e.target.value })}
-        >
-          <option value="">全部订阅</option>
-          {subsQuery.data?.items.map((s) => (
-            <option key={s.id} value={s.id}>{s.id.slice(0, 8)}…</option>
-          ))}
-        </select>
+          onValueChange={(subscription_id) => updateFilter({ status: search.status, subscription_id })}
+          searchable={(subsQuery.data?.items.length ?? 0) > 8}
+          searchPlaceholder="搜索订阅…"
+          options={[
+            { value: "", label: "全部订阅" },
+            ...(subsQuery.data?.items.map((s) => ({
+              value: s.id,
+              label: `${s.id.slice(0, 8)}…`,
+              keywords: s.id,
+            })) ?? []),
+          ]}
+        />
       </div>
 
       <div className="ec-card overflow-hidden">

@@ -512,7 +512,10 @@ describe("GitHub subscription editor UI", () => {
     expect(footer).toContain("将保存 2 条规则");
     expect(footer).toContain("取消");
     expect(footer).toContain("创建订阅");
-    expect(html).toContain("GitHub (GitHub)");
+    const sourceTrigger = html.match(/<button\b[^>]*id="sub-src"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+    expect(sourceTrigger).toContain('role="combobox"');
+    expect(sourceTrigger).toContain("GitHub");
+    expect(sourceTrigger).toContain("font-mono-code");
   });
 });
 

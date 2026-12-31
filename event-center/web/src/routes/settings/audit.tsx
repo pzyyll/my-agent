@@ -1,6 +1,7 @@
 import { listAuditLogs } from "@event-center/sdk/generated";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Select } from "../../components/ui/primitives.tsx";
 import { unwrap } from "../../lib/api.ts";
 import { formatTime } from "../../lib/format.ts";
 
@@ -37,26 +38,29 @@ export function AuditLogsPage() {
   return (
     <div className="space-y-4">
       <div className="ec-card p-4 flex flex-wrap items-center gap-2">
-        <select
-          className="ec-select !w-auto"
-          aria-label="按资源筛选"
+        <Select
+          className="!w-auto min-w-[9.5rem]"
+          ariaLabel="按资源筛选"
           value={search.resource ?? ""}
-          onChange={(e) => updateFilter({ resource: e.target.value, status_min: search.status_min })}
-        >
-          <option value="">全部资源</option>
-          {["auth", "sources", "consumers", "subscriptions", "keys", "deliveries"].map((r) => (
-            <option key={r} value={r}>{r}</option>
-          ))}
-        </select>
-        <select
-          className="ec-select !w-auto"
-          aria-label="按状态码筛选"
+          onValueChange={(resource) => updateFilter({ resource, status_min: search.status_min })}
+          options={[
+            { value: "", label: "全部资源" },
+            ...["auth", "sources", "consumers", "subscriptions", "keys", "deliveries"].map((r) => ({
+              value: r,
+              label: r,
+            })),
+          ]}
+        />
+        <Select
+          className="!w-auto min-w-[10rem]"
+          ariaLabel="按状态码筛选"
           value={search.status_min ?? ""}
-          onChange={(e) => updateFilter({ resource: search.resource, status_min: e.target.value })}
-        >
-          <option value="">全部状态码</option>
-          <option value="400">仅 4xx / 5xx</option>
-        </select>
+          onValueChange={(status_min) => updateFilter({ resource: search.resource, status_min })}
+          options={[
+            { value: "", label: "全部状态码" },
+            { value: "400", label: "仅 4xx / 5xx" },
+          ]}
+        />
       </div>
 
       <div className="ec-card overflow-hidden">

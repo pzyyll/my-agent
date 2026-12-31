@@ -13,7 +13,7 @@ import {
   type PreviewRequestBody,
   type SubscriptionPreview,
 } from "../../lib/github-event-selection.ts";
-import { ProblemAlert } from "../ui/primitives.tsx";
+import { ProblemAlert, Select } from "../ui/primitives.tsx";
 import { GitHubFilterEditor } from "./github-filter-editor.tsx";
 import { SubscriptionPreviewPanel } from "./subscription-preview.tsx";
 
@@ -262,37 +262,33 @@ export function SubscriptionForm({
             <label className="text-xs font-bold block mb-1.5" htmlFor="sub-con">
               Consumer
             </label>
-            <select
+            <Select
               id="sub-con"
-              className="ec-select"
               value={activeConsumerId}
+              onValueChange={setConsumerId}
               disabled={editing}
-              onChange={(e) => setConsumerId(e.target.value)}
-            >
-              {consumers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              options={consumers.map((c) => ({
+                value: c.id,
+                label: c.name,
+                meta: c.status !== "active" ? c.status : undefined,
+              }))}
+            />
           </div>
           <div>
             <label className="text-xs font-bold block mb-1.5" htmlFor="sub-src">
               Source
             </label>
-            <select
+            <Select
               id="sub-src"
-              className="ec-select"
               value={activeSourceId}
+              onValueChange={handleSourceChange}
               disabled={editing}
-              onChange={(e) => handleSourceChange(e.target.value)}
-            >
-              {sources.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.kind === "webhook" && s.provider === "github" ? `${s.name} (GitHub)` : s.name}
-                </option>
-              ))}
-            </select>
+              options={sources.map((s) => ({
+                value: s.id,
+                label: s.name,
+                meta: s.kind === "webhook" && s.provider === "github" ? "GitHub" : s.kind,
+              }))}
+            />
           </div>
         </div>
 

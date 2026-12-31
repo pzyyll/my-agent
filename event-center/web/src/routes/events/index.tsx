@@ -1,6 +1,7 @@
 import { listEvents, listSources } from "@event-center/sdk/generated";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Select } from "../../components/ui/primitives.tsx";
 import { unwrap } from "../../lib/api.ts";
 import { formatTime } from "../../lib/format.ts";
 
@@ -42,17 +43,20 @@ export function EventsPage() {
   return (
     <div className="space-y-4">
       <div className="ec-card p-4 flex flex-wrap items-center gap-2">
-        <select
-          className="ec-select !w-auto"
-          aria-label="按事件源筛选"
+        <Select
+          className="!w-auto min-w-[10.5rem]"
+          ariaLabel="按事件源筛选"
           value={search.source_id ?? ""}
-          onChange={(e) => updateFilter({ source_id: e.target.value, type: search.type })}
-        >
-          <option value="">全部事件源</option>
-          {sourcesQuery.data?.items.map((s) => (
-            <option key={s.source.id} value={s.source.id}>{s.source.name}</option>
-          ))}
-        </select>
+          onValueChange={(source_id) => updateFilter({ source_id, type: search.type })}
+          options={[
+            { value: "", label: "全部事件源" },
+            ...(sourcesQuery.data?.items.map((s) => ({
+              value: s.source.id,
+              label: s.source.name,
+              meta: s.source.kind === "webhook" && s.source.provider === "github" ? "GitHub" : s.source.kind,
+            })) ?? []),
+          ]}
+        />
         <input
           className="ec-input !w-auto min-w-[200px] font-mono-code text-xs"
           placeholder="事件类型精确过滤…"

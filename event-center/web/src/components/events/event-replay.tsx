@@ -11,7 +11,21 @@ import {
   type TargetedReplayState,
 } from "../../lib/github-history.ts";
 import { formatTime } from "../../lib/format.ts";
-import { ProblemAlert, StatusBadge } from "../ui/primitives.tsx";
+import { ProblemAlert, Select, StatusBadge, type SelectOption } from "../ui/primitives.tsx";
+
+export function buildReplaySubscriptionOptions(
+  subscriptions: readonly ReplaySubscriptionLike[],
+): SelectOption<string>[] {
+  return [
+    { value: "", label: "请选择订阅…" },
+    ...subscriptions.map((sub) => ({
+      value: sub.id,
+      label: `订阅 ${sub.id}`,
+      meta: `Consumer ${sub.consumer_id}`,
+      keywords: `${sub.id} ${sub.consumer_id}`,
+    })),
+  ];
+}
 
 export function ReplayConfirmCard({
   title,
@@ -151,20 +165,15 @@ export function EventReplayPanel({
         <label className="text-xs font-bold block mb-1" htmlFor="replay-subscription">
           选择同源启用订阅
         </label>
-        <select
+        <Select
           id="replay-subscription"
-          className="ec-select"
           value={selectedSubscriptionId}
           disabled={Boolean(locked) || Boolean(confirmOpen) || submitting || subscriptions.length === 0}
-          onChange={(e) => onSelectSubscription(e.target.value)}
-        >
-          <option value="">请选择订阅…</option>
-          {subscriptions.map((sub) => (
-            <option key={sub.id} value={sub.id}>
-              订阅 {sub.id} · Consumer {sub.consumer_id}
-            </option>
-          ))}
-        </select>
+          onValueChange={onSelectSubscription}
+          options={buildReplaySubscriptionOptions(subscriptions)}
+          searchable={subscriptions.length > 8}
+          searchPlaceholder="搜索订阅或 Consumer…"
+        />
       </div>
 
       <div className="ec-card-soft p-3 space-y-2">

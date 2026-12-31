@@ -12,6 +12,7 @@ import {
   Modal,
   ProblemAlert,
   SecretRevealModal,
+  Select,
   StatusBadge,
   ToggleSwitch,
   useToast,
@@ -125,27 +126,29 @@ export function SourcesPage() {
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="ec-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="ec-select !w-auto"
-            aria-label="按类型筛选"
+          <Select
+            className="!w-auto min-w-[9rem]"
+            ariaLabel="按类型筛选"
             value={search.kind ?? ""}
-            onChange={(e) => updateFilter({ kind: e.target.value, status: search.status })}
-          >
-            <option value="">全部类型</option>
-            <option value="webhook">webhook</option>
-            <option value="watcher">watcher</option>
-          </select>
-          <select
-            className="ec-select !w-auto"
-            aria-label="按状态筛选"
+            onValueChange={(kind) => updateFilter({ kind, status: search.status })}
+            options={[
+              { value: "", label: "全部类型" },
+              { value: "webhook", label: "webhook" },
+              { value: "watcher", label: "watcher" },
+            ]}
+          />
+          <Select
+            className="!w-auto min-w-[9rem]"
+            ariaLabel="按状态筛选"
             value={search.status ?? ""}
-            onChange={(e) => updateFilter({ kind: search.kind, status: e.target.value })}
-          >
-            <option value="">全部状态</option>
-            <option value="active">active</option>
-            <option value="paused">paused</option>
-            <option value="archived">archived</option>
-          </select>
+            onValueChange={(status) => updateFilter({ kind: search.kind, status })}
+            options={[
+              { value: "", label: "全部状态" },
+              { value: "active", label: "active" },
+              { value: "paused", label: "paused" },
+              { value: "archived", label: "archived" },
+            ]}
+          />
         </div>
         <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -229,28 +232,28 @@ export function SourcesPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-bold block mb-1" htmlFor="src-kind">类型 (kind)</label>
-              <select
+              <Select
                 id="src-kind"
-                className="ec-select"
                 value={kind}
-                onChange={(e) => setKind(e.target.value as "webhook" | "watcher")}
-              >
-                <option value="webhook">webhook</option>
-                <option value="watcher">watcher</option>
-              </select>
+                onValueChange={setKind}
+                options={[
+                  { value: "webhook", label: "webhook" },
+                  { value: "watcher", label: "watcher" },
+                ]}
+              />
             </div>
             <div>
               <label className="text-xs font-bold block mb-1" htmlFor="src-provider">Provider</label>
-              <select
+              <Select
                 id="src-provider"
-                className="ec-select"
                 disabled={kind === "watcher"}
                 value={kind === "watcher" ? "github" : provider}
-                onChange={(e) => setProvider(e.target.value as "github" | "generic")}
-              >
-                <option value="github">github</option>
-                <option value="generic">generic</option>
-              </select>
+                onValueChange={setProvider}
+                options={[
+                  { value: "github", label: "github" },
+                  { value: "generic", label: "generic" },
+                ]}
+              />
             </div>
           </div>
           <div>
@@ -269,15 +272,15 @@ export function SourcesPage() {
           {kind === "webhook" ? (
             <div>
               <label className="text-xs font-bold block mb-1" htmlFor="src-ver">验签方式</label>
-              <select
+              <Select
                 id="src-ver"
-                className="ec-select"
                 value={verificationType}
-                onChange={(e) => setVerificationType(e.target.value as "hmac_sha256" | "bearer")}
-              >
-                <option value="hmac_sha256">hmac_sha256</option>
-                <option value="bearer">bearer</option>
-              </select>
+                onValueChange={setVerificationType}
+                options={[
+                  { value: "hmac_sha256", label: "hmac_sha256" },
+                  { value: "bearer", label: "bearer" },
+                ]}
+              />
             </div>
           ) : (
             <div className="space-y-3">

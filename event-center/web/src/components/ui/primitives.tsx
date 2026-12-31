@@ -15,6 +15,8 @@ import {
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { errorMessage } from "../../lib/api.ts";
 
+export { Select, type SelectOption, type SelectProps } from "./select.tsx";
+
 // ---- Toast ----
 
 type ToastItem = { id: number; message: string; tone: "success" | "error" | "warning" | "info" };

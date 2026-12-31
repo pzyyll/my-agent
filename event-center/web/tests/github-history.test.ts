@@ -33,6 +33,7 @@ import {
   EventDeliveriesPanel,
   EventReplayPanel,
   ReplayConfirmCard,
+  buildReplaySubscriptionOptions,
 } from "../src/components/events/event-replay.tsx";
 
 describe("actual received event history", () => {
@@ -576,10 +577,24 @@ describe("event replay UI", () => {
     expect(html).toContain("手动回放");
     expect(html).toContain("仅 GitHub webhook");
     expect(html).toContain("包括尚无投递记录的订阅");
-    expect(html).toContain('value="sub-1"');
-    expect(html).toContain("订阅 sub-1");
-    expect(html).toContain("Consumer con-1");
-    expect(html).toContain('value="sub-2"');
+    expect(html).toContain('id="replay-subscription"');
+    expect(html).toContain("请选择订阅…");
+    expect(buildReplaySubscriptionOptions([activeSub, secondActiveSub])).toEqual([
+      { value: "", label: "请选择订阅…" },
+      { value: "sub-1", label: "订阅 sub-1", meta: "Consumer con-1", keywords: "sub-1 con-1" },
+      { value: "sub-2", label: "订阅 sub-2", meta: "Consumer con-2", keywords: "sub-2 con-2" },
+    ]);
+    const selectedHtml = renderToStaticMarkup(
+      createElement(EventReplayPanel, {
+        source: githubWebhookSource,
+        event: { id: "evt-1", type: "github.pull_request.opened" },
+        subscriptions: [activeSub, secondActiveSub],
+        selectedSubscriptionId: "sub-1",
+        onSelectSubscription: () => {},
+      }),
+    );
+    expect(selectedHtml).toContain("订阅 sub-1");
+    expect(selectedHtml).toContain("Consumer con-1");
     expect(html).toContain("请先选择一个订阅以检查匹配结果");
     const trigger = buttonTagFor(html, "回放到此订阅");
     expect(trigger).toBeDefined();
@@ -724,7 +739,10 @@ describe("event replay UI", () => {
     expect(panelConfirm).toContain("订阅 sub-1 · Consumer con-1");
     expect(panelConfirm).toContain("重复效果");
     expect(isDisabled(buttonTagFor(panelConfirm, "回放到此订阅"))).toBe(true);
-    expect(panelConfirm).toContain("请选择");
+    const replayTrigger = panelConfirm.match(/<button\b[^>]*id="replay-subscription"[^>]*>/)?.[0];
+    expect(isDisabled(replayTrigger)).toBe(true);
+    expect(panelConfirm).toContain("订阅 sub-1");
+    expect(panelConfirm).toContain("Consumer con-1");
   });
 
   test("success shows the delivery id without claiming downstream card creation; conflict and network error are plain states", () => {
