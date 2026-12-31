@@ -245,7 +245,7 @@ export function EventDetailPage() {
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="flex flex-wrap items-center gap-3">
         <Link to="/events" className="ec-btn ec-btn-sm no-underline">
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -313,6 +313,7 @@ export function EventDetailPage() {
           preview={previewResult}
           previewLoading={previewLoading}
           previewError={previewError}
+          onDismissPreviewError={() => setPreviewError(null)}
           replayState={replayState}
           confirmOpen={targetedConfirmOpen}
           locked={legacySubmitting || (activeConfirm !== null && activeConfirm.kind !== "targeted")}

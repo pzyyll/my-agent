@@ -98,7 +98,7 @@ export function LoginPage() {
           </div>
           <h1 className="text-xl font-extrabold">登录 Event Center</h1>
         </div>
-        <ProblemAlert error={error} />
+        <ProblemAlert error={error} onDismiss={() => setError(null)} />
         <form
           className="space-y-3.5"
           onSubmit={(e) => {

@@ -77,6 +77,7 @@ export function EventReplayPanel({
   preview,
   previewLoading,
   previewError,
+  onDismissPreviewError,
   replayState,
   confirmOpen,
   locked,
@@ -92,6 +93,7 @@ export function EventReplayPanel({
   preview?: SubscriptionPreview | null;
   previewLoading?: boolean;
   previewError?: unknown;
+  onDismissPreviewError?: () => void;
   replayState?: TargetedReplayState;
   confirmOpen?: boolean;
   locked?: boolean;
@@ -175,7 +177,7 @@ export function EventReplayPanel({
         ) : previewLoading ? (
           <p className="text-xs text-[var(--color-muted)]">正在检查匹配结果…</p>
         ) : previewError ? (
-          <ProblemAlert error={previewError} />
+          <ProblemAlert error={previewError} onDismiss={onDismissPreviewError} />
         ) : preview ? (
           match.item ? (
             match.matched ? (

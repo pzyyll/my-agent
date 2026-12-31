@@ -66,7 +66,7 @@ export function DeadLettersPage() {
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className={`ec-alert ${items.length ? "ec-alert-error-soft" : "ec-alert-success-outline"} justify-between items-center flex-wrap gap-3`}>
         <div className="flex items-start gap-2.5 text-xs">
           {items.length ? <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> : <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />}

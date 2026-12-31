@@ -129,7 +129,7 @@ export function SubscriptionsPage() {
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="ec-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <select

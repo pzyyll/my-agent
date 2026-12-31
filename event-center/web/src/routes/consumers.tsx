@@ -32,19 +32,47 @@ export function ConsumersPage() {
   const [keyName, setKeyName] = useState("");
   const [issuedKey, setIssuedKey] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [createError, setCreateError] = useState<unknown>(null);
+  const [keyError, setKeyError] = useState<unknown>(null);
+
+  const openCreate = () => {
+    setError(null);
+    setCreateError(null);
+    setCreateOpen(true);
+  };
+
+  const handleCreateOpenChange = (open: boolean) => {
+    setCreateOpen(open);
+    if (!open) setCreateError(null);
+  };
+
+  const openIssueKey = (consumer: { id: string; name: string }) => {
+    setError(null);
+    setKeyError(null);
+    setKeyFor(consumer);
+    setKeyName(`${consumer.name}-key`);
+  };
+
+  const handleKeyOpenChange = (open: boolean) => {
+    if (!open) {
+      setKeyFor(null);
+      setKeyError(null);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setCreateError(null);
     try {
       unwrap(await createConsumer({ body: { name: name.trim() } }));
       setCreateOpen(false);
+      setCreateError(null);
       setName("");
       await qc.invalidateQueries({ queryKey: ["consumers"] });
       await qc.invalidateQueries({ queryKey: ["overview"] });
       toast.push("已创建 Consumer", "success");
     } catch (err) {
-      setError(err);
+      setCreateError(err);
     }
   };
 
@@ -62,24 +90,25 @@ export function ConsumersPage() {
   const handleIssueKey = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!keyFor) return;
-    setError(null);
+    setKeyError(null);
     try {
       const res = unwrap(await createConsumerKey({ path: { id: keyFor.id }, body: { name: keyName.trim() || "consumer-key" } }));
       setKeyFor(null);
+      setKeyError(null);
       setKeyName("");
       setIssuedKey(res.key);
       await qc.invalidateQueries({ queryKey: ["api-keys"] });
     } catch (err) {
-      setError(err);
+      setKeyError(err);
     }
   };
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[var(--color-muted)]">每个 Consumer 拥有独立的订阅关系、长轮询租约与消费凭据。</p>
-        <button type="button" className="ec-btn ec-btn-primary" onClick={() => setCreateOpen(true)}>
+        <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           创建 Consumer
         </button>
@@ -108,10 +137,7 @@ export function ConsumersPage() {
                 <button
                   type="button"
                   className="ec-btn ec-btn-sm"
-                  onClick={() => {
-                    setKeyFor({ id: c.id, name: c.name });
-                    setKeyName(`${c.name}-key`);
-                  }}
+                  onClick={() => openIssueKey({ id: c.id, name: c.name })}
                 >
                   <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                   签发 Key
@@ -126,14 +152,15 @@ export function ConsumersPage() {
         )}
       </div>
 
-      <Modal open={createOpen} onOpenChange={setCreateOpen} title="创建 Consumer">
+      <Modal open={createOpen} onOpenChange={handleCreateOpenChange} title="创建 Consumer">
         <form className="space-y-4" onSubmit={handleCreate}>
           <div>
             <label className="text-xs font-bold block mb-1" htmlFor="con-name">消费者名称</label>
             <input id="con-name" className="ec-input font-mono-code" required placeholder="pi-roam-home" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
+          <ProblemAlert error={createError} onDismiss={() => setCreateError(null)} />
           <div className="flex justify-end gap-2">
-            <button type="button" className="ec-btn" onClick={() => setCreateOpen(false)}>取消</button>
+            <button type="button" className="ec-btn" onClick={() => handleCreateOpenChange(false)}>取消</button>
             <button type="submit" className="ec-btn ec-btn-primary">创建</button>
           </div>
         </form>
@@ -141,7 +168,7 @@ export function ConsumersPage() {
 
       <Modal
         open={keyFor !== null}
-        onOpenChange={(open) => { if (!open) setKeyFor(null); }}
+        onOpenChange={handleKeyOpenChange}
         title={`为 ${keyFor?.name ?? ""} 签发消费凭据`}
       >
         <form className="space-y-4" onSubmit={handleIssueKey}>
@@ -149,8 +176,9 @@ export function ConsumersPage() {
             <label className="text-xs font-bold block mb-1" htmlFor="con-key-name">Key 名称</label>
             <input id="con-key-name" className="ec-input" required value={keyName} onChange={(e) => setKeyName(e.target.value)} />
           </div>
+          <ProblemAlert error={keyError} onDismiss={() => setKeyError(null)} />
           <div className="flex justify-end gap-2">
-            <button type="button" className="ec-btn" onClick={() => setKeyFor(null)}>取消</button>
+            <button type="button" className="ec-btn" onClick={() => handleKeyOpenChange(false)}>取消</button>
             <button type="submit" className="ec-btn ec-btn-primary">签发</button>
           </div>
         </form>

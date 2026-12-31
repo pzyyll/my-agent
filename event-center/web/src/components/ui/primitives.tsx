@@ -12,7 +12,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { errorMessage } from "../../lib/api.ts";
 
 // ---- Toast ----
@@ -124,12 +124,33 @@ export function ToggleSwitch({
 
 // ---- Problem Alert ----
 
-export function ProblemAlert({ error, className = "" }: { error: unknown; className?: string }) {
-  if (!error) return null;
+export function ProblemAlert({
+  error,
+  className = "",
+  onDismiss,
+}: {
+  error: unknown;
+  className?: string;
+  onDismiss?: () => void;
+}) {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => setHidden(false), [error]);
+  if (!error || hidden) return null;
   return (
     <div className={`ec-alert ec-alert-error-soft ${className}`} role="alert">
       <XCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-      <span className="text-xs leading-relaxed break-words">{errorMessage(error)}</span>
+      <span className="text-xs leading-relaxed break-words flex-1 min-w-0">{errorMessage(error)}</span>
+      <button
+        type="button"
+        className="ec-btn ec-btn-ghost ec-btn-sm !min-h-0 !h-6 !w-6 !p-0 shrink-0"
+        aria-label="关闭错误提示"
+        onClick={() => {
+          setHidden(true);
+          onDismiss?.();
+        }}
+      >
+        <X className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }

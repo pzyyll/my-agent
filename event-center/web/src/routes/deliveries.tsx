@@ -58,7 +58,7 @@ export function DeliveriesPage() {
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="ec-card p-4 flex flex-wrap items-center gap-2">
         <select
           className="ec-select !w-auto"

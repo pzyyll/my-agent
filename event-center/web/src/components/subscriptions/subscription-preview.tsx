@@ -9,10 +9,12 @@ export function SubscriptionPreviewPanel({
   result,
   loading,
   error,
+  onDismissError,
 }: {
   result?: SubscriptionPreview | null;
   loading?: boolean;
   error?: unknown;
+  onDismissError?: () => void;
 }) {
   return (
     <section aria-label="订阅预览" className="ec-card p-3 space-y-2">
@@ -29,7 +31,7 @@ export function SubscriptionPreviewPanel({
         <li>模拟命中：只是筛选规则的计算结果，不代表已创建投递或消费方已处理。</li>
         <li>上游 Hook 注册类别：未知（预览接口不提供 GitHub Hook 实际订阅的类别，样本外的事件可能未被接收）。</li>
       </ul>
-      {error ? <ProblemAlert error={error} /> : null}
+      {error ? <ProblemAlert error={error} onDismiss={onDismissError} /> : null}
       {result && (
         <div className="space-y-2">
           <div className="text-xs font-bold">模拟匹配结果（非投递状态）</div>

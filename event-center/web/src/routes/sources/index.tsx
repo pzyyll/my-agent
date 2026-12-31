@@ -48,7 +48,19 @@ export function SourcesPage() {
   const [intervalSec, setIntervalSec] = useState(900);
   const [includePre, setIncludePre] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [createError, setCreateError] = useState<unknown>(null);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+
+  const openCreate = () => {
+    setError(null);
+    setCreateError(null);
+    setCreateOpen(true);
+  };
+
+  const handleCreateOpenChange = (open: boolean) => {
+    setCreateOpen(open);
+    if (!open) setCreateError(null);
+  };
 
   const updateFilter = (next: { kind?: string; status?: string }) => {
     void navigate({
@@ -75,7 +87,7 @@ export function SourcesPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setCreateError(null);
     const config: SourceConfig =
       kind === "webhook"
         ? { verification_type: verificationType }
@@ -93,6 +105,7 @@ export function SourcesPage() {
         }),
       );
       setCreateOpen(false);
+      setCreateError(null);
       setName("");
       setExternalId("");
       await qc.invalidateQueries({ queryKey: ["sources"] });
@@ -103,13 +116,13 @@ export function SourcesPage() {
         toast.push(`已创建事件源 ${res.source.name}`, "success");
       }
     } catch (err) {
-      setError(err);
+      setCreateError(err);
     }
   };
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="ec-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -134,7 +147,7 @@ export function SourcesPage() {
             <option value="archived">archived</option>
           </select>
         </div>
-        <button type="button" className="ec-btn ec-btn-primary" onClick={() => setCreateOpen(true)}>
+        <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           新建事件源
         </button>
@@ -207,7 +220,7 @@ export function SourcesPage() {
         </div>
       </div>
 
-      <Modal open={createOpen} onOpenChange={setCreateOpen} title="新建事件源">
+      <Modal open={createOpen} onOpenChange={handleCreateOpenChange} title="新建事件源">
         <form className="space-y-3.5" onSubmit={handleCreate}>
           <div>
             <label className="text-xs font-bold block mb-1" htmlFor="src-name">显示名称</label>
@@ -286,8 +299,9 @@ export function SourcesPage() {
               </div>
             </div>
           )}
+          <ProblemAlert error={createError} onDismiss={() => setCreateError(null)} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="ec-btn" onClick={() => setCreateOpen(false)}>取消</button>
+            <button type="button" className="ec-btn" onClick={() => handleCreateOpenChange(false)}>取消</button>
             <button type="submit" className="ec-btn ec-btn-primary">创建</button>
           </div>
         </form>

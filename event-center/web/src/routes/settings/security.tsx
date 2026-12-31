@@ -44,6 +44,7 @@ export function SecuritySettingsPage() {
   });
 
   const [error, setError] = useState<unknown>(null);
+  const [modalError, setModalError] = useState<unknown>(null);
   const [reveal, setReveal] = useState<{ title: string; secret: string; warning: string; label: string } | null>(null);
 
   // Password modal
@@ -65,12 +66,44 @@ export function SecuritySettingsPage() {
   const [pkName, setPkName] = useState("");
   const [pkBusy, setPkBusy] = useState(false);
 
+  const openModal = () => {
+    setError(null);
+    setModalError(null);
+  };
+
+  const openStepUp = (mode: "disable_totp" | "regen_codes") => {
+    openModal();
+    setStepUpMode(mode);
+  };
+
+  const closeStepUp = () => {
+    setStepUpMode(null);
+    setStepUpPw("");
+    setModalError(null);
+  };
+
+  const handleTotpOpenChange = (open: boolean) => {
+    setTotpOpen(open);
+    if (!open) setModalError(null);
+  };
+
+  const handlePwOpenChange = (open: boolean) => {
+    setPwOpen(open);
+    if (!open) setModalError(null);
+  };
+
+  const handlePkOpenChange = (open: boolean) => {
+    setPkOpen(open);
+    if (!open) setModalError(null);
+  };
+
   const handleStartTotp = async () => {
     setError(null);
     try {
       const data = unwrap(await beginTotpEnrollment());
       setTotpData(data);
       setTotpCode("");
+      setModalError(null);
       setTotpOpen(true);
     } catch (err) {
       setError(err);
@@ -79,10 +112,11 @@ export function SecuritySettingsPage() {
 
   const handleConfirmTotp = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setModalError(null);
     try {
       const res = unwrap(await confirmTotpEnrollment({ body: { code: totpCode.trim() } }));
       setTotpOpen(false);
+      setModalError(null);
       setTotpData(null);
       setTotpCode("");
       await refresh();
@@ -93,13 +127,13 @@ export function SecuritySettingsPage() {
         label: "一次性恢复码",
       });
     } catch (err) {
-      setError(err);
+      setModalError(err);
     }
   };
 
   const handleStepUpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setModalError(null);
     try {
       if (stepUpMode === "disable_totp") {
         unwrap(await disableTotpMfa({ body: { current_password: stepUpPw } }));
@@ -115,30 +149,32 @@ export function SecuritySettingsPage() {
       }
       setStepUpMode(null);
       setStepUpPw("");
+      setModalError(null);
       await refresh();
     } catch (err) {
-      setError(err);
+      setModalError(err);
     }
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setModalError(null);
     try {
       unwrap(await changeAdminPassword({ body: { current_password: curPw, new_password: newPw } }));
       setPwOpen(false);
+      setModalError(null);
       setCurPw("");
       setNewPw("");
       toast.push("密码已更新，其他设备会话已退出", "success");
       await qc.invalidateQueries({ queryKey: ["auth", "sessions"] });
     } catch (err) {
-      setError(err);
+      setModalError(err);
     }
   };
 
   const handleRegisterPasskey = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setModalError(null);
     setPkBusy(true);
     try {
       const begin = unwrap(await beginPasskeyRegistration({ body: { name: pkName.trim() || "Passkey" } }));
@@ -156,12 +192,13 @@ export function SecuritySettingsPage() {
         }),
       );
       setPkOpen(false);
+      setModalError(null);
       setPkName("");
       toast.push("Passkey 已添加", "success");
       await qc.invalidateQueries({ queryKey: ["auth", "passkeys"] });
       await refresh();
     } catch (err) {
-      setError(err);
+      setModalError(err);
     } finally {
       setPkBusy(false);
     }
@@ -201,7 +238,7 @@ export function SecuritySettingsPage() {
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
 
       <div className="ec-card p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -225,7 +262,7 @@ export function SecuritySettingsPage() {
             </div>
           </div>
         </div>
-        <button type="button" className="ec-btn ec-btn-sm" onClick={() => setPwOpen(true)}>
+        <button type="button" className="ec-btn ec-btn-sm" onClick={() => { openModal(); setPwOpen(true); }}>
           <Lock className="w-3.5 h-3.5" aria-hidden="true" />
           修改密码
         </button>
@@ -260,10 +297,10 @@ export function SecuritySettingsPage() {
           <div className="flex flex-wrap gap-2 mt-auto">
             {user?.totp_enabled ? (
               <>
-                <button type="button" className="ec-btn ec-btn-sm" onClick={() => setStepUpMode("regen_codes")}>
+                <button type="button" className="ec-btn ec-btn-sm" onClick={() => openStepUp("regen_codes")}>
                   重置恢复码
                 </button>
-                <button type="button" className="ec-btn ec-btn-sm ec-btn-error" onClick={() => setStepUpMode("disable_totp")}>
+                <button type="button" className="ec-btn ec-btn-sm ec-btn-error" onClick={() => openStepUp("disable_totp")}>
                   解绑 Authenticator
                 </button>
               </>
@@ -287,7 +324,7 @@ export function SecuritySettingsPage() {
                 既可用于密码登录后的 2FA 验证，也可在登录页一键免密直登
               </p>
             </div>
-            <button type="button" className="ec-btn ec-btn-primary ec-btn-sm" onClick={() => setPkOpen(true)}>
+            <button type="button" className="ec-btn ec-btn-primary ec-btn-sm" onClick={() => { openModal(); setPkOpen(true); }}>
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               添加 Passkey
             </button>
@@ -348,7 +385,7 @@ export function SecuritySettingsPage() {
         </div>
       </div>
 
-      <Modal open={pwOpen} onOpenChange={setPwOpen} title="修改管理员密码">
+      <Modal open={pwOpen} onOpenChange={handlePwOpenChange} title="修改管理员密码">
         <form className="space-y-3" onSubmit={handleChangePassword}>
           <div>
             <label className="text-xs font-bold block mb-1" htmlFor="sec-cur-pw">当前密码</label>
@@ -358,14 +395,15 @@ export function SecuritySettingsPage() {
             <label className="text-xs font-bold block mb-1" htmlFor="sec-new-pw">新密码（至少 12 位）</label>
             <input id="sec-new-pw" className="ec-input" type="password" required minLength={12} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
           </div>
+          <ProblemAlert error={modalError} onDismiss={() => setModalError(null)} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="ec-btn" onClick={() => setPwOpen(false)}>取消</button>
+            <button type="button" className="ec-btn" onClick={() => handlePwOpenChange(false)}>取消</button>
             <button type="submit" className="ec-btn ec-btn-primary">保存新密码</button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={totpOpen} onOpenChange={setTotpOpen} title="绑定 Authenticator (TOTP)">
+      <Modal open={totpOpen} onOpenChange={handleTotpOpenChange} title="绑定 Authenticator (TOTP)">
         {totpData && (
           <form className="space-y-4" onSubmit={handleConfirmTotp}>
             <div className="flex flex-col items-center gap-3 p-4 ec-card-soft">
@@ -387,8 +425,9 @@ export function SecuritySettingsPage() {
                 onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ""))}
               />
             </div>
+            <ProblemAlert error={modalError} onDismiss={() => setModalError(null)} />
             <div className="flex justify-end gap-2">
-              <button type="button" className="ec-btn" onClick={() => setTotpOpen(false)}>取消</button>
+              <button type="button" className="ec-btn" onClick={() => handleTotpOpenChange(false)}>取消</button>
               <button type="submit" className="ec-btn ec-btn-primary" disabled={totpCode.length !== 6}>确认绑定</button>
             </div>
           </form>
@@ -398,10 +437,7 @@ export function SecuritySettingsPage() {
       <Modal
         open={stepUpMode !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setStepUpMode(null);
-            setStepUpPw("");
-          }
+          if (!open) closeStepUp();
         }}
         title={stepUpMode === "disable_totp" ? "解绑 Authenticator（需验证密码）" : "重置恢复码（需验证密码）"}
       >
@@ -410,8 +446,9 @@ export function SecuritySettingsPage() {
             <label className="text-xs font-bold block mb-1" htmlFor="stepup-pw">当前管理员密码</label>
             <input id="stepup-pw" className="ec-input" type="password" required value={stepUpPw} onChange={(e) => setStepUpPw(e.target.value)} />
           </div>
+          <ProblemAlert error={modalError} onDismiss={() => setModalError(null)} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="ec-btn" onClick={() => setStepUpMode(null)}>取消</button>
+            <button type="button" className="ec-btn" onClick={closeStepUp}>取消</button>
             <button type="submit" className={`ec-btn ${stepUpMode === "disable_totp" ? "ec-btn-error" : "ec-btn-primary"}`}>
               确认
             </button>
@@ -419,15 +456,16 @@ export function SecuritySettingsPage() {
         </form>
       </Modal>
 
-      <Modal open={pkOpen} onOpenChange={setPkOpen} title="添加 Passkey (WebAuthn)">
+      <Modal open={pkOpen} onOpenChange={handlePkOpenChange} title="添加 Passkey (WebAuthn)">
         <form className="space-y-3" onSubmit={handleRegisterPasskey}>
           <div>
             <label className="text-xs font-bold block mb-1" htmlFor="pk-name">设备名称</label>
             <input id="pk-name" className="ec-input" placeholder="例如：MacBook Pro Touch ID" required value={pkName} onChange={(e) => setPkName(e.target.value)} />
           </div>
           <p className="text-xs text-[var(--color-muted)]">提交后将唤起浏览器 WebAuthn 注册流程。</p>
+          <ProblemAlert error={modalError} onDismiss={() => setModalError(null)} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="ec-btn" onClick={() => setPkOpen(false)}>取消</button>
+            <button type="button" className="ec-btn" onClick={() => handlePkOpenChange(false)}>取消</button>
             <button type="submit" className="ec-btn ec-btn-accent" disabled={pkBusy}>
               <Fingerprint className="w-4 h-4" aria-hidden="true" />
               {pkBusy ? "等待设备确认…" : "开始注册"}

@@ -312,7 +312,12 @@ export function SubscriptionForm({
                 {previewLoading ? "正在预览…" : "预览匹配"}
               </button>
               {(previewLoading || previewResult !== null || previewError !== null) && (
-                <SubscriptionPreviewPanel result={previewResult} loading={previewLoading} error={previewError} />
+                <SubscriptionPreviewPanel
+                  result={previewResult}
+                  loading={previewLoading}
+                  error={previewError}
+                  onDismissError={() => setPreviewError(null)}
+                />
               )}
             </div>
           )}
@@ -346,7 +351,7 @@ export function SubscriptionForm({
         />
       </div>
 
-      <ProblemAlert error={formError} />
+      <ProblemAlert error={formError} onDismiss={() => setFormError(null)} />
 
       <div className="flex justify-end gap-2 pt-2">
         <button type="button" className="ec-btn" onClick={onCancel}>

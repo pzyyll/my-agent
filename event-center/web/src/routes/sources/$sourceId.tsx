@@ -148,7 +148,7 @@ export function SourceDetailPage() {
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <Link to="/sources" className="ec-btn ec-btn-sm no-underline">

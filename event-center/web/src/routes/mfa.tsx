@@ -109,7 +109,7 @@ export function MfaPage() {
             当前临时会话无业务 API 权限，验证通过后将自动轮换为正式 Session Cookie。
           </p>
         </div>
-        <ProblemAlert error={error} />
+        <ProblemAlert error={error} onDismiss={() => setError(null)} />
         <Tabs.Root defaultValue={defaultTab}>
           <Tabs.List className="ec-tablist mb-4" aria-label="2FA 验证方式">
             {methods.includes("totp") && (

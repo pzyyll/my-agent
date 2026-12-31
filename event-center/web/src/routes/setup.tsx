@@ -97,7 +97,7 @@ export function SetupPage() {
             创建完成后，<code className="font-mono-code">/setup</code> 将永久关闭（再次调用返回 409）。
           </p>
         </div>
-        <ProblemAlert error={submitError} />
+        <ProblemAlert error={submitError} onDismiss={() => setSubmitError(null)} />
         <form
           className="space-y-3.5"
           onSubmit={(e) => {

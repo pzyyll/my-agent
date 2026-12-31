@@ -42,22 +42,35 @@ export function ApiKeysPage() {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [createError, setCreateError] = useState<unknown>(null);
 
   const toggleScope = (sc: string) => {
     setScopes((prev) => (prev.includes(sc) ? prev.filter((x) => x !== sc) : [...prev, sc]));
   };
 
+  const openCreate = () => {
+    setError(null);
+    setCreateError(null);
+    setCreateOpen(true);
+  };
+
+  const handleCreateOpenChange = (open: boolean) => {
+    setCreateOpen(open);
+    if (!open) setCreateError(null);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setCreateError(null);
     try {
       const res = unwrap(await createApiKey({ body: { name: name.trim(), scopes } }));
       setCreateOpen(false);
+      setCreateError(null);
       setName("");
       setCreatedKey(res.key);
       await qc.invalidateQueries({ queryKey: ["api-keys"] });
     } catch (err) {
-      setError(err);
+      setCreateError(err);
     }
   };
 
@@ -74,12 +87,12 @@ export function ApiKeysPage() {
 
   return (
     <div className="space-y-4">
-      <ProblemAlert error={error} />
+      <ProblemAlert error={error} onDismiss={() => setError(null)} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[var(--color-muted)]">
           API Key 明文仅在创建时返回一次；列表接口永远不返回明文或 <code className="font-mono-code">key_hash</code>。
         </p>
-        <button type="button" className="ec-btn ec-btn-primary" onClick={() => setCreateOpen(true)}>
+        <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
           <Plus className="w-4 h-4" aria-hidden="true" />
           创建 API Key
         </button>
@@ -147,7 +160,7 @@ export function ApiKeysPage() {
         </div>
       </div>
 
-      <Modal open={createOpen} onOpenChange={setCreateOpen} title="创建管理 / Agent API Key" wide>
+      <Modal open={createOpen} onOpenChange={handleCreateOpenChange} title="创建管理 / Agent API Key" wide>
         <form className="space-y-3.5" onSubmit={handleCreate}>
           <div>
             <label className="text-xs font-bold block mb-1" htmlFor="key-name">名称</label>
@@ -164,8 +177,9 @@ export function ApiKeysPage() {
               ))}
             </div>
           </div>
+          <ProblemAlert error={createError} onDismiss={() => setCreateError(null)} />
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" className="ec-btn" onClick={() => setCreateOpen(false)}>取消</button>
+            <button type="button" className="ec-btn" onClick={() => handleCreateOpenChange(false)}>取消</button>
             <button type="submit" className="ec-btn ec-btn-primary" disabled={scopes.length === 0}>签发 API Key</button>
           </div>
         </form>
