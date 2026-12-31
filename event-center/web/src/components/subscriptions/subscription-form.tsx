@@ -13,6 +13,7 @@ import {
   draftFromSubscriptionConditions,
   draftFromSubscriptionRules,
   hasSubscriptionRules,
+  newRuleDraft,
   serializeConditions,
   serializeGenericRules,
   type ConditionDraft,
@@ -25,7 +26,7 @@ import {
 } from "../../lib/github-event-selection.ts";
 import { ProblemAlert, Select } from "../ui/primitives.tsx";
 import { ConditionEditor } from "./condition-editor.tsx";
-import { GenericRuleGroupsEditor } from "./generic-rule-groups-editor.tsx";
+import { GenericRulesEditor } from "./generic-rules-editor.tsx";
 import { GitHubFilterEditor } from "./github-filter-editor.tsx";
 import { SubscriptionPreviewPanel } from "./subscription-preview.tsx";
 
@@ -167,9 +168,11 @@ export function SubscriptionForm({
       : [],
   );
   const [genericRules, setGenericRules] = useState<GitHubRuleDraft[] | null>(() =>
-    editing && hasSubscriptionRules(subscription.filter)
-      ? draftFromSubscriptionRules(subscription.filter)
-      : null,
+    editing
+      ? hasSubscriptionRules(subscription.filter)
+        ? draftFromSubscriptionRules(subscription.filter)
+        : null
+      : [newRuleDraft()],
   );
   const [formError, setFormError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -257,7 +260,7 @@ export function SubscriptionForm({
   const genericRulesMode = genericRules !== null;
   const genericSingleTypes = splitCSV(genericTypesRaw);
   const genericCollapse = genericRulesMode && genericRules ? collapseRulesToSingleDraft(genericRules) : null;
-  const canSwitchGenericToGrouped = !genericRulesMode && genericSingleTypes.length > 0;
+  const canSwitchGenericToRules = !genericRulesMode && genericSingleTypes.length > 0;
 
   const handleGenericTypesRawChange = (next: string) => {
     setGenericTypesRaw(next);
@@ -271,7 +274,7 @@ export function SubscriptionForm({
     resetPreview();
   };
 
-  const handleSwitchGenericToGrouped = () => {
+  const handleSwitchGenericToRules = () => {
     if (genericRulesMode || genericSingleTypes.length === 0) return;
     const converted = convertDraftToRules({ mode: "selected", types: genericSingleTypes }, conditions);
     if (!converted.ok || converted.draft.mode !== "rules") return;
@@ -479,18 +482,18 @@ export function SubscriptionForm({
                 <input
                   type="radio"
                   name="generic-rule-mode"
-                  id="generic-rule-mode-grouped"
+                  id="generic-rule-mode-rules"
                   className="ec-radio"
-                  value="grouped"
+                  value="rules"
                   checked={genericRulesMode}
-                  disabled={!genericRulesMode && !canSwitchGenericToGrouped}
-                  onChange={handleSwitchGenericToGrouped}
+                  disabled={!genericRulesMode && !canSwitchGenericToRules}
+                  onChange={handleSwitchGenericToRules}
                 />
-                <span>分组规则（组间 OR，组内条件 AND）</span>
+                <span>事件规则（每条一个事件类型，可加条件）</span>
               </label>
-              {!genericRulesMode && !canSwitchGenericToGrouped && (
+              {!genericRulesMode && !canSwitchGenericToRules && (
                 <p role="note" data-testid="generic-rules-from-all-blocked" className="text-xs m-0 basis-full text-[var(--color-muted)]">
-                  空类型匹配全部事件，不能直接切换为分组规则；请先填写至少一个事件类型。
+                  空类型匹配全部事件，不能直接切换为事件规则；请先填写至少一个事件类型。
                 </p>
               )}
               {genericRulesMode && genericCollapse && !genericCollapse.ok && (
@@ -505,7 +508,7 @@ export function SubscriptionForm({
               )}
             </fieldset>
             {genericRulesMode && genericRules ? (
-              <GenericRuleGroupsEditor rules={genericRules} onChange={handleGenericRulesChange} />
+              <GenericRulesEditor rules={genericRules} onChange={handleGenericRulesChange} />
             ) : (
               <div>
                 <label className="text-xs font-bold block mb-1.5" htmlFor="sub-types">
@@ -572,7 +575,7 @@ export function SubscriptionForm({
               className="text-xs font-semibold text-[var(--color-muted)] tabular-nums"
             >
               {githubDraft.mode === "rules"
-                ? `将保存 ${githubDraft.rules.length} 组分组规则`
+                ? `将保存 ${githubDraft.rules.length} 条事件规则`
                 : githubDraft.mode === "all"
                   ? `将保存：全部事件${githubDraft.types[0] === "*" ? "（*）" : "（types: []）"}`
                   : `将保存 ${githubDraft.types.length} 条规则`}

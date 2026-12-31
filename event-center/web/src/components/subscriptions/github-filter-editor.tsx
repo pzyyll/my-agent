@@ -2,20 +2,21 @@ import { Search } from "lucide-react";
 import { useState } from "react";
 import {
   addCustomTypes,
-  addRuleGroup,
+  addRule,
   collapseRulesToSingleDraft,
   convertDraftToRules,
   GITHUB_EVENT_CATALOG,
   groupWildcardToken,
   isLegacyScope,
   legacyAllowedTypes,
-  MAX_RULE_GROUPS,
-  removeRuleGroup,
+  MAX_RULES,
+  parseSingleRuleType,
+  removeRule,
   setSelectionMode,
   splitLegacyTokens,
   unknownTokens,
   updateRuleConditions,
-  updateRuleTypes,
+  updateRuleType,
   type ConditionDraft,
   type GitHubCatalogGroup,
   type GitHubFilterDraft,
@@ -64,6 +65,7 @@ type GitHubTypePickerProps = {
   idPrefix?: string;
   labelPrefix?: string;
   disabled?: boolean;
+  singleSelection?: boolean;
 };
 
 function GitHubTypePicker({
@@ -74,6 +76,7 @@ function GitHubTypePicker({
   idPrefix = "gh",
   labelPrefix = "",
   disabled = false,
+  singleSelection = false,
 }: GitHubTypePickerProps) {
   const [activeCategory, setActiveCategory] = useState<string>(() => initialActiveCategory(types));
   const [searchQuery, setSearchQuery] = useState("");
@@ -89,12 +92,31 @@ function GitHubTypePicker({
   const customTypesInputId = idPrefix === "gh" ? "github-custom-types" : `${idPrefix}-custom-types`;
   const customTypesHelpId = `${customTypesInputId}-hint`;
 
+  const choiceInputType = singleSelection ? "radio" : "checkbox";
+  const choiceInputName = singleSelection ? `${idPrefix}-type` : `${idPrefix}-types`;
+
   const toggleToken = (token: string) => {
+    if (singleSelection) {
+      if (types.length === 1 && types[0] === token) return;
+      onChange([token]);
+      return;
+    }
     if (types.includes(token)) onChange(types.filter((t) => t !== token));
     else onChange([...types, token]);
   };
 
   const handleAddCustom = () => {
+    if (singleSelection) {
+      const parsed = parseSingleRuleType(customInput);
+      if (!parsed.ok) {
+        setCustomError(parsed.error);
+        return;
+      }
+      setCustomError(null);
+      setCustomInput("");
+      onChange([parsed.type]);
+      return;
+    }
     const result = addCustomTypes({ mode: "selected", types: [...types] }, customInput);
     if (!result.ok) {
       setCustomError(result.error);
@@ -102,7 +124,7 @@ function GitHubTypePicker({
     }
     setCustomError(null);
     setCustomInput("");
-    onChange(result.draft.types);
+    onChange(result.draft.mode === "selected" ? result.draft.types : [...types]);
   };
 
   const trimmedSearch = searchQuery.trim().toLowerCase();
@@ -123,14 +145,16 @@ function GitHubTypePicker({
     return (
       <div className="p-4 space-y-3">
         <div>
-          <div className="text-xs font-bold mb-1.5">旧作用域允许的精确类型（可多选）</div>
+          <div className="text-xs font-bold mb-1.5">
+            {singleSelection ? "旧作用域允许的精确类型（单选）" : "旧作用域允许的精确类型（可多选）"}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             {legacyAllowedTypes(scopeMode).map((token) => (
               <label key={token} className="inline-flex items-center gap-2 text-xs cursor-pointer">
                 <input
-                  type="checkbox"
-                  className="ec-check shrink-0"
-                  name={`${idPrefix}-types`}
+                  type={choiceInputType}
+                  className={singleSelection ? "ec-radio shrink-0" : "ec-check shrink-0"}
+                  name={choiceInputName}
                   value={token}
                   checked={types.includes(token)}
                   onChange={() => toggleToken(token)}
@@ -288,9 +312,9 @@ function GitHubTypePicker({
                   {group.wildcard ? (
                     <label className="inline-flex items-center gap-1.5 cursor-pointer shrink-0">
                       <input
-                        type="checkbox"
-                        className="ec-check shrink-0"
-                        name={`${idPrefix}-types`}
+                        type={choiceInputType}
+                        className={singleSelection ? "ec-radio shrink-0" : "ec-check shrink-0"}
+                        name={choiceInputName}
                         value={wildcard}
                         checked={groupChecked}
                         disabled={isAllMode}
@@ -301,9 +325,9 @@ function GitHubTypePicker({
                   ) : (
                     <label className="inline-flex items-center gap-1.5 cursor-pointer shrink-0">
                       <input
-                        type="checkbox"
-                        className="ec-check shrink-0"
-                        name={`${idPrefix}-types`}
+                        type={choiceInputType}
+                        className={singleSelection ? "ec-radio shrink-0" : "ec-check shrink-0"}
+                        name={choiceInputName}
                         value={exactEvent}
                         checked={types.includes(exactEvent)}
                         disabled={isAllMode}
@@ -317,24 +341,24 @@ function GitHubTypePicker({
                 <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2 content-start max-h-[216px]">
                   {group.actions.length === 0 ? (
                     <div className="col-span-full py-4 text-xs text-[var(--color-muted)]">
-                      此事件类型无子动作（action），勾选右上角即可订阅 {exactEvent}。
+                      此事件类型无子动作（action），选择右上角即可订阅 {exactEvent}。
                     </div>
                   ) : (
                     group.actions.map((action) => {
                       const token = `github.${group.event}.${action}`;
-                      const checked = groupChecked || types.includes(token);
+                      const checked = singleSelection ? types.includes(token) : groupChecked || types.includes(token);
                       return (
                         <label
                           key={token}
                           className="inline-flex items-center gap-2 cursor-pointer select-none min-w-0"
                         >
                           <input
-                            type="checkbox"
-                            className="ec-check shrink-0"
-                            name={`${idPrefix}-types`}
+                            type={choiceInputType}
+                            className={singleSelection ? "ec-radio shrink-0" : "ec-check shrink-0"}
+                            name={choiceInputName}
                             value={token}
                             checked={checked}
-                            disabled={isAllMode || groupChecked}
+                            disabled={isAllMode || (!singleSelection && groupChecked)}
                             onChange={() => toggleToken(token)}
                           />
                           <span className="font-mono-code text-xs truncate" title={action}>
@@ -356,10 +380,16 @@ function GitHubTypePicker({
         <div className="px-4 py-3 border-t border-[var(--color-border)] bg-[var(--color-base-200)]/40 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-bold" htmlFor={customTypesInputId}>
-              自定义事件类型（精确类型或 github.&lt;event&gt;.*，逗号分隔）
+              {singleSelection
+                ? "自定义事件类型（精确类型、* 或 github.\u003cevent\u003e.*；每条规则一个）"
+                : "自定义事件类型（精确类型或 github.\u003cevent\u003e.*，逗号分隔）"}
             </label>
             <span id={customTypesHelpId} className="text-xs text-[var(--color-muted)]">
-              {labelPrefix ? "空选择时需选择类型；空组不会被保存" : "空选择时需选择类型或切换为全部事件"}
+              {singleSelection
+                ? "选择新事件类型会替换本条规则当前类型"
+                : labelPrefix
+                  ? "空选择时需选择类型；空规则不会被保存"
+                  : "空选择时需选择类型或切换为全部事件"}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -437,12 +467,12 @@ export function GitHubFilterEditor({
   const collapse = rulesMode ? collapseRulesToSingleDraft(draft.rules) : null;
 
   const countText = rulesMode
-    ? `已选 ${draft.rules.length} 组分组规则`
+    ? `已选 ${draft.rules.length} 条事件规则`
     : isAllMode
       ? "全部事件模式"
       : `已选 ${draft.types.length} 条规则`;
 
-  const handleSwitchToGrouped = () => {
+  const handleSwitchToRules = () => {
     if (draft.mode !== "selected" || draft.types.length === 0) return;
     const converted = convertDraftToRules(draft, conditions);
     if (!converted.ok) return;
@@ -537,14 +567,14 @@ export function GitHubFilterEditor({
           <input
             type="radio"
             name="github-rule-mode"
-            id="github-rule-mode-grouped"
+            id="github-rule-mode-rules"
             className="ec-radio"
-            value="grouped"
+            value="rules"
             checked={rulesMode}
             disabled={!rulesMode && !canConvertToRules}
-            onChange={handleSwitchToGrouped}
+            onChange={handleSwitchToRules}
           />
-          <span>分组规则（组间 OR，组内条件 AND）</span>
+          <span>事件规则（每条一个事件类型，可加条件）</span>
         </label>
         {rulesMode && collapse && !collapse.ok && (
           <p
@@ -563,8 +593,8 @@ export function GitHubFilterEditor({
             className="text-xs m-0 basis-full text-[var(--color-muted)]"
           >
             {isAllMode
-              ? "全部事件不能直接切换为分组规则；请先显式选择事件类型，避免把全部事件误当成某一组而放宽或收窄匹配。"
-              : "空选择不能直接切换为分组规则；请先选择至少一个事件类型，空选择不会被保存为全量匹配。"}
+              ? "全部事件不能直接转换为事件规则；请先显式选择事件类型，避免把全部事件误当成某一条规则而放宽或收窄匹配。"
+              : "空选择不能直接转换为事件规则；请先选择至少一个事件类型，空选择不会被保存为全量匹配。"}
           </p>
         )}
       </fieldset>
@@ -574,94 +604,101 @@ export function GitHubFilterEditor({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs space-y-1">
               <p className="m-0">
-                组间任一命中即可（OR）；组内所选事件类型任一命中（OR）；组内条件必须全部满足（AND）。组内条件替代旧版全局条件，只作用于本组类型；排除作者对所有组生效。
+                每条规则选择一个事件类型，可添加可选条件；多条规则任一命中即可（OR）；同一条规则内所有条件必须全部满足（AND）；排除作者对所有规则生效。
               </p>
               <p className="m-0 text-[var(--color-muted)]">
-                每组至少 1 个类型、最多 {MAX_RULE_GROUPS} 组；缺失类型的组不会被静默忽略，也不会保存为全量匹配。
+                每条规则 1 个事件类型、最多 {MAX_RULES} 条规则；未选择事件类型的规则不会被静默忽略，也不会保存为全量匹配。
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <span
                 className="ec-badge ec-badge-soft font-mono-code !bg-[var(--color-base-100)] tabular-nums"
-                data-testid="rule-group-count"
+                data-testid="rule-count"
               >
-                {draft.rules.length}/{MAX_RULE_GROUPS} 组
+                {draft.rules.length}/{MAX_RULES} 条
               </span>
               <button
                 type="button"
                 className="ec-btn ec-btn-sm"
-                data-testid="add-rule-group"
-                disabled={draft.rules.length >= MAX_RULE_GROUPS}
-                onClick={() => onChange({ ...draft, rules: addRuleGroup(draft.rules) })}
+                data-testid="add-rule"
+                disabled={draft.rules.length >= MAX_RULES}
+                onClick={() => onChange({ ...draft, rules: addRule(draft.rules) })}
               >
-                添加分组
+                添加规则
               </button>
             </div>
           </div>
 
           {draft.rules.length === 0 && (
             <p role="alert" className="text-xs m-0" style={{ color: "light-dark(var(--color-error-content), var(--color-error))" }}>
-              分组规则至少需要 1 组；不会被保存为全量匹配。
+              事件规则至少需要 1 条；不会被保存为全量匹配。
             </p>
           )}
 
-          {draft.rules.map((rule, index) => (
-            <section
-              key={index}
-              data-testid={`rule-group-${index + 1}`}
-              aria-label={`第 ${index + 1} 组`}
-              className="rounded-[var(--radius-field)] border border-[var(--color-border-strong)] bg-[var(--color-base-100)] overflow-hidden"
-            >
-              <div className="px-3 py-2 bg-[var(--color-base-200)] border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h4 className="text-xs font-bold m-0">第 {index + 1} 组</h4>
-                  <span className="ec-badge ec-badge-soft font-mono-code !bg-[var(--color-base-100)] tabular-nums">
-                    {rule.types.length} 个类型 · {rule.conditions.length} 个条件
-                  </span>
+          {draft.rules.map((rule, index) => {
+            const ruleType = rule.type.trim();
+            return (
+              <section
+                key={index}
+                data-testid={`rule-${index + 1}`}
+                aria-label={`第 ${index + 1} 条规则`}
+                className="rounded-[var(--radius-field)] border border-[var(--color-border-strong)] bg-[var(--color-base-100)] overflow-hidden"
+              >
+                <div className="px-3 py-2 bg-[var(--color-base-200)] border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs font-bold m-0">第 {index + 1} 条规则</h4>
+                    <span className="ec-badge ec-badge-soft font-mono-code !bg-[var(--color-base-100)] tabular-nums">
+                      {ruleType || "未选择事件类型"} · {rule.conditions.length} 个条件
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ec-btn ec-btn-ghost ec-btn-sm"
+                    data-testid={`remove-rule-${index + 1}`}
+                    aria-label={`删除第 ${index + 1} 条规则`}
+                    disabled={draft.rules.length <= 1}
+                    onClick={() => onChange({ ...draft, rules: removeRule(draft.rules, index) })}
+                  >
+                    删除规则
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="ec-btn ec-btn-ghost ec-btn-sm"
-                  data-testid={`remove-rule-group-${index + 1}`}
-                  aria-label={`删除第 ${index + 1} 组`}
-                  disabled={draft.rules.length <= 1}
-                  onClick={() => onChange({ ...draft, rules: removeRuleGroup(draft.rules, index) })}
-                >
-                  删除分组
-                </button>
-              </div>
-              <div className="p-3 space-y-2.5">
-                <div className="rounded-[var(--radius-field)] border border-[var(--color-border)] overflow-hidden">
-                  {rule.types.length === 0 && (
-                    <p
-                      role="note"
-                      data-testid={`rule-group-${index + 1}-empty`}
-                      className="text-xs m-0 px-3 py-2 border-b border-[var(--color-border)]"
-                      style={{ color: "light-dark(var(--color-warning-content), var(--color-warning))" }}
-                    >
-                      第 {index + 1} 组至少需要 1 个事件类型；空组不会被保存为全量匹配。
-                    </p>
-                  )}
-                  <GitHubTypePicker
-                    types={rule.types}
-                    onChange={(next) => onChange({ ...draft, rules: updateRuleTypes(draft.rules, index, next) })}
-                    scopeMode={scopeMode}
-                    upgradeConfirmed={upgradeConfirmed}
-                    idPrefix={`group-${index + 1}`}
-                    labelPrefix={`第 ${index + 1} 组`}
+                <div className="p-3 space-y-2.5">
+                  <div className="rounded-[var(--radius-field)] border border-[var(--color-border)] overflow-hidden">
+                    {!ruleType && (
+                      <p
+                        role="note"
+                        data-testid={`rule-${index + 1}-empty`}
+                        className="text-xs m-0 px-3 py-2 border-b border-[var(--color-border)]"
+                        style={{ color: "light-dark(var(--color-warning-content), var(--color-warning))" }}
+                      >
+                        第 {index + 1} 条规则至少需要 1 个事件类型；空规则不会被保存为全量匹配。
+                      </p>
+                    )}
+                    <GitHubTypePicker
+                      types={ruleType ? [ruleType] : []}
+                      onChange={(next) =>
+                        onChange({ ...draft, rules: updateRuleType(draft.rules, index, next[0] ?? "") })
+                      }
+                      scopeMode={scopeMode}
+                      upgradeConfirmed={upgradeConfirmed}
+                      idPrefix={`rule-${index + 1}`}
+                      labelPrefix={`第 ${index + 1} 条规则`}
+                      singleSelection
+                    />
+                  </div>
+                  <ConditionEditor
+                    conditions={rule.conditions}
+                    onChange={(next) => onChange({ ...draft, rules: updateRuleConditions(draft.rules, index, next) })}
+                    heading={`第 ${index + 1} 条规则条件（可选）`}
+                    idPrefix={`rule-${index + 1}-condition`}
+                    labelPrefix={`第 ${index + 1} 条规则 条件`}
+                    testIdPrefix={`rule-${index + 1}`}
+                    context="rule"
                   />
                 </div>
-                <ConditionEditor
-                  conditions={rule.conditions}
-                  onChange={(next) => onChange({ ...draft, rules: updateRuleConditions(draft.rules, index, next) })}
-                  heading={`第 ${index + 1} 组事件条件（可选）`}
-                  idPrefix={`group-${index + 1}-condition`}
-                  labelPrefix={`第 ${index + 1} 组 条件`}
-                  testIdPrefix={`group-${index + 1}`}
-                />
-              </div>
-            </section>
-          ))}
+              </section>
+            );
+          })}
         </div>
       ) : (
         <>

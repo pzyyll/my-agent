@@ -29,18 +29,25 @@ import {
   updateConditionValueRaw,
   validateGitHubTypeToken,
   type ConditionDraft,
+  type GitHubFilterDraft,
 } from "../src/lib/github-event-selection.ts";
 import { GitHubFilterEditor } from "../src/components/subscriptions/github-filter-editor.tsx";
 import { SubscriptionPreviewPanel } from "../src/components/subscriptions/subscription-preview.tsx";
 import { SubscriptionForm } from "../src/components/subscriptions/subscription-form.tsx";
 
 describe("GitHub event filter selection", () => {
-  test("new GitHub subscriptions default to issue.opened and all future pull request actions", () => {
+  test("new GitHub subscriptions default to issue.opened and all future pull request actions as single-type rules", () => {
     const draft = defaultGitHubDraft();
-    expect(draft).toEqual({ mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] });
+    expect(draft).toEqual({
+      mode: "rules",
+      rules: [
+        { type: "github.issue.opened", conditions: [] },
+        { type: "github.pull_request.*", conditions: [] },
+      ],
+    });
     expect(serializeGitHubDraft(draft)).toEqual({
       ok: true,
-      types: ["github.issue.opened", "github.pull_request.*"],
+      rules: [{ type: "github.issue.opened" }, { type: "github.pull_request.*" }],
     });
   });
 
@@ -60,11 +67,13 @@ describe("GitHub event filter selection", () => {
   });
 
   test("multi-select toggles groups and exact actions without dropping other tokens", () => {
-    let draft = defaultGitHubDraft();
+    let draft: GitHubFilterDraft = { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] };
+    if (draft.mode !== "selected") return;
     expect(draft.types).toContain("github.pull_request.*");
     draft = toggleExactType(draft, "github.pull_request.edited");
     draft = toggleExactType(draft, "github.issue.closed");
     draft = toggleExactType(draft, "github.release.published");
+    if (draft.mode !== "selected") return;
     expect(draft.types).toEqual([
       "github.issue.opened",
       "github.pull_request.*",
@@ -73,12 +82,15 @@ describe("GitHub event filter selection", () => {
       "github.release.published",
     ]);
     draft = toggleGroupWildcard(draft, "pull_request_review");
+    if (draft.mode !== "selected") return;
     expect(draft.types).toContain("github.pull_request_review.*");
     draft = toggleGroupWildcard(draft, "pull_request");
+    if (draft.mode !== "selected") return;
     expect(draft.types).not.toContain("github.pull_request.*");
     // Removing the group wildcard keeps explicitly chosen exact actions.
     expect(draft.types).toContain("github.pull_request.edited");
     draft = toggleExactType(draft, "github.pull_request.edited");
+    if (draft.mode !== "selected") return;
     expect(draft.types).not.toContain("github.pull_request.edited");
   });
 
@@ -110,13 +122,13 @@ describe("GitHub event filter selection", () => {
     expect(validateGitHubTypeToken("github.pull_request.*.extra")).not.toBeNull();
     expect(validateGitHubTypeToken("github.pull_request*")).not.toBeNull();
     expect(validateGitHubTypeToken("github.pull_request.OP EN")).not.toBeNull();
-    const draft = defaultGitHubDraft();
+    const draft: GitHubFilterDraft = { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] };
     const added = addCustomTypes(
       draft,
       " github.pull_request.auto_merge_enabled, github.issue.opened , github.custom.* ",
     );
     expect(added.ok).toBe(true);
-    if (added.ok) {
+    if (added.ok && added.draft.mode === "selected") {
       expect(added.draft.types).toEqual([
         "github.issue.opened",
         "github.pull_request.*",
@@ -159,7 +171,7 @@ describe("legacy GitHub scope and request bodies", () => {
   });
 
   test("legacy PATCH omits upgrade_scope until explicitly confirmed and current never sends it", () => {
-    const draft = defaultGitHubDraft();
+    const draft: GitHubFilterDraft = { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] };
     const keep = buildGitHubPatchBody({
       draft,
       excludeActors: ["dependabot[bot]"],
@@ -187,7 +199,7 @@ describe("legacy GitHub scope and request bodies", () => {
   });
 
   test("invalid draft never becomes an all-events filter or request", () => {
-    let cleared = defaultGitHubDraft();
+    let cleared: GitHubFilterDraft = { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] };
     cleared = removeTypeToken(cleared, "github.issue.opened");
     cleared = removeTypeToken(cleared, "github.pull_request.*");
     expect(buildGitHubFilter(cleared, []).ok).toBe(false);
@@ -197,7 +209,7 @@ describe("legacy GitHub scope and request bodies", () => {
     expect(
       buildGitHubPreviewRequest({ sourceId: "src-1", draft: cleared, excludeActors: [], scopeMode: "current" }).ok,
     ).toBe(false);
-    const all = setSelectionMode(defaultGitHubDraft(), "all");
+    const all = setSelectionMode(cleared, "all");
     expect(buildGitHubFilter(all, [])).toEqual({ ok: true, filter: { types: [] } });
     expect(
       buildGitHubPreviewRequest({
@@ -210,7 +222,7 @@ describe("legacy GitHub scope and request bodies", () => {
   });
 
   test("preview request carries subscription and confirmed upgrade for edit, not create", () => {
-    const draft = defaultGitHubDraft();
+    const draft: GitHubFilterDraft = { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] };
     expect(buildGitHubPreviewRequest({ sourceId: "src-1", draft, excludeActors: [], scopeMode: "current" })).toEqual({
       ok: true,
       body: { source_id: "src-1", filter: { types: ["github.issue.opened", "github.pull_request.*"] } },
@@ -367,10 +379,10 @@ describe("GitHub subscription editor UI", () => {
     expect(error).toContain("boom");
   });
 
-  test("GitHub editor renders group wildcard and individual multi-select controls for the default selection", () => {
+  test("GitHub editor renders group wildcard and individual multi-select controls in unified mode", () => {
     const html = renderToStaticMarkup(
       createElement(GitHubFilterEditor, {
-        draft: defaultGitHubDraft(),
+        draft: { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] },
         onChange: () => {},
         scopeMode: "current",
         upgradeConfirmed: false,
@@ -382,6 +394,7 @@ describe("GitHub subscription editor UI", () => {
     expect(html).toContain("含未来新增动作");
     expect(html).toContain("全部事件");
     expect(html).toContain("添加自定义类型");
+    expect(html).toContain("已选 2 条规则");
   });
 
   test("GitHub editor surfaces unknown stored tokens and legacy exact-only semantics with explicit upgrade confirmation", () => {
@@ -428,13 +441,14 @@ describe("GitHub subscription editor UI", () => {
     );
     expect(hasCheckedValue(html, "github.issue.opened")).toBe(true);
     expect(hasCheckedValue(html, "github.pull_request.*")).toBe(true);
-    expect(html).toContain("将保存 2 条规则");
+    expect(html).toContain("已选 2 条事件规则");
+    expect(html).toContain("将保存 2 条事件规则");
     expect(html).not.toContain(">github.pull_request.opened</code>");
     expect(html).toContain("预览");
     expect(html).toContain("dependabot[bot]");
   });
 
-  test("subscription form keeps generic sources on the plain comma-separated filter input", () => {
+  test("subscription form defaults generic sources to single-type event rules without preview", () => {
     const html = renderToStaticMarkup(
       createElement(SubscriptionForm, {
         mode: "create",
@@ -446,8 +460,9 @@ describe("GitHub subscription editor UI", () => {
         onSave: async () => {},
       }),
     );
-    expect(html).toContain("事件类型白名单（逗号分隔，留空匹配全部）");
-    expect(html).toContain("github.issue.opened, github.pull_request.opened");
+    expect(html).toContain('data-testid="generic-rule-1"');
+    expect(html).toContain('id="generic-rule-1-type"');
+    expect(html).not.toContain("事件类型白名单（逗号分隔，留空匹配全部）");
     expect(html).not.toContain("含未来新增动作");
     expect(html).not.toContain("预览匹配");
   });
@@ -486,7 +501,7 @@ describe("GitHub subscription editor UI", () => {
   test("master-detail picker renders search input, all 13 categories with counts, and push action-less guidance", () => {
     const html = renderToStaticMarkup(
       createElement(GitHubFilterEditor, {
-        draft: defaultGitHubDraft(),
+        draft: { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] },
         onChange: () => {},
         scopeMode: "current",
         upgradeConfirmed: false,
@@ -520,7 +535,7 @@ describe("GitHub subscription editor UI", () => {
     expect(footerMatch).not.toBeNull();
     const footer = footerMatch?.[1] ?? "";
     expect(footer).toContain("预览匹配");
-    expect(footer).toContain("将保存 2 条规则");
+    expect(footer).toContain("将保存 2 条事件规则");
     expect(footer).toContain("取消");
     expect(footer).toContain("创建订阅");
     const sourceTrigger = html.match(/<button\b[^>]*id="sub-src"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
@@ -642,7 +657,7 @@ describe("subscription conditions", () => {
   ];
 
   test("create, edit and preview bodies preserve typed conditions and actor exclusions", () => {
-    const draft = defaultGitHubDraft();
+    const draft: GitHubFilterDraft = { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] };
     expect(buildGitHubFilter(draft, ["dependabot[bot]"], conditionDrafts)).toEqual({
       ok: true,
       filter: {
@@ -742,7 +757,7 @@ describe("subscription condition drafts", () => {
   test("clearing or omitting conditions does not restrict and omits conditions from the filter body", () => {
     expect(serializeConditions([])).toEqual({ ok: true, conditions: [] });
     const patch = buildGitHubPatchBody({
-      draft: defaultGitHubDraft(),
+      draft: { mode: "selected", types: ["github.issue.opened", "github.pull_request.*"] },
       excludeActors: [],
       scopeMode: "current",
       upgradeConfirmed: false,
@@ -811,10 +826,14 @@ describe("subscription condition drafts", () => {
     expect(mixedRows.ok).toBe(false);
     if (!mixedRows.ok) expect(mixedRows.error).toContain("第 2 个条件");
 
-    const builder = buildGitHubFilter(defaultGitHubDraft(), ["bot"], [condition("bad.field")]);
+    const topLevelDraft: GitHubFilterDraft = {
+      mode: "selected",
+      types: ["github.issue.opened", "github.pull_request.*"],
+    };
+    const builder = buildGitHubFilter(topLevelDraft, ["bot"], [condition("bad.field")]);
     expect(builder.ok).toBe(false);
     const patch = buildGitHubPatchBody({
-      draft: defaultGitHubDraft(),
+      draft: topLevelDraft,
       excludeActors: [],
       scopeMode: "current",
       upgradeConfirmed: false,
@@ -823,7 +842,7 @@ describe("subscription condition drafts", () => {
     expect(patch.ok).toBe(false);
     const preview = buildGitHubPreviewRequest({
       sourceId: "src-1",
-      draft: defaultGitHubDraft(),
+      draft: topLevelDraft,
       excludeActors: [],
       scopeMode: "current",
       conditions: [condition("conclusion", [{ kind: "boolean", raw: "yes" }])],

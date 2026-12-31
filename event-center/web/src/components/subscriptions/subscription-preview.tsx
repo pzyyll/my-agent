@@ -35,6 +35,8 @@ export function SubscriptionPreviewPanel({
         <li>重复请求：返回成功但不新增事件，不会出现在样本中。</li>
         <li>模拟命中：只是筛选规则的计算结果，不代表已创建投递或消费方已处理。</li>
         <li>上游 Hook 注册类别：未知（预览接口不提供 GitHub Hook 实际订阅的类别，样本外的事件可能未被接收）。</li>
+        <li>事件规则：多条规则任一命中即匹配一次；同一条规则内所有条件必须全部满足（AND），同一条件内任一值匹配即可（OR）。</li>
+        <li>排除原因 type：事件类型未命中任何一条规则；condition：事件类型已命中某条规则，但条件未全部满足。</li>
         <li>条件排除（condition）：事件摘要字段缺失、为 null、为复合值，或值/类型不在该条件允许的列表中。</li>
       </ul>
       {error ? <ProblemAlert error={error} onDismiss={onDismissError} /> : null}

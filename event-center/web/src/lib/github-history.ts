@@ -174,6 +174,22 @@ export type ReplayPreviewRequestBody = {
   event_id: string;
 };
 
+const INVALID_REPLAY_CONDITION: SubscriptionCondition = { field: "", operator: "in", values: [] };
+
+function cloneReplayConditions(raw: unknown): SubscriptionCondition[] {
+  if (!Array.isArray(raw)) return [{ ...INVALID_REPLAY_CONDITION, values: [] }];
+  return raw.map((entry) => {
+    if (typeof entry !== "object" || entry === null) {
+      return { ...INVALID_REPLAY_CONDITION, values: [] };
+    }
+    const condition = entry as SubscriptionCondition;
+    return {
+      ...condition,
+      values: Array.isArray(condition.values) ? [...condition.values] : [],
+    };
+  });
+}
+
 export function buildReplayPreviewRequest(params: {
   sourceId: string;
   eventId: string;
@@ -187,28 +203,25 @@ export function buildReplayPreviewRequest(params: {
     filter.exclude_actors = [...params.subscription.filter.exclude_actors];
   }
   const rawConditions = params.subscription.filter.conditions;
-  if (Array.isArray(rawConditions)) {
-    filter.conditions = (rawConditions as SubscriptionCondition[]).map((condition) => ({
-      ...condition,
-      values: Array.isArray(condition?.values) ? [...condition.values] : [],
-    }));
+  if (rawConditions !== undefined) {
+    filter.conditions = cloneReplayConditions(rawConditions);
   }
   const rawRules = params.subscription.filter.rules;
-  if (Array.isArray(rawRules)) {
-    filter.rules = rawRules.map((entry) => {
-      if (typeof entry !== "object" || entry === null) return { types: [] };
-      const rule = entry as { types?: unknown; conditions?: unknown };
-      const copied: SubscriptionRule = {
-        types: Array.isArray(rule.types) ? [...(rule.types as string[])] : [],
-      };
-      if (Array.isArray(rule.conditions)) {
-        copied.conditions = (rule.conditions as SubscriptionCondition[]).map((condition) => ({
-          ...condition,
-          values: Array.isArray(condition?.values) ? [...condition.values] : [],
-        }));
-      }
-      return copied;
-    });
+  if (rawRules !== undefined) {
+    // Malformed stored rules must stay rejected by the server, never widen to all events.
+    filter.rules = Array.isArray(rawRules)
+      ? rawRules.map((entry) => {
+          if (typeof entry !== "object" || entry === null) return { type: "" };
+          const rule = entry as { type?: unknown; conditions?: unknown };
+          const copied: SubscriptionRule = {
+            type: typeof rule.type === "string" ? rule.type : "",
+          };
+          if (rule.conditions !== undefined) {
+            copied.conditions = cloneReplayConditions(rule.conditions);
+          }
+          return copied;
+        })
+      : [];
   }
   return {
     source_id: params.sourceId,

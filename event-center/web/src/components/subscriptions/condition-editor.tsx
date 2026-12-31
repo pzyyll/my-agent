@@ -41,6 +41,7 @@ export type ConditionEditorProps = {
   idPrefix?: string;
   labelPrefix?: string;
   testIdPrefix?: string;
+  context?: "subscription" | "rule";
 };
 
 export function ConditionEditor({
@@ -50,6 +51,7 @@ export function ConditionEditor({
   idPrefix = "condition",
   labelPrefix = "条件",
   testIdPrefix = "condition",
+  context = "subscription",
 }: ConditionEditorProps) {
   const hasConclusion = conditions.some((condition) => condition.field.trim() === "conclusion");
   const canApplyFailure = canApplyFailureConditionShortcut(conditions);
@@ -97,10 +99,21 @@ export function ConditionEditor({
           failure 或该条件值已满（{MAX_CONDITION_VALUES}）时不可用。
         </p>
         <p className="m-0 text-[var(--color-muted)]" role="note">
-          缺失字段警告：条件只读取事件摘要（summary）的顶层字段；字段缺失、为 null
-          或为对象/数组等复合值时不会匹配。为混合事件添加 conclusion 时，没有该字段的事件（例如多数 PR
-          事件）也会被排除。条件无法提取摘要中不存在的字段。
-          {hasConclusion ? " 当前已包含 conclusion 条件：请确认混合订阅中的 PR 等事件是否仍需接收。" : ""}
+          {context === "rule" ? (
+            <>
+              缺失字段警告：条件只读取事件摘要（summary）的顶层字段；字段缺失、为 null
+              或为对象/数组等复合值时不会匹配，并且只影响本条规则，其他规则不受影响（例如 conclusion 字段常见于
+              workflow_run，多数 PR 事件不提供）。条件无法提取摘要中不存在的字段。
+              {hasConclusion ? " 当前该规则已包含 conclusion 条件：请确认此事件类型会提供该字段。" : ""}
+            </>
+          ) : (
+            <>
+              缺失字段警告：条件只读取事件摘要（summary）的顶层字段；字段缺失、为 null
+              或为对象/数组等复合值时不会匹配。为混合事件添加 conclusion 时，没有该字段的事件（例如多数 PR
+              事件）也会被排除。条件无法提取摘要中不存在的字段。
+              {hasConclusion ? " 当前已包含 conclusion 条件：请确认混合订阅中的 PR 等事件是否仍需接收。" : ""}
+            </>
+          )}
         </p>
       </div>
 

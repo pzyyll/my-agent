@@ -641,7 +641,7 @@ describe("event replay UI", () => {
     expect(unmatched).toContain("匹配结果（模拟，不创建投递）");
     expect(unmatched).toContain("未命中");
     expect(unmatched).toContain("旧兼容作用域不允许此事件类型");
-    expect(unmatched).toContain("事件类型未匹配筛选");
+    expect(unmatched).toContain("事件类型未匹配任何规则");
     expect(unmatched).toContain("作者在排除列表中");
     expect(isDisabled(buttonTagFor(unmatched, "回放到此订阅"))).toBe(true);
 

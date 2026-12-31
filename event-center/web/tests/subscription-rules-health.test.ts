@@ -12,11 +12,11 @@ import {
 } from "../src/routes/subscriptions.tsx";
 import type { PreviewRequestBody } from "../src/lib/github-event-selection.ts";
 
-const groupedFilter = {
+const singleTypeFilter = {
   rules: [
-    { types: ["github.issue.opened", "github.pull_request.*"] },
+    { type: "github.issue.opened" },
     {
-      types: ["github.workflow_run.completed"],
+      type: "github.workflow_run.completed",
       conditions: [{ field: "conclusion", operator: "in" as const, values: ["failure"] }],
     },
   ],
@@ -31,32 +31,39 @@ function okHealth(data: unknown): HealthFetcher {
   return async () => healthResponse(data);
 }
 
+const newHealth = {
+  status: "ok",
+  version: "new",
+  subscription_rules: true,
+  subscription_rule_format: "single_type_v1",
+};
+
 const createPayload = {
   kind: "create" as const,
   body: {
     consumer_id: "con-1",
     source_id: "src-1",
     enabled: true,
-    filter: groupedFilter,
+    filter: singleTypeFilter,
   },
 };
 
 const patchPayload = {
   kind: "patch" as const,
   id: "sub-1",
-  body: { filter: groupedFilter },
+  body: { filter: singleTypeFilter },
 };
 
 const previewBody: PreviewRequestBody = {
   source_id: "src-1",
   subscription_id: "sub-1",
-  filter: groupedFilter,
+  filter: singleTypeFilter,
 };
 
 describe("subscription rules health capability guard", () => {
   test("detects filters that carry rules, even an empty rules array", () => {
     expect(filterCarriesRules({ rules: [] })).toBe(true);
-    expect(filterCarriesRules(groupedFilter)).toBe(true);
+    expect(filterCarriesRules(singleTypeFilter)).toBe(true);
     expect(filterCarriesRules({ types: ["github.push"] })).toBe(false);
     expect(filterCarriesRules({ conditions: [] })).toBe(false);
     expect(filterCarriesRules({})).toBe(false);
@@ -75,24 +82,31 @@ describe("subscription rules health capability guard", () => {
     expect(calls).toBe(0);
   });
 
-  test("requires subscription_rules === true before allowing rules", async () => {
+  test("requires both subscription_rules === true and single_type_v1 format before allowing rules", async () => {
     let calls = 0;
     const fetchOk: HealthFetcher = async () => {
       calls += 1;
-      return healthResponse({ status: "ok", version: "1.0.0", subscription_rules: true });
+      return healthResponse(newHealth);
     };
-    await expect(assertSubscriptionRulesSupported(groupedFilter, fetchOk)).resolves.toBeUndefined();
+    await expect(assertSubscriptionRulesSupported(singleTypeFilter, fetchOk)).resolves.toBeUndefined();
     expect(calls).toBe(1);
 
     for (const data of [
       { status: "ok", version: "1.0.0" },
-      { status: "ok", version: "1.0.0", subscription_rules: false },
-      { status: "ok", version: "1.0.0", subscription_rules: "true" },
+      { status: "ok", version: "1.0.0", subscription_rules: false, subscription_rule_format: "single_type_v1" },
+      { status: "ok", version: "1.0.0", subscription_rules: "true", subscription_rule_format: "single_type_v1" },
+      { status: "ok", version: "1.0.0", subscription_rule_format: "single_type_v1" },
+      { status: "ok", version: "1.0.0", subscription_rules: true },
+      { status: "ok", version: "1.0.0", subscription_rules: true, subscription_rule_format: "grouped_v1" },
+      { status: "ok", version: "1.0.0", subscription_rules: true, subscription_rule_format: "single_type_v2" },
+      { status: "ok", version: "1.0.0", subscription_rules: true, subscription_rule_format: "" },
       null,
     ]) {
-      const error = await assertSubscriptionRulesSupported(groupedFilter, okHealth(data)).catch((err) => err);
+      const error = await assertSubscriptionRulesSupported(singleTypeFilter, okHealth(data)).catch((err) => err);
       expect(error).toBeInstanceOf(SubscriptionRulesUnsupportedError);
       expect(String((error as Error).message)).toContain("subscription_rules");
+      expect(String((error as Error).message)).toContain("subscription_rule_format");
+      expect(String((error as Error).message)).toContain("single_type_v1");
       expect(String((error as Error).message)).toContain("全部事件");
     }
   });
@@ -101,13 +115,13 @@ describe("subscription rules health capability guard", () => {
     const throwing: HealthFetcher = async () => {
       throw new Error("offline");
     };
-    const networkError = await assertSubscriptionRulesSupported(groupedFilter, throwing).catch((err) => err);
+    const networkError = await assertSubscriptionRulesSupported(singleTypeFilter, throwing).catch((err) => err);
     expect(networkError).toBeInstanceOf(SubscriptionRulesUnsupportedError);
     expect(String((networkError as Error).message)).toContain("subscription_rules");
     expect(String((networkError as Error).message)).toContain("offline");
 
     const httpError = await assertSubscriptionRulesSupported(
-      groupedFilter,
+      singleTypeFilter,
       async () => ({ error: { title: "down", detail: "HTTP 503" }, response: new Response(null, { status: 503 }) }),
     ).catch((err) => err);
     expect(httpError).toBeInstanceOf(SubscriptionRulesUnsupportedError);
@@ -116,7 +130,7 @@ describe("subscription rules health capability guard", () => {
 });
 
 describe("subscriptions route blocks rules writes and previews on old servers", () => {
-  function trackingDeps(healthData: unknown, opts: { healthThrows?: boolean; healthCalls?: number } = {}) {
+  function trackingDeps(healthData: unknown, opts: { healthThrows?: boolean } = {}) {
     const calls = { create: [] as unknown[], patch: [] as unknown[], preview: [] as unknown[], health: 0 };
     const deps: SubscriptionRouteDeps = {
       fetchHealthz: async () => {
@@ -143,34 +157,36 @@ describe("subscriptions route blocks rules writes and previews on old servers", 
     return { calls, deps };
   }
 
-  test("blocks create, replace and preview with rules when health omits subscription_rules", async () => {
-    const { calls, deps } = trackingDeps({ status: "ok", version: "old" });
-    await expect(submitSubscriptionSave(createPayload, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
-    await expect(submitSubscriptionSave(patchPayload, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
-    await expect(submitSubscriptionPreview(previewBody, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
-    expect(calls.create).toHaveLength(0);
-    expect(calls.patch).toHaveLength(0);
-    expect(calls.preview).toHaveLength(0);
-    expect(calls.health).toBe(3);
-  });
-
-  test("blocks create, replace and preview with rules when subscription_rules is false or healthz fails", async () => {
-    for (const [data, opts] of [
-      [{ status: "ok", subscription_rules: false }, {}],
-      [null, { healthThrows: true }],
-    ] as const) {
-      const { calls, deps } = trackingDeps(data, opts);
+  test("blocks create, replace and preview when health omits subscription_rules or the new format", async () => {
+    for (const health of [
+      { status: "ok", version: "old" },
+      { status: "ok", version: "grouped", subscription_rules: true },
+      { status: "ok", version: "partial", subscription_rule_format: "single_type_v1" },
+      { status: "ok", version: "wrong-format", subscription_rules: true, subscription_rule_format: "grouped_v1" },
+    ]) {
+      const { calls, deps } = trackingDeps(health);
       await expect(submitSubscriptionSave(createPayload, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
       await expect(submitSubscriptionSave(patchPayload, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
       await expect(submitSubscriptionPreview(previewBody, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
       expect(calls.create).toHaveLength(0);
       expect(calls.patch).toHaveLength(0);
       expect(calls.preview).toHaveLength(0);
+      expect(calls.health).toBe(3);
     }
   });
 
-  test("allows create, replace and preview with rules only after subscription_rules === true", async () => {
-    const { calls, deps } = trackingDeps({ status: "ok", version: "new", subscription_rules: true });
+  test("blocks create, replace and preview when healthz fails", async () => {
+    const { calls, deps } = trackingDeps(null, { healthThrows: true });
+    await expect(submitSubscriptionSave(createPayload, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
+    await expect(submitSubscriptionSave(patchPayload, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
+    await expect(submitSubscriptionPreview(previewBody, deps)).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
+    expect(calls.create).toHaveLength(0);
+    expect(calls.patch).toHaveLength(0);
+    expect(calls.preview).toHaveLength(0);
+  });
+
+  test("allows create, replace and preview with rules only after both capability fields match", async () => {
+    const { calls, deps } = trackingDeps(newHealth);
     await submitSubscriptionSave(createPayload, deps);
     await submitSubscriptionSave(patchPayload, deps);
     const preview = await submitSubscriptionPreview(previewBody, deps);
