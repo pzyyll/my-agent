@@ -5,7 +5,13 @@ import { GitHubFilterEditor } from "../src/components/subscriptions/github-filte
 import { SubscriptionFilterSummary } from "../src/components/subscriptions/subscription-filter-summary.tsx";
 import { SubscriptionForm, buildSubscriptionFilterFromForm } from "../src/components/subscriptions/subscription-form.tsx";
 import { SubscriptionPreviewPanel } from "../src/components/subscriptions/subscription-preview.tsx";
-import type { GitHubFilterDraft } from "../src/lib/github-event-selection.ts";
+import {
+  describeGitHubRuleScope,
+  duplicateRule,
+  isWorkflowLikeGitHubType,
+  MAX_RULES,
+  type GitHubFilterDraft,
+} from "../src/lib/github-event-selection.ts";
 
 const githubSource = {
   id: "src-gh",
@@ -657,5 +663,117 @@ describe("preview and condition notes for multiple event rules", () => {
     expect(html).toContain("作者在排除列表中");
     expect(html).toContain("多条规则");
     expect(html).not.toContain("分组");
+  });
+});
+
+describe("Option A accordion rule cards and helpers", () => {
+  test("duplicateRule clones type and conditions after the source rule and enforces MAX_RULES", () => {
+    const initial = [
+      { type: "github.issue.opened", conditions: [] },
+      {
+        type: "github.workflow_run.completed",
+        conditions: [{ field: "conclusion", values: [{ kind: "string" as const, raw: "failure" }] }],
+      },
+    ];
+    const duplicated = duplicateRule(initial, 1);
+    expect(duplicated).toHaveLength(3);
+    expect(duplicated[2]).toEqual(initial[1]);
+    // Deep clone: mutating the duplicate's condition values must not affect the source rule.
+    duplicated[2]!.conditions[0]!.values[0]!.raw = "timed_out";
+    expect(initial[1]!.conditions[0]!.values[0]!.raw).toBe("failure");
+
+    const full = Array.from({ length: MAX_RULES }, (_, idx) => ({
+      type: `github.issue.action_${idx}`,
+      conditions: [],
+    }));
+    expect(duplicateRule(full, 0)).toHaveLength(MAX_RULES);
+  });
+
+  test("describeGitHubRuleScope and isWorkflowLikeGitHubType classify catalog, custom and empty tokens", () => {
+    expect(describeGitHubRuleScope("github.issue.*")).toEqual({
+      categoryEvent: "issue",
+      label: "Issue",
+      actionLabel: "全部动作",
+    });
+    expect(describeGitHubRuleScope("github.workflow_run.completed")).toEqual({
+      categoryEvent: "workflow_run",
+      label: "Workflow Run",
+      actionLabel: "completed",
+    });
+    expect(describeGitHubRuleScope("github.push")).toEqual({
+      categoryEvent: "push",
+      label: "Push（无 action）",
+      actionLabel: "单事件",
+    });
+    expect(describeGitHubRuleScope("github.custom.foo")).toEqual({
+      categoryEvent: null,
+      label: "自定义",
+      actionLabel: "精确/通配",
+    });
+    expect(describeGitHubRuleScope("")).toEqual({
+      categoryEvent: null,
+      label: "未选择",
+      actionLabel: "—",
+    });
+    expect(isWorkflowLikeGitHubType("github.workflow_run.completed")).toBe(true);
+    expect(isWorkflowLikeGitHubType("github.check_run.*")).toBe(true);
+    expect(isWorkflowLikeGitHubType("github.pull_request.*")).toBe(false);
+    expect(isWorkflowLikeGitHubType("github.issue.opened")).toBe(false);
+  });
+
+  test("accordion rules show consistent #N numbering, OR dividers, duplicate actions and one expanded rule body", () => {
+    const html = renderToStaticMarkup(
+      createElement(SubscriptionForm, {
+        mode: "edit",
+        consumers: [consumer],
+        sources: [githubSource],
+        editSource: githubSource,
+        subscription: rulesSubscription(),
+        onCancel: () => {},
+        onSave: async () => {},
+        onPreview: async () => emptyPreview,
+      }),
+    );
+    expect(html).toContain("#1");
+    expect(html).toContain("#2");
+    expect(html).toContain("#3");
+    expect(html).toContain("#4");
+    expect(html).toContain('data-testid="rule-or-divider-1"');
+    expect(html).toContain('data-testid="duplicate-rule-1"');
+    // Collapsed conditional rule surfaces its condition summary right in the header.
+    expect(html).toContain("conclusion in failure, startup_failure, timed_out");
+    expect(html).toContain("全局生效");
+    // Only the last rule (#4) starts expanded while #1-#3 collapse their bodies with hidden.
+    const expandedMatches = html.match(/aria-expanded="true"/g) ?? [];
+    expect(expandedMatches.length).toBe(1);
+    expect(html).toContain('data-testid="rule-1-body" hidden=""');
+    expect(html).toContain('data-testid="rule-4-body"');
+    expect(html).not.toContain('data-testid="rule-4-body" hidden=""');
+  });
+
+  test("single-selection rule picker uses flat category pills and collapses verbose warnings inside disclosure", () => {
+    const html = renderToStaticMarkup(
+      createElement(GitHubFilterEditor, {
+        draft: {
+          mode: "rules",
+          rules: [
+            {
+              type: "github.pull_request.opened",
+              conditions: [{ field: "conclusion", values: [{ kind: "string", raw: "failure" }] }],
+            },
+          ],
+        },
+        onChange: () => {},
+        scopeMode: "current",
+        upgradeConfirmed: false,
+        onUpgradeChange: () => {},
+      }),
+    );
+    expect(html).not.toContain("max-h-[216px]");
+    expect(html).toContain('data-testid="rule-1-toggle-custom-type"');
+    expect(html).toContain("<details");
+    // Non-workflow rule with conclusion condition surfaces a direct contextual warning.
+    expect(html).toContain('data-testid="rule-1-conclusion-warning"');
+    expect(html).toContain("conclusion");
   });
 });

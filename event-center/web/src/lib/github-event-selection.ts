@@ -370,6 +370,65 @@ export function removeRule(rules: readonly GitHubRuleDraft[], index: number): Gi
   return rules.filter((_, i) => i !== index);
 }
 
+export function duplicateRule(rules: readonly GitHubRuleDraft[], index: number): GitHubRuleDraft[] {
+  if (rules.length >= MAX_RULES) return [...rules];
+  const source = rules[index];
+  if (!source) return [...rules];
+  const copy: GitHubRuleDraft = {
+    type: source.type,
+    conditions: cloneConditionDrafts(source.conditions),
+  };
+  return [...rules.slice(0, index + 1), copy, ...rules.slice(index + 1)];
+}
+
+export type GitHubRuleScopeSummary = {
+  categoryEvent: string | null;
+  label: string;
+  actionLabel: string;
+};
+
+export function describeGitHubRuleScope(rawType: string): GitHubRuleScopeSummary {
+  const token = rawType.trim();
+  if (!token) {
+    return { categoryEvent: null, label: "未选择", actionLabel: "—" };
+  }
+  for (const group of GITHUB_EVENT_CATALOG) {
+    if (group.wildcard && token === groupWildcardToken(group.event)) {
+      return { categoryEvent: group.event, label: group.label, actionLabel: "全部动作" };
+    }
+    if (!group.wildcard && token === `github.${group.event}`) {
+      return { categoryEvent: group.event, label: group.label, actionLabel: "单事件" };
+    }
+    for (const action of group.actions) {
+      if (token === `github.${group.event}.${action}`) {
+        return { categoryEvent: group.event, label: group.label, actionLabel: action };
+      }
+    }
+  }
+  return { categoryEvent: null, label: "自定义", actionLabel: "精确/通配" };
+}
+
+const WORKFLOW_CONCLUSION_EVENTS = new Set(["workflow_run", "workflow_job", "check_run", "check_suite"]);
+
+export function isWorkflowLikeGitHubType(rawType: string): boolean {
+  const token = rawType.trim();
+  if (!token || token === "*") return true;
+  const parts = token.split(".");
+  if (parts.length >= 2 && parts[0] === "github") {
+    return WORKFLOW_CONCLUSION_EVENTS.has(parts[1] ?? "");
+  }
+  return false;
+}
+
+export function formatConditionDraftSummary(condition: ConditionDraft): string {
+  const field = condition.field.trim() || "字段";
+  const values = condition.values
+    .map((v) => v.raw.trim())
+    .filter(Boolean)
+    .join(", ");
+  return values ? `${field} in ${values}` : `${field} in …`;
+}
+
 export function updateRuleType(
   rules: readonly GitHubRuleDraft[],
   index: number,
