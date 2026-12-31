@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/pzyyll/my-agent/compare/event-center-v1.2.0...event-center-v1.2.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **event-center:** unify pill chip hover and selected opacity scale ([dc0a914](https://github.com/pzyyll/my-agent/commit/dc0a914c3193d4113ae7d87ef8da57c14d601677))
+
 ## [1.2.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.1.0...event-center-v1.2.0) (2026-12-31)
 
 
