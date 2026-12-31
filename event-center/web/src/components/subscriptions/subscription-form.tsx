@@ -410,12 +410,14 @@ export function SubscriptionForm({
     }
   };
 
+  const excludeActors = splitCSV(excludeRaw);
+
   return (
     <form className="flex flex-col flex-1 min-h-0" onSubmit={(e) => void handleSubmit(e)}>
-      <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="text-xs font-bold block mb-1.5" htmlFor="sub-con">
+            <label className="text-xs font-bold block mb-1" htmlFor="sub-con">
               Consumer
             </label>
             <Select
@@ -423,6 +425,8 @@ export function SubscriptionForm({
               value={activeConsumerId}
               onValueChange={setConsumerId}
               disabled={editing}
+              searchable
+              searchPlaceholder="搜索 Consumer…"
               options={consumers.map((c) => ({
                 value: c.id,
                 label: c.name,
@@ -431,7 +435,7 @@ export function SubscriptionForm({
             />
           </div>
           <div>
-            <label className="text-xs font-bold block mb-1.5" htmlFor="sub-src">
+            <label className="text-xs font-bold block mb-1" htmlFor="sub-src">
               Source
             </label>
             <Select
@@ -439,6 +443,8 @@ export function SubscriptionForm({
               value={activeSourceId}
               onValueChange={handleSourceChange}
               disabled={editing}
+              searchable
+              searchPlaceholder="搜索 Source…"
               options={sources.map((s) => ({
                 value: s.id,
                 label: s.name,
@@ -459,38 +465,50 @@ export function SubscriptionForm({
             onConditionsChange={handleConditionsChange}
           />
         ) : (
-          <div className="space-y-3">
-            <fieldset className="rounded-[var(--radius-box)] border border-[var(--color-border)] bg-[var(--color-base-100)] px-4 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 m-0">
+          <div className="space-y-2.5">
+            <fieldset className="rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-base-200)]/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 m-0">
               <legend className="sr-only">规则模式</legend>
-              <span className="text-xs font-bold text-[var(--color-muted)]" aria-hidden="true">
-                规则模式
-              </span>
-              <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="radio"
-                  name="generic-rule-mode"
-                  id="generic-rule-mode-single"
-                  className="ec-radio"
-                  value="single"
-                  checked={!genericRulesMode}
-                  disabled={genericRulesMode && genericCollapse !== null && !genericCollapse.ok}
-                  onChange={handleSwitchGenericToSingle}
-                />
-                <span>统一规则</span>
-              </label>
-              <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="radio"
-                  name="generic-rule-mode"
-                  id="generic-rule-mode-rules"
-                  className="ec-radio"
-                  value="rules"
-                  checked={genericRulesMode}
-                  disabled={!genericRulesMode && !canSwitchGenericToRules}
-                  onChange={handleSwitchGenericToRules}
-                />
-                <span>事件规则（每条一个事件类型，可加条件）</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-[var(--color-muted)]" aria-hidden="true">
+                  规则模式
+                </span>
+                <div className="ec-segmented">
+                  <label
+                    className="ec-segmented-option"
+                    data-checked={!genericRulesMode ? "true" : undefined}
+                    data-disabled={genericRulesMode && genericCollapse !== null && !genericCollapse.ok ? "true" : undefined}
+                  >
+                    <input
+                      type="radio"
+                      name="generic-rule-mode"
+                      id="generic-rule-mode-single"
+                      className="sr-only"
+                      value="single"
+                      checked={!genericRulesMode}
+                      disabled={genericRulesMode && genericCollapse !== null && !genericCollapse.ok}
+                      onChange={handleSwitchGenericToSingle}
+                    />
+                    <span>统一规则</span>
+                  </label>
+                  <label
+                    className="ec-segmented-option"
+                    data-checked={genericRulesMode ? "true" : undefined}
+                    data-disabled={!genericRulesMode && !canSwitchGenericToRules ? "true" : undefined}
+                  >
+                    <input
+                      type="radio"
+                      name="generic-rule-mode"
+                      id="generic-rule-mode-rules"
+                      className="sr-only"
+                      value="rules"
+                      checked={genericRulesMode}
+                      disabled={!genericRulesMode && !canSwitchGenericToRules}
+                      onChange={handleSwitchGenericToRules}
+                    />
+                    <span>事件规则（每条一个事件类型，可加条件）</span>
+                  </label>
+                </div>
+              </div>
               {!genericRulesMode && !canSwitchGenericToRules && (
                 <p role="note" data-testid="generic-rules-from-all-blocked" className="text-xs m-0 basis-full text-[var(--color-muted)]">
                   空类型匹配全部事件，不能直接切换为事件规则；请先填写至少一个事件类型。
@@ -525,17 +543,45 @@ export function SubscriptionForm({
           </div>
         )}
 
-        <div>
-          <label className="text-xs font-bold block mb-1.5" htmlFor="sub-ex">
-            排除作者（逗号分隔）
-          </label>
+        <div className="rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-base-100)] px-3 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-bold" htmlFor="sub-ex">
+                排除作者（逗号分隔）
+              </label>
+              <span className="ec-badge ec-badge-soft !min-h-[1.2rem] !px-2 !text-[11px]">
+                全局生效
+              </span>
+            </div>
+            <span className="text-[11px] text-[var(--color-muted)]">应用于所有规则</span>
+          </div>
           <input
             id="sub-ex"
-            className="ec-input font-mono-code text-xs"
+            className="ec-input !min-h-[1.875rem] !py-1 font-mono-code text-xs"
             placeholder="dependabot[bot], renovate[bot]"
             value={excludeRaw}
             onChange={(e) => handleExcludeChange(e.target.value)}
           />
+          {excludeActors.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {excludeActors.map((actor) => (
+                <span
+                  key={actor}
+                  className="ec-badge ec-badge-soft font-mono-code !min-h-[1.35rem] !px-2 !text-[11px]"
+                >
+                  <span>{actor}</span>
+                  <button
+                    type="button"
+                    aria-label={`移除排除作者 ${actor}`}
+                    className="ml-0.5 text-[var(--color-muted)] hover:text-[var(--color-base-content)] cursor-pointer"
+                    onClick={() => handleExcludeChange(excludeActors.filter((a) => a !== actor).join(", "))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {!((isGitHubWebhook && githubDraft.mode === "rules") || (!isGitHubWebhook && genericRulesMode)) && (
