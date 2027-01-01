@@ -57,11 +57,30 @@ export const RoutineDelivery = obj({
 });
 export type RoutineDelivery = Static<typeof RoutineDelivery>;
 
+/** State of the session's own Event Center connection. Receiver tokens never appear in the contract. */
+export const RoutineConnectionState = oneOf("unpaired", "active", "revoked");
+export type RoutineConnectionState = Static<typeof RoutineConnectionState>;
+
+export const RoutineConnection = obj({
+  state: RoutineConnectionState,
+  /** Bound Consumer ID while paired. */
+  consumerId: opt(str()),
+  connectionId: opt(str()),
+  pairedAt: opt(str()),
+  /** Consumer name reported by the Receiver API while paired. */
+  name: opt(str()),
+  /** Consumer preserved by an older plugin version; never used for delivery or authorization. */
+  legacyConsumerId: opt(str()),
+});
+export type RoutineConnection = Static<typeof RoutineConnection>;
+
 export const RoutineSnapshot = obj({
   configured: bool(),
   canEdit: bool(),
   stream: RoutineStream,
-  // The session's bound Consumer ID, shown in the session settings for Event Center MCP calls (consumer_id).
+  /** This session's connection. Unpaired or revoked sessions carry no subscriptions. */
+  connection: RoutineConnection,
+  // The active session's bound Consumer ID, shown for Event Center MCP calls (consumer_id).
   consumerId: opt(str()),
   items: arr(Routine),
 });
@@ -103,5 +122,8 @@ export const EventCenterRoutines = eventCenterPlugin.remote("routines", {
     check: method(obj({ subscriptionId: str({ min: 1 }) }), RoutineCheck),
     setEnabled: method(obj({ subscriptionId: str({ min: 1 }), enabled: bool() })),
     remove: method(obj({ subscriptionId: str({ min: 1 }) })),
+    // Only the editor of the routed session may pair or disconnect it; the link is never persisted or echoed.
+    connect: method(obj({ connectionUrl: str({ min: 1, max: 4096 }) }), RoutineConnection),
+    disconnect: method(obj({}), RoutineConnection),
   },
 });

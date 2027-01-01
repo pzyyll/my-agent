@@ -587,3 +587,36 @@
 		min-block-size: 48px;
 	}
 }
+
+/* Session pairing: a masked link field; the value is sent once to the server and cleared after success. */
+.pairField {
+	display: grid;
+	gap: 6px;
+	margin: 8px 0 4px;
+}
+
+.pairLabel {
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: 600;
+}
+
+.pairInput {
+	display: block;
+	inline-size: 100%;
+	min-height: 34px;
+	padding: 6px 10px;
+	border: 1px solid var(--edge);
+	border-radius: 8px;
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.pairInput:focus-visible {
+	outline: 2px solid var(--link);
+	outline-offset: 1px;
+}
+
+.pairInput:disabled {
+	opacity: 0.6;
+}

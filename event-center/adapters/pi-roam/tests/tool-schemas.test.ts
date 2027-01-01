@@ -21,6 +21,7 @@ import {
   replayEventDescription,
 } from "../delivery-schemas.ts";
 import { eventCenterTools } from "./support/legacy-tools.ts";
+import { eventConnectionTools } from "../worker.ts";
 
 const VERBS = [
   "list_sources",
@@ -169,13 +170,38 @@ test("eventCenterTools exposes all 17 closed input contracts and non-empty outpu
   }
 });
 
-test("switches keep every legacy name, keep subscribe for manage_subscription and add four independent switches", () => {
+test("switches keep every legacy name and add the four retired-tool switches plus the platform event_connection switch", () => {
   for (const legacy of LEGACY_SWITCHES) assert.ok((EVENT_CENTER_SWITCHES as readonly string[]).includes(legacy), `legacy switch ${legacy} must stay valid`);
-  for (const added of ["check_github_hook", "add_github_hook_events", "list_deliveries", "replay_event"]) {
+  for (const added of ["check_github_hook", "add_github_hook_events", "list_deliveries", "replay_event", "event_connection"]) {
     assert.ok((EVENT_CENTER_SWITCHES as readonly string[]).includes(added), `missing switch ${added}`);
   }
   assert.equal(new Set(EVENT_CENTER_SWITCHES).size, EVENT_CENTER_SWITCHES.length);
-  assert.equal(EVENT_CENTER_SWITCHES.length, 14);
+  assert.equal(EVENT_CENTER_SWITCHES.length, 15);
+});
+
+test("event_connection is the only platform tool: closed input, no session parameter, safe output without credentials", () => {
+  const declared = eventConnectionTools();
+  assert.equal(declared.length, 1);
+  const tool = declared[0] as any;
+  assert.equal(tool.name, agentTool(EventCenterToolsKind.name, "event_connection"));
+  assert.equal(tool.scope, "main");
+  assert.notEqual(tool.replay, "safe", "the tool includes writes and must not be replay safe");
+  assert.equal(tool.parameters.additionalProperties, false);
+  assert.deepEqual(tool.parameters.required, ["action"]);
+  assert.deepEqual(tool.parameters.properties.action.enum, ["status", "connect", "disconnect"]);
+  assert.equal("session" in tool.parameters.properties, false, "no parameter can select another session");
+  const decode = (args: JsonObject) => validateToolArguments(tool, { type: "toolCall", id: "test-call", name: tool.name, arguments: args });
+  assert.doesNotThrow(() => decode({ action: "status" }));
+  assert.doesNotThrow(() => decode({ action: "connect", connection_url: "https://events.example/connect#code" }));
+  assert.doesNotThrow(() => decode({ action: "disconnect" }));
+  assert.throws(() => decode({ action: "status", session: "other-session" }), /Validation failed|Invalid arguments/);
+  assert.throws(() => decode({ action: "connect", connection_url: "https://events.example/connect#code", session: "other-session" }), /Validation failed|Invalid arguments/);
+  assert.throws(() => decode({ action: "connect", connection_url: "https://events.example/connect#code", consumer_id: "c" }), /Validation failed|Invalid arguments/);
+  assert.throws(() => decode({ action: "other" }), /Validation failed|Invalid arguments/);
+  assert.equal(checkValue(tool.structuredOutputSchema, { state: "unpaired" }), undefined);
+  assert.equal(checkValue(tool.structuredOutputSchema, { state: "active", consumerId: "c", connectionId: "conn", pairedAt: "2026-01-01T00:00:00Z", name: "n" }), undefined);
+  assert.notEqual(checkValue(tool.structuredOutputSchema, { state: "active", token: "secret" }), undefined, "output schema rejects a token field");
+  assert.equal(checkValue(tool.structuredOutputSchema, { state: "revoked", consumerId: "c", legacyConsumerId: "old" }), undefined);
 });
 
 test("read-only replay annotations stay on reads and off mutations", () => {

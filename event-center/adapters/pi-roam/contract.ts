@@ -1,13 +1,17 @@
-// Data-only contracts shared by the server and web facets: the legacy per-tool switches kept for upgrade
-// compatibility and the global connection settings. The plugin no longer registers generic management tools or
-// serves a worker broker; agents call the external Event Center /mcp server. The management credential never enters
-// the worker.
-import { admin, bool, method, obj, oneOf, Server, str } from "@earendil-works/pi-roam/v1";
+// Data-only contracts shared by the server, worker and web facets: the host tool switches (kept so upgraded installs
+// keep their stored choices, with one switch for the platform event_connection tool), the global connection settings
+// kept for Provider compatibility and the worker-only broker for a session's own connection. Management tools and
+// credentials stay outside the worker.
+import { admin, bool, method, obj, oneOf, opt, Server, str, type Static } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { eventCenterPlugin } from "./plugin.ts";
 import { messages } from "./messages.ts";
 
-/** Legacy Event Center tool switches in Settings order: stored choices stay valid after the plugin stops registering tools. */
+/**
+ * Event Center tool switches in Settings order. The retired business tool switches keep their names so stored choices
+ * stay valid; they gate nothing. `event_connection` is the switch of the platform tool that pairs, inspects and
+ * disconnects this session's own Event Center connection.
+ */
 export const EVENT_CENTER_SWITCHES = [
   "list_sources",
   "watch_github_repository",
@@ -23,13 +27,25 @@ export const EVENT_CENTER_SWITCHES = [
   "add_github_hook_events",
   "list_deliveries",
   "replay_event",
+  "event_connection",
 ] as const;
 
 /**
- * The legacy Event Center tools kind: one native switch per retired tool, kept so upgraded installs remain readable
- * and their stored disabled choices are not reset. It registers no tools and gates nothing.
+ * The Event Center tools kind: host-native switches; only `event_connection` gates a tool, the retired switches stay
+ * readable so earlier disabled choices are never reset.
  */
 export const EventCenterToolsKind = eventCenterPlugin.thing("tools", toolSwitches(EVENT_CENTER_SWITCHES, "Event Center"));
+
+/** A session's own connection state. Never contains the receiver token, the Vault reference or the connection link. */
+export const EventConnectionStatus = obj({
+  state: oneOf("unpaired", "active", "revoked"),
+  consumerId: opt(str()),
+  connectionId: opt(str()),
+  pairedAt: opt(str()),
+  name: opt(str()),
+  legacyConsumerId: opt(str()),
+});
+export type EventConnectionStatus = Static<typeof EventConnectionStatus>;
 
 export const EventCenterSettingsKind = eventCenterPlugin.thing("settings", {
   version: 1,
@@ -50,5 +66,22 @@ export const EventCenterSettings = eventCenterPlugin.remote("settings-api", {
     save: method(obj(connection), status),
     setSecret: method(obj({ slot, value: str({ min: 1, max: 8192 }) }), status),
     removeSecret: method(obj({ slot }), status),
+  },
+});
+
+/**
+ * Worker-only broker for the calling session's own connection. There is no session parameter: the server derives the
+ * session from the worker principal, so a call cannot target another session. The management credential and the
+ * receiver token never enter the worker.
+ */
+export const EventConnection = eventCenterPlugin.remote("connection", {
+  version: 1,
+  params: {},
+  hostAddress: () => Server(),
+  admission: obj({}),
+  methods: {
+    status: method(obj({}), EventConnectionStatus),
+    connect: method(obj({ connectionUrl: str({ min: 1, max: 4096 }) }), EventConnectionStatus),
+    disconnect: method(obj({}), EventConnectionStatus),
   },
 });

@@ -1,7 +1,8 @@
-// Session Routines panel: the current session's copyable Consumer ID, Event Center subscriptions, local transport
-// and delivery diagnostics, and per-subscription controls. GitHub hook state is never inferred here: it stays
-// explicitly not checked and points to the Event Center skill. Writes update the confirmed state after the server
-// accepts them.
+// Session Routines panel: the current session's Event Center connection (pairing link, status, disconnect), its
+// copyable Consumer ID, subscriptions, local transport and delivery diagnostics, and per-subscription controls.
+// Pairing links and receiver tokens are never stored in page state beyond the masked input and never echoed. GitHub
+// hook state is never inferred here: it stays explicitly not checked and points to the Event Center skill. Writes
+// update the confirmed state after the server accepts them.
 import { Button, ButtonLink, CopyButton, IconButton, Switch } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { PlainAccess } from "@earendil-works/pi-roam/v1/web";
@@ -25,12 +26,13 @@ import {
   useMessages,
   useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { messages, type RoutinesWords } from "./messages.ts";
 import {
   EventCenterRoutines,
   type Routine,
   type RoutineCondition,
+  type RoutineConnection,
   type RoutineDelivery,
   type RoutineDetail,
   type RoutineDirectory,
@@ -60,6 +62,8 @@ export type RoutinesSource = {
   detail(subscriptionId: string): Promise<RoutineDetail>;
   setEnabled(subscriptionId: string, enabled: boolean): Promise<unknown>;
   remove(subscriptionId: string): Promise<unknown>;
+  connect(connectionUrl: string): Promise<RoutineConnection>;
+  disconnect(): Promise<RoutineConnection>;
 };
 
 /** Props of the props-driven view (used by the side part and by an offline browser preview). */
@@ -152,6 +156,10 @@ function RoutinesSession({
         unwrap(await latest.current.overlap((ctx) => routines.setEnabled({ subscriptionId, enabled }, ctx))),
       remove: async (subscriptionId) =>
         unwrap(await latest.current.overlap((ctx) => routines.remove({ subscriptionId }, ctx))),
+      connect: async (connectionUrl) =>
+        unwrap(await latest.current.overlap((ctx) => routines.connect({ connectionUrl }, ctx))),
+      disconnect: async () =>
+        unwrap(await latest.current.overlap((ctx) => routines.disconnect({}, ctx))),
     }),
     [routines],
   );
@@ -443,6 +451,79 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
     navigate({ kind: "log", subscriptionId, deliveryId });
   };
 
+  const applyConnection = (connection: RoutineConnection) => {
+    setSnapshot((before) => {
+      const base = before ?? {
+        configured: false,
+        canEdit: false,
+        stream: "unknown" as RoutineStream,
+        connection,
+        items: [],
+      };
+      if (connection.state !== "active") {
+        return { ...base, configured: false, stream: "unknown", connection, consumerId: undefined, items: [] };
+      }
+      return {
+        ...base,
+        configured: true,
+        connection,
+        ...(connection.consumerId ? { consumerId: connection.consumerId } : {}),
+      };
+    });
+  };
+
+  const connectSession = async (connectionUrl: string): Promise<RoutineConnection> => {
+    const connection = await source.connect(connectionUrl);
+    if (!alive.current) return connection;
+    applyConnection(connection);
+    if (connection.state === "active") {
+      const started = writeVersion.current;
+      try {
+        const list = await source.list();
+        if (!alive.current) return connection;
+        setSnapshot({ ...list, items: list.items.map((item) => reconcile(item, started)) });
+        setInitialFailed(false);
+        setInitialLoading(false);
+        setRefreshFailed(false);
+      } catch {
+        if (alive.current) setRefreshFailed(true);
+      }
+    }
+    return connection;
+  };
+
+  const disconnectSession = async (): Promise<RoutineConnection> => {
+    const connection = await source.disconnect();
+    if (!alive.current) return connection;
+    directorySeq.current++;
+    detailSeq.current++;
+    viewSeq.current++;
+    setDirectory(undefined);
+    setDirectoryLoading(false);
+    setDirectoryFailed(false);
+    setDetail(undefined);
+    setDetailLoading(false);
+    setDetailFailed(false);
+    setRemoveFailed(false);
+    setPendingIds(new Set());
+    pendingEnabled.current.clear();
+    confirmedEnabled.current.clear();
+    removedIds.current.clear();
+    setInitialLoading(false);
+    setInitialFailed(false);
+    setRefreshFailed(false);
+    setView({ kind: "list" });
+    setStamp(undefined);
+    setSnapshot((before) => ({
+      configured: false,
+      canEdit: before?.canEdit ?? false,
+      stream: "unknown",
+      connection,
+      items: [],
+    }));
+    return connection;
+  };
+
   const title =
     view.kind === "list"
       ? t("routinesTitle")
@@ -488,17 +569,30 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
   } else if (view.kind === "list") {
     content = (
       <>
-        {snapshot?.configured && snapshot.consumerId ? <ConsumerIdGroup consumerId={snapshot.consumerId} t={t} /> : null}
-        <ListView
-          snapshot={snapshot}
-          stream={stream}
-          t={t}
-          locale={locale}
-          pendingIds={pendingIds}
-          onOpen={openDetail}
-          onToggle={changeEnabled}
-          onOpenDirectory={() => void openDirectory()}
-        />
+        {snapshot ? (
+          <ConnectionCard
+            connection={snapshot.connection}
+            stream={stream}
+            canEdit={snapshot.canEdit}
+            onConnect={connectSession}
+            onDisconnect={disconnectSession}
+            t={t}
+          />
+        ) : null}
+        {snapshot && snapshot.connection.state === "active" ? (
+          <ListView
+            snapshot={snapshot}
+            stream={stream}
+            t={t}
+            locale={locale}
+            pendingIds={pendingIds}
+            onOpen={openDetail}
+            onToggle={changeEnabled}
+            onOpenDirectory={() => void openDirectory()}
+          />
+        ) : snapshot ? (
+          <DirectoryShortcut t={t} onOpen={() => void openDirectory()} />
+        ) : null}
       </>
     );
   } else if (view.kind === "directory") {
@@ -668,15 +762,6 @@ function ListView({
   readonly onOpenDirectory: () => void;
 }) {
   if (!snapshot) return null;
-  if (!snapshot.configured) {
-    return (
-      <div className={styles.empty}>
-        <CloudSyncIcon aria-hidden="true" />
-        <b>{t("setupTitle")}</b>
-        <p>{t("setupBody")}</p>
-      </div>
-    );
-  }
   if (snapshot.items.length === 0) {
     return (
       <>
@@ -777,15 +862,6 @@ function DirectoryView({
   const names = useTargetNames({ workspaces: sessions });
   const links = useLinks();
 
-  if (!directory.configured) {
-    return (
-      <div className={styles.empty}>
-        <CloudSyncIcon aria-hidden="true" />
-        <b>{t("setupTitle")}</b>
-        <p>{t("setupBody")}</p>
-      </div>
-    );
-  }
   if (directory.items.length === 0) {
     return (
       <div className={styles.empty}>
@@ -1143,15 +1219,216 @@ function EnableRow({
   );
 }
 
-function ConsumerIdGroup({ consumerId, t }: { readonly consumerId: string; readonly t: RoutinesWords }) {
+function ConnectionCard({
+  connection,
+  stream,
+  canEdit,
+  onConnect,
+  onDisconnect,
+  t,
+}: {
+  readonly connection: RoutineConnection;
+  readonly stream: RoutineStream;
+  readonly canEdit: boolean;
+  readonly onConnect: (connectionUrl: string) => Promise<RoutineConnection>;
+  readonly onDisconnect: () => Promise<RoutineConnection>;
+  readonly t: RoutinesWords;
+}) {
+  const inputId = useId();
+  const [link, setLink] = useState("");
+  const [pairing, setPairing] = useState(false);
+  const [pairFailed, setPairFailed] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectFailed, setDisconnectFailed] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    setConfirming(false);
+    setDisconnectFailed(false);
+  }, [connection.state, connection.connectionId]);
+
+  const pair = async () => {
+    const value = link.trim();
+    if (!canEdit || pairing || !value) return;
+    setPairing(true);
+    setPairFailed(false);
+    try {
+      await onConnect(value);
+      if (alive.current) setLink("");
+    } catch {
+      if (alive.current) setPairFailed(true);
+    } finally {
+      if (alive.current) setPairing(false);
+    }
+  };
+
+  const disconnect = async () => {
+    if (!canEdit || disconnecting) return;
+    setDisconnecting(true);
+    setDisconnectFailed(false);
+    try {
+      await onDisconnect();
+      if (alive.current) setConfirming(false);
+    } catch {
+      if (alive.current) setDisconnectFailed(true);
+    } finally {
+      if (alive.current) setDisconnecting(false);
+    }
+  };
+
+  if (connection.state === "active") {
+    const streamStatus = streamInfo(stream, t);
+    return (
+      <>
+        <Group title={t("connectionLabel")}>
+          <InfoRow label={t("connectionStatus")} value={<StatusPill tone="ok" label={t("statusPaired")} />} />
+          <InfoRow label={t("streamLabel")} value={<StatusPill tone={streamStatus.tone} label={streamStatus.label} />} />
+        </Group>
+        {connection.consumerId ? (
+          <Group title={t("consumerId")}>
+            <InfoRow
+              label={<span className={styles.mono}>{connection.consumerId}</span>}
+              description={t("consumerIdHint")}
+              value={
+                <CopyButton
+                  aria-label={t("copyConsumerId")}
+                  copiedLabel={t("copied")}
+                  density="compact"
+                  value={connection.consumerId}
+                />
+              }
+            />
+          </Group>
+        ) : null}
+        {confirming && canEdit ? (
+          <>
+            <div className={styles.note}>{t("disconnectConfirm")}</div>
+            {disconnectFailed ? (
+              <div className={styles.alert} role="alert">
+                {t("disconnectFailed")}
+              </div>
+            ) : null}
+            <Group>
+              <ActionButton label={t("confirmDisconnect")} danger disabled={disconnecting} onClick={() => void disconnect()} />
+              <ActionButton
+                label={t("cancel")}
+                disabled={disconnecting}
+                onClick={() => {
+                  setConfirming(false);
+                  setDisconnectFailed(false);
+                }}
+              />
+            </Group>
+          </>
+        ) : (
+          <Group>
+            <ActionButton
+              label={t("disconnectAction")}
+              disabled={!canEdit || disconnecting}
+              onClick={() => {
+                if (!canEdit) return;
+                setDisconnectFailed(false);
+                setConfirming(true);
+              }}
+            />
+          </Group>
+        )}
+      </>
+    );
+  }
+
+  const revoked = connection.state === "revoked";
   return (
-    <Group title={t("consumerId")}>
-      <InfoRow
-        label={<span className={styles.mono}>{consumerId}</span>}
-        description={t("consumerIdHint")}
-        value={<CopyButton aria-label={t("copyConsumerId")} copiedLabel={t("copied")} density="compact" value={consumerId} />}
-      />
-    </Group>
+    <>
+      <Group title={t("connectionLabel")}>
+        <InfoRow
+          label={t("connectionStatus")}
+          value={<StatusPill tone={revoked ? "bad" : "muted"} label={revoked ? t("statusRevoked") : t("statusUnpaired")} />}
+        />
+      </Group>
+      {revoked ? (
+        <div className={styles.alert} role="alert">
+          {t("revokedBody")}
+        </div>
+      ) : null}
+      {connection.consumerId ? (
+        <Group title={t("consumerId")}>
+          <InfoRow
+            label={<span className={styles.mono}>{connection.consumerId}</span>}
+            description={t("consumerIdRevokedHint")}
+            value={
+              <CopyButton
+                aria-label={t("copyConsumerId")}
+                copiedLabel={t("copied")}
+                density="compact"
+                value={connection.consumerId}
+              />
+            }
+          />
+        </Group>
+      ) : connection.legacyConsumerId ? (
+        <Group title={t("legacyConsumerLabel")}>
+          <InfoRow
+            label={<span className={styles.mono}>{connection.legacyConsumerId}</span>}
+            description={t("legacyConsumerHint")}
+            value=""
+          />
+        </Group>
+      ) : null}
+      {!revoked && connection.legacyConsumerId ? <div className={styles.note}>{t("legacyConsumerNote")}</div> : null}
+      <Group title={t("pairTitle")}>
+        <div className={styles.note}>{t("pairBody")}</div>
+      </Group>
+      {canEdit ? (
+        <>
+          {pairFailed ? (
+            <div className={styles.alert} role="alert">
+              {t("pairFailed")}
+            </div>
+          ) : null}
+          <div className={styles.pairField}>
+            <label className={styles.pairLabel} htmlFor={inputId}>
+              {t("pairingLink")}
+            </label>
+            <input
+              id={inputId}
+              className={styles.pairInput}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={link}
+              disabled={pairing}
+              onChange={(event) => {
+                setLink(event.target.value);
+                if (pairFailed) setPairFailed(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void pair();
+                }
+              }}
+            />
+            <small className={styles.small}>{t("pairingHint")}</small>
+          </div>
+          <Group>
+            <ActionButton
+              label={t("pairAction")}
+              disabled={pairing || !link.trim()}
+              onClick={() => void pair()}
+            />
+          </Group>
+        </>
+      ) : (
+        <div className={styles.note}>{t("pairViewerNote")}</div>
+      )}
+    </>
   );
 }
 

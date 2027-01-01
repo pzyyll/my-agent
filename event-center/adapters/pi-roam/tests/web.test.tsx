@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { EVENT_CENTER_SWITCHES } from "../contract.ts";
 import { SWITCH_LABEL_KEYS, messages } from "../messages.ts";
 
-test("each of the fourteen Event Center tool switches shows its own operation name", () => {
-  assert.equal(EVENT_CENTER_SWITCHES.length, 14);
+test("each of the fifteen Event Center tool switches shows its own operation name", () => {
+  assert.equal(EVENT_CENTER_SWITCHES.length, 15);
   const catalog = (messages.translations as unknown as Array<{ locale?: string; messages?: Record<string, string> }>).find((entry) => entry.locale === "en")?.messages;
   assert.ok(catalog, "English messages catalog exists");
   const labels = EVENT_CENTER_SWITCHES.map((name) => {

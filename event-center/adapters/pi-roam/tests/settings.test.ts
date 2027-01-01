@@ -1,6 +1,8 @@
+// Owner-only global Event Center settings kept for upgrades and the independent Provider compatibility path, plus the
+// boundary that session settings never auto-provision a consumer and old management credentials/environment variables
+// never start session consumption. Isolated Pi test servers and local HTTP fixtures only.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,6 +14,7 @@ import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { EventCenterRoutines } from "../routines.ts";
 import { EventCenterSettings } from "../contract.ts";
+import { createReceiverFixture } from "./support/receiver-fixture.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const baseUrl = "http://127.0.0.1:18085";
@@ -58,39 +61,16 @@ test("one connection config stores the Event Center and optional legacy GitHub t
   } finally { await host?.close(ctx); }
 });
 
-test("session consumer binding is automatic, reused across restarts, exposed for MCP targeting and never exposes the management key", async () => {
-  const saved = { url: process.env.EVENT_CENTER_URL, admin: process.env.EVENT_CENTER_ADMIN_KEY };
-  delete process.env.EVENT_CENTER_URL; delete process.env.EVENT_CENTER_ADMIN_KEY;
-  const state = { consumers: [] as { id: string; name: string; status: string }[], requests: [] as { method: string; path: string }[] };
-  const send = (res: any, status: number, value?: unknown) => {
-    if (value === undefined) { res.writeHead(status); res.end(); return; }
-    res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value));
-  };
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
-    state.requests.push({ method: req.method ?? "GET", path: url.pathname });
-    if (req.method === "GET" && url.pathname === "/api/v1/deliveries/stream") {
-      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform" });
-      res.write(": connected\n\n");
-      req.on("close", () => res.end());
-      return;
-    }
-    if (req.method === "GET" && url.pathname === "/api/v1/consumers") return send(res, 200, { items: state.consumers });
-    if (req.method === "POST" && url.pathname === "/api/v1/consumers") {
-      if (state.consumers.some((c) => c.name === body.name)) return send(res, 409, { title: "Conflict" });
-      const consumer = { id: `consumer-${state.consumers.length + 1}`, name: body.name, status: "active" };
-      state.consumers.push(consumer);
-      return send(res, 201, consumer);
-    }
-    if (req.method === "GET" && url.pathname === "/api/v1/subscriptions") return send(res, 200, { items: [] });
-    return send(res, 404, { title: "Not Found" });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
+test("session settings never auto-provision a consumer; old management env vars and global credentials never start session delivery", async () => {
+  const saved = Object.fromEntries(["EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_SESSION", "EVENT_CENTER_TRANSPORT"].map((key) => [key, process.env[key]]));
+  const fixture = await createReceiverFixture();
+  const fixtureUrl = await fixture.listen();
+  process.env.EVENT_CENTER_URL = fixtureUrl;
+  process.env.EVENT_CENTER_ADMIN_KEY = "ec_operator_only_admin";
+  process.env.EVENT_CENTER_CONSUMER_KEY = "ec_legacy_consumer_key";
+  process.env.EVENT_CENTER_CONSUMER_ID = "11111111-1111-1111-1111-111111111111";
+  process.env.EVENT_CENTER_SESSION = "legacy-session";
+  process.env.EVENT_CENTER_TRANSPORT = "long-poll";
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "ec-settings-bind-")));
   let host: TestServer | undefined;
   let routines: any;
@@ -107,40 +87,34 @@ test("session consumer binding is automatic, reused across restarts, exposed for
       by: { kind: "person", person: boss.person },
     }, ctx)) as unknown as SessionId;
     const settings = await client.get(EventCenterSettings, {}, ctx);
-    await settings.save({ baseUrl: `http://127.0.0.1:${address.port}` }, ctx);
-    await settings.setSecret({ slot: "token", value: "ec-secret-admin-key" }, ctx);
+    await settings.save({ baseUrl: fixtureUrl }, ctx);
+    await settings.setSecret({ slot: "token", value: "ec_secret_admin_key" }, ctx);
     settings.release();
 
     routines = await client.get(EventCenterRoutines, { session }, ctx);
-    const first = await routines.list({}, ctx);
-    assert.equal(first.configured, true);
-    assert.equal(state.consumers.length, 1, "opening the session's settings binds one consumer automatically");
-    assert.equal(state.consumers[0]!.name, `pi-roam-${session}`);
-    assert.equal(first.consumerId, state.consumers[0]!.id, "the session settings expose the copyable Consumer ID for MCP");
-    assert.equal(JSON.stringify(first).includes("ec-secret-admin-key"), false, "the management key never reaches the session");
-    assert.ok(!state.requests.some((r) => /\/keys(\/|$)/.test(r.path)), "no API key is created");
-    assert.equal(state.requests.filter((r) => r.method === "POST" && r.path === "/api/v1/consumers").length, 1);
-
-    const again = await routines.list({}, ctx);
-    assert.equal(again.consumerId, first.consumerId);
-    assert.equal(state.consumers.length, 1, "a second read reuses the stored consumer");
-    assert.equal(state.requests.filter((r) => r.method === "POST" && r.path === "/api/v1/consumers").length, 1);
+    const snapshot = await routines.list({}, ctx);
+    assert.equal(snapshot.connection.state, "unpaired", "opening a session's settings does not bind it implicitly");
+    assert.deepEqual(snapshot.items, []);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(fixture.state.requests.length, 0, "global management credentials and old env variables start no consumer, stream or claim");
+    assert.equal(JSON.stringify(snapshot).includes("ec_secret_admin_key"), false, "the management key never reaches the session snapshot");
+    assert.equal(JSON.stringify(snapshot).includes("ec_legacy_consumer_key"), false);
     routines.release();
 
     host = await host.restart(ctx);
     const client2 = await host.client(await owner(host, ctx), ctx);
     routines = await client2.get(EventCenterRoutines, { session }, ctx);
     const afterRestart = await routines.list({}, ctx);
-    assert.equal(afterRestart.consumerId, first.consumerId, "the binding survives a restart and is reused");
-    assert.equal(state.consumers.length, 1, "a restart creates no second consumer");
-    assert.equal(state.requests.filter((r) => r.method === "POST" && r.path === "/api/v1/consumers").length, 1);
-    assert.equal(JSON.stringify(afterRestart).includes("ec-secret-admin-key"), false);
+    assert.equal(afterRestart.connection.state, "unpaired");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(fixture.state.requests.length, 0, "a restart still starts no delivery without an explicit pairing");
   } finally {
     routines?.release?.();
     await host?.close(ctx).catch(() => {});
-    server.closeAllConnections(); server.close();
-    if (saved.url === undefined) delete process.env.EVENT_CENTER_URL; else process.env.EVENT_CENTER_URL = saved.url;
-    if (saved.admin === undefined) delete process.env.EVENT_CENTER_ADMIN_KEY; else process.env.EVENT_CENTER_ADMIN_KEY = saved.admin;
+    await fixture.close();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });

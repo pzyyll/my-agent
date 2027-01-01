@@ -14,6 +14,7 @@ import {
   type RoutineDelivery,
   type RoutineDetail,
   type RoutineDirectory,
+  type RoutineConnection,
   type RoutineSnapshot,
   type RoutineStream,
 } from "../routines.ts";
@@ -68,10 +69,24 @@ const directoryData = (over: Partial<RoutineDirectory> = {}): RoutineDirectory =
   ...over,
 });
 
+const connection = (over: Partial<RoutineConnection> = {}): RoutineConnection => ({
+  state: "active",
+  consumerId: "consumer-72",
+  connectionId: "conn-72",
+  pairedAt: "2026-12-31T08:00:00Z",
+  name: "pi-roam-session-a",
+  status: "active",
+  ...over,
+});
+
+const unpaired = (over: Partial<RoutineConnection> = {}): RoutineConnection =>
+  connection({ state: "unpaired", consumerId: undefined, connectionId: undefined, pairedAt: undefined, name: undefined, status: undefined, ...over });
+
 const snapshot = (over: Partial<RoutineSnapshot> = {}): RoutineSnapshot => ({
   configured: true,
   canEdit: true,
   stream: "connected",
+  connection: connection(),
   consumerId: "consumer-72",
   items: [routine()],
   ...over,
@@ -93,6 +108,8 @@ type Implementations = {
   detail?: (session: string, subscriptionId: string) => Promise<RoutineDetail> | RoutineDetail;
   setEnabled?: (session: string, subscriptionId: string, enabled: boolean) => Promise<unknown> | unknown;
   remove?: (session: string, subscriptionId: string) => Promise<unknown> | unknown;
+  connect?: (session: string, connectionUrl: string) => Promise<RoutineConnection> | RoutineConnection;
+  disconnect?: (session: string) => Promise<RoutineConnection> | RoutineConnection;
   authorize?: boolean;
 };
 
@@ -164,6 +181,16 @@ async function openPanel(options: {
                     calls.push({ name: "remove", session: params.session, args: { subscriptionId } });
                     if (impl.remove) await impl.remove(params.session, subscriptionId);
                     return null;
+                  },
+                  connect: async ({ connectionUrl }: { connectionUrl: string }) => {
+                    calls.push({ name: "connect", session: params.session, args: { connectionUrl } });
+                    if (impl.connect) return await impl.connect(params.session, connectionUrl);
+                    return connection({ state: "active", consumerId: "consumer-new", connectionId: "conn-new" });
+                  },
+                  disconnect: async () => {
+                    calls.push({ name: "disconnect", session: params.session });
+                    if (impl.disconnect) return await impl.disconnect(params.session);
+                    return unpaired();
                   },
                 };
               },
@@ -277,17 +304,19 @@ test("live stream state updates without a refresh or another stream", async (t) 
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
   setStream("disconnected");
   await see("Disconnected");
-  await see("The consumer connection has stopped. Check the Event Center credentials.");
+  await see("The event stream has stopped. Pair this session again with a new connection link if it was revoked.");
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
   assert.equal(calls.filter((call) => call.name === "detail").length, 0);
   assert.deepEqual(page.errors, []);
 });
 
-test("setup, empty, paused, failed and unknown states stay distinct", async (t) => {
-  const first = await openPanel({ snapshot: snapshot({ configured: false, items: [] }) });
+test("unpaired, empty, paused, failed and unknown states stay distinct", async (t) => {
+  const first = await openPanel({
+    snapshot: snapshot({ configured: false, stream: "unknown", connection: unpaired(), consumerId: undefined, items: [] }),
+  });
   try {
-    await see("Event Center is not configured");
-    await see("Ask the Pi owner to connect Event Center in Settings.");
+    await see("Pair this session with Event Center");
+    await see("Not paired");
     assert.equal(callsOf(first).length, 1);
   } finally {
     await first.page.close(context);
@@ -420,8 +449,8 @@ test("the directory marks the current session and follows a native link to anoth
   assert.ok(move.to.includes(SESSION_B), move.to);
 });
 
-test("directory loading, failure retry, empty and unconfigured states stay explicit", async (t) => {
-  let mode: "fail" | "empty" | "setup" = "fail";
+test("directory loading, failure retry and empty states stay explicit", async (t) => {
+  let mode: "fail" | "empty" = "fail";
   const pending = deferred<RoutineDirectory>();
   let wait = false;
   const { page, calls } = await openPanel({
@@ -430,8 +459,7 @@ test("directory loading, failure retry, empty and unconfigured states stay expli
       directory: () => {
         if (wait) return pending.promise;
         if (mode === "fail") return Promise.reject(new Error("refused"));
-        if (mode === "empty") return { configured: true, items: [] };
-        return { configured: false, items: [] };
+        return { configured: true, items: [] };
       },
     },
   });
@@ -460,12 +488,8 @@ test("directory loading, failure retry, empty and unconfigured states stay expli
   assert.equal(calls.filter((call) => call.name === "directory").length, 3);
   await page.user.click(page.screen.getByRole("button", { name: "Back" }));
   await see("No subscriptions in this session");
-
-  mode = "setup";
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
-  await see("Event Center is not configured");
-  await see("Ask the Pi owner to connect Event Center in Settings.");
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
+  assert.deepEqual(page.errors, []);
 });
 
 test("a failed directory refresh keeps the last confirmed list", async (t) => {
@@ -1030,5 +1054,201 @@ test("technical details show single-type rules and Chinese labels cover event ru
   await see("conclusion in failure");
   await page.user.click(page.screen.getByText("技术详情"));
   await see('{"types":[],"rules":[{"type":"github.issue.opened","conditions":[{"field":"conclusion","operator":"in","values":["failure"]}]}]}');
+  assert.deepEqual(page.errors, []);
+});
+
+test("an unpaired session shows a masked pairing link input to editors and pairs on submit", async (t) => {
+  let paired = false;
+  const link = "https://events.example/connect#one-time-secret-code";
+  const active = connection({ consumerId: "consumer-new", connectionId: "conn-new", name: "pi-roam-session-a" });
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ configured: false, stream: "unknown", connection: unpaired(), consumerId: undefined, items: [] }),
+    impl: {
+      list: () =>
+        paired
+          ? snapshot({ connection: active, consumerId: "consumer-new", items: [routine({ consumerId: "consumer-new" })] })
+          : snapshot({ configured: false, stream: "unknown", connection: unpaired(), consumerId: undefined, items: [] }),
+      connect: (_session, connectionUrl) => {
+        assert.equal(connectionUrl, link);
+        paired = true;
+        return active;
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await see("Pair this session with Event Center");
+  await see("Not paired");
+  const input = page.screen.getByLabelText("Connection link") as HTMLInputElement;
+  assert.equal(input.type, "password");
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Pair this session" })), true);
+  fireEvent.change(input, { target: { value: link } });
+  await waitFor(() => assert.equal(isDisabled(page.screen.getByRole("button", { name: "Pair this session" })), false));
+  await page.user.click(page.screen.getByRole("button", { name: "Pair this session" }));
+  await see("Paired");
+  await see("consumer-new");
+  await see("pi-x-ide");
+  assert.deepEqual(
+    calls.filter((call) => call.name === "connect").map((call) => ({ name: call.name, session: call.session, args: call.args })),
+    [{ name: "connect", session: "session-a", args: { connectionUrl: link } }],
+  );
+  await waitFor(() => assert.equal(document.body.innerHTML.includes("one-time-secret-code"), false));
+  assert.equal(page.screen.queryByLabelText("Connection link"), null);
+  assert.equal(JSON.stringify(calls).includes("one-time-secret-code"), true, "the link was only passed to the pairing call");
+  await waitFor(() => assert.equal(JSON.stringify(calls.filter((call) => call.name !== "connect")).includes("one-time-secret-code"), false));
+  assert.deepEqual(page.errors, []);
+});
+
+test("pairing failure is safe, leaves the session unpaired and never echoes the link", async (t) => {
+  const link = "https://events.example/connect#failed-secret-code";
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ configured: false, stream: "unknown", connection: unpaired(), consumerId: undefined, items: [] }),
+    impl: { connect: () => Promise.reject(new Error(`raw upstream detail ${link}`)) },
+  });
+  t.after(() => page.close(context));
+  await see("Pair this session with Event Center");
+  fireEvent.change(page.screen.getByLabelText("Connection link"), { target: { value: link } });
+  await waitFor(() => assert.equal(isDisabled(page.screen.getByRole("button", { name: "Pair this session" })), false));
+  await page.user.click(page.screen.getByRole("button", { name: "Pair this session" }));
+  await see("Pairing failed. Check the link and ask the Event Center admin for a new one if it expired.");
+  await see("Not paired");
+  assert.equal(bodyText().includes("raw upstream detail"), false);
+  assert.equal(bodyText().includes("failed-secret-code"), false);
+  await waitFor(() => assert.equal(isDisabled(page.screen.getByRole("button", { name: "Pair this session" })), false));
+  assert.equal((page.screen.getByLabelText("Connection link") as HTMLInputElement).type, "password");
+  assert.equal(calls.filter((call) => call.name === "connect").length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("readers cannot pair or disconnect", async (t) => {
+  const unpairedPanel = await openPanel({
+    snapshot: snapshot({ configured: false, stream: "unknown", connection: unpaired(), consumerId: undefined, items: [], canEdit: false }),
+  });
+  try {
+    await see("Only an editor of this session can pair or disconnect it.");
+    assert.equal(unpairedPanel.page.screen.queryByLabelText("Connection link"), null);
+    assert.equal(unpairedPanel.page.screen.queryByRole("button", { name: "Pair this session" }), null);
+  } finally {
+    await unpairedPanel.page.close(context);
+  }
+  const activePanel = await openPanel({ snapshot: snapshot({ canEdit: false }) });
+  try {
+    await see("pi-x-ide");
+    const disconnect = activePanel.page.screen.getByRole("button", { name: "Disconnect session" }) as HTMLButtonElement;
+    assert.equal(isDisabled(disconnect), true);
+    fireEvent.click(disconnect);
+    assert.equal(activePanel.page.screen.queryByText(/Disconnect this session\?/), null);
+    assert.equal(activePanel.calls.filter((call) => call.name === "disconnect").length, 0);
+  } finally {
+    await activePanel.page.close(context);
+  }
+});
+
+test("disconnecting confirms, shows the unpaired state and preserves the connection on failure", async (t) => {
+  const pending = deferred<RoutineConnection>();
+  const { page, calls } = await openPanel({ impl: { disconnect: () => pending.promise } });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect session" }));
+  await see("Disconnect this session? It stops receiving events here. This session's subscriptions stay on its Consumer; pair again with a new link to resume.");
+  await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+  assert.equal(page.screen.queryByText(/Disconnect this session\?/), null);
+  assert.equal(calls.filter((call) => call.name === "disconnect").length, 0);
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect session" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => assert.equal(calls.filter((call) => call.name === "disconnect").length, 1));
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Disconnect" })), true);
+  pending.resolve(unpaired());
+  await see("Pair this session with Event Center");
+  await see("Not paired");
+  assert.equal(bodyText().includes("pi-x-ide"), false);
+  assert.equal(page.screen.queryByRole("button", { name: "Disconnect session" }), null);
+  assert.equal(page.screen.queryByRole("button", { name: "Copy Consumer ID" }), null);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a failed disconnect keeps the confirmed connection", async (t) => {
+  const { page, calls } = await openPanel({ impl: { disconnect: () => Promise.reject(new Error("raw disconnect failure")) } });
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect session" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect" }));
+  await see("Disconnect failed. The connection is unchanged. Try again.");
+  await see("Paired");
+  await see("consumer-72");
+  await see("pi-x-ide");
+  assert.equal(bodyText().includes("raw disconnect failure"), false);
+  assert.equal(calls.filter((call) => call.name === "disconnect").length, 1);
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Disconnect" })), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a revoked connection shows its status and lets an editor pair again with a new link", async (t) => {
+  const revoked = connection({ state: "revoked", consumerId: "consumer-72", connectionId: "conn-old", name: undefined, status: undefined });
+  let paired = false;
+  const active = connection({ state: "active", consumerId: "consumer-90", connectionId: "conn-new", name: "pi-roam-session-a", status: "active" });
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ configured: false, stream: "unknown", connection: revoked, consumerId: "consumer-72", items: [] }),
+    impl: {
+      list: () =>
+        paired
+          ? snapshot({ connection: active, consumerId: "consumer-90", items: [routine({ consumerId: "consumer-90" })] })
+          : snapshot({ configured: false, stream: "unknown", connection: revoked, consumerId: "consumer-72", items: [] }),
+      connect: () => {
+        paired = true;
+        return active;
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await see("Revoked");
+  await see("This connection was revoked. Pair this session again with a new link.");
+  await see("consumer-72");
+  await see("Delivery for this Consumer is paused until this session is paired again.");
+  assert.ok(page.screen.getByLabelText("Connection link"));
+  fireEvent.change(page.screen.getByLabelText("Connection link"), { target: { value: "https://events.example/connect#new-code" } });
+  await waitFor(() => assert.equal(isDisabled(page.screen.getByRole("button", { name: "Pair this session" })), false));
+  await page.user.click(page.screen.getByRole("button", { name: "Pair this session" }));
+  await see("Paired");
+  await see("consumer-90");
+  await see("pi-x-ide");
+  assert.equal(calls.filter((call) => call.name === "connect").length, 1);
+  await waitFor(() => assert.equal(bodyText().includes("new-code"), false));
+  assert.deepEqual(page.errors, []);
+});
+
+test("Chinese pairing messages render for the session panel", async (t) => {
+  const { page } = await openPanel({
+    language: "zh-CN",
+    withFacet: true,
+    snapshot: snapshot({ configured: false, stream: "unknown", connection: unpaired(), consumerId: undefined, items: [] }),
+  });
+  t.after(() => page.close(context));
+  await see("配对当前会话");
+  await see("未配对");
+  await see("粘贴 Event Center 管理员签发的一次性连接链接，当前会话即可接收事件。每个会话有独立连接。");
+  assert.ok(page.screen.getByLabelText("连接链接"));
+  assert.ok(page.screen.getByRole("button", { name: "配对当前会话" }));
+  assert.deepEqual(page.errors, []);
+});
+
+test("an unpaired session with an older Consumer shows a pending binding and keeps the old Consumer read-only", async (t) => {
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({
+      configured: false,
+      stream: "unknown",
+      connection: unpaired({ legacyConsumerId: "consumer-old" }),
+      consumerId: undefined,
+      items: [],
+    }),
+  });
+  t.after(() => page.close(context));
+  await see("Not paired");
+  await see("Previous Consumer ID");
+  await see("consumer-old");
+  await see("Saved by an earlier plugin version. It is not used for delivery.");
+  await see("This session kept its older Consumer and subscriptions but receives no events until it is paired again.");
+  assert.ok(page.screen.getByLabelText("Connection link"), "an editor can pair the legacy session with a new link");
+  assert.equal(page.screen.queryByRole("button", { name: "Copy Consumer ID" }), null, "the old Consumer is display-only");
+  assert.deepEqual(calls.map((call) => call.name), ["list"], "displaying the legacy session triggers no Event Center write");
   assert.deepEqual(page.errors, []);
 });

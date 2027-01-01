@@ -1,15 +1,15 @@
-// Real end-to-end integration: the actual Go Event Center server (built binary + real PostgreSQL container, genuine
-// migrations, River dispatch, claim/ACK persistence) -> real Pi Roam test host running the native Event Center plugin.
-// The REST operator creates the inbound webhook source and keeps its one-time signing secret in this test. A separate
-// Streamable HTTP MCP client manages subscriptions for the Consumer that the real plugin binds to its session. Signed
-// GitHub webhooks become events, are delivered through Go's claim API to the session's main conversation, and are
-// acknowledged in Go. No old plugin management tools and no external GitHub or network service are touched.
+// Real end-to-end integration: the actual Go Event Center server (built binary + real isolated PostgreSQL container,
+// genuine migrations, webhooks, River dispatch, receiver claim/ACK/NACK) behind a loopback proxy, and a real Pi Roam
+// test host running the native Event Center plugin. Only the operator (this test) holds the management key. The plugin
+// starts from clean configuration (no global token, no legacy environment), pairs through one-time links issued by
+// REST or MCP manage_consumer_connection, and consumes exclusively through /api/v1/receiver/* with its per-session
+// receiver token. No real database, credential or external service is touched.
 import assert from "node:assert/strict";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import { createConnection } from "node:net";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
+import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,49 +17,68 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context, idOf, ThingsList, until, type SessionId } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { AgentConversation, AgentKind } from "@earendil-works/pi-roam/v1/sessions";
-import { builtInPlugin, ids, owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore, type PagePerson, type TestServer } from "@earendil-works/pi-roam/v1/testing";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-roam/v1/worker";
-import { EventCenterSettings } from "../contract.ts";
+import { AgentConversation, AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { owner, person, TEST_MODEL_PROVIDER, testModelProvider, testServer, thingsStore, ids, type TestServer } from "@earendil-works/pi-roam/v1/testing";
 import { EventCenterRoutines } from "../routines.ts";
 import { EventCenterProvider } from "@event-center/pi-roam/contract.server";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SERVER_DIR = fileURLToPath(new URL("../../../server/", import.meta.url));
 const MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-11-25", "2025-03-26", "2024-11-05"] as const;
+const LEGACY_ENV_KEYS = [
+  "EVENT_CENTER_URL",
+  "EVENT_CENTER_ADMIN_KEY",
+  "EVENT_CENTER_CONSUMER_KEY",
+  "EVENT_CENTER_CONSUMER_ID",
+  "EVENT_CENTER_SESSION",
+  "EVENT_CENTER_TRANSPORT",
+  "EVENT_CENTER_WAIT_SECONDS",
+  "EVENT_CENTER_LIMIT",
+  "EVENT_CENTER_POLL_INTERVAL_MS",
+  "EVENT_CENTER_GITHUB_API_URL",
+  "EVENT_CENTER_GITHUB_TOKEN",
+] as const;
 
 async function freePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once("error", reject);
-    s.listen(0, "127.0.0.1", () => {
-      const address = s.address();
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
-      s.close(() => resolve(port));
+      server.close(() => resolve(port));
     });
   });
 }
 
-async function waitFor<T>(probe: () => T | undefined | Promise<T | undefined>, what: string, timeoutMs = 40000): Promise<T> {
+async function waitFor<T>(probe: () => T | undefined | Promise<T | undefined>, what: string, timeoutMs = 30000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
   for (;;) {
     try {
       const got = await probe();
       if (got !== undefined) return got;
-    } catch (error) { lastError = error; }
+    } catch (error) {
+      lastError = error;
+    }
     if (Date.now() > deadline) throw new Error("timed out waiting for " + what + (lastError ? ": " + String(lastError) : ""));
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((resolve) => setTimeout(resolve, 80));
   }
 }
 
-function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function waitExit(child: ChildProcess, timeoutMs = 10000): Promise<void> {
   if (child.exitCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} resolve(); }, timeoutMs);
-    child.once("exit", () => { clearTimeout(timer); resolve(); });
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch { /* ignore */ }
+      resolve();
+    }, timeoutMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
   });
 }
 
@@ -71,6 +90,23 @@ function portOpen(port: number): Promise<boolean> {
     socket.once("timeout", () => { socket.destroy(); resolve(false); });
     socket.once("error", () => resolve(false));
   });
+}
+
+function filesOf(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const file = path.join(dir, name);
+    return statSync(file).isDirectory() ? filesOf(file) : [file];
+  });
+}
+
+function assertNoPlaintext(dir: string, secrets: readonly string[], what: string) {
+  for (const file of filesOf(dir)) {
+    const data = readFileSync(file);
+    for (const secret of secrets) {
+      if (!secret) continue;
+      assert.equal(data.includes(Buffer.from(secret)), false, `${what} must not be stored in plaintext (${path.basename(file)})`);
+    }
+  }
 }
 
 type McpToolError = { code: string; message: string };
@@ -92,19 +128,19 @@ function parseMcpRpc(body: string, contentType: string, wantId: number): any {
         return parsed;
       }
     }
-    throw new Error(`MCP SSE response missing JSON-RPC message id ${wantId}: ${trimmed}`);
+    throw new Error(`MCP SSE response missing JSON-RPC message id ${wantId}`);
   }
   const parsed = JSON.parse(trimmed);
   if (Array.isArray(parsed)) {
     const found = parsed.find((message: any) => message?.id === wantId);
-    if (!found) throw new Error(`MCP batch response missing JSON-RPC message id ${wantId}: ${trimmed}`);
+    if (!found) throw new Error(`MCP batch response missing JSON-RPC message id ${wantId}`);
     return found;
   }
-  if (parsed?.id !== wantId) throw new Error(`MCP response id ${parsed?.id} does not match request ${wantId}: ${trimmed}`);
+  if (parsed?.id !== wantId) throw new Error(`MCP response id ${parsed?.id} does not match request ${wantId}`);
   return parsed;
 }
 
-/** Independent Streamable HTTP MCP client. It only speaks /mcp over HTTP; it never uses server internals or the plugin. */
+/** Independent Streamable HTTP MCP client; it never uses server internals or the plugin. */
 class McpClient {
   readonly endpoint: string;
   calls = 0;
@@ -126,21 +162,15 @@ class McpClient {
         capabilities: {},
         clientInfo: { name: "event-center-go-pi-e2e", version: "1.0.0" },
       }, false);
-      if (response.status === 404 || response.status === 405) {
-        throw new Error(`MCP endpoint unavailable: HTTP ${response.status}: ${response.body}`);
-      }
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(`MCP authentication failed: HTTP ${response.status}: ${response.body}`);
-      }
-      if (response.status < 200 || response.status >= 300) { lastError = `HTTP ${response.status}: ${response.body}`; continue; }
+      if (response.status === 404 || response.status === 405) throw new Error(`MCP endpoint unavailable: HTTP ${response.status}`);
+      if (response.status === 401 || response.status === 403) throw new Error(`MCP authentication failed: HTTP ${response.status}`);
+      if (response.status < 200 || response.status >= 300) { lastError = `HTTP ${response.status}`; continue; }
       if (!response.rpc) { lastError = "empty response"; continue; }
-      if (response.rpc.error) { lastError = `JSON-RPC ${response.rpc.error.code}: ${response.rpc.error.message}`; continue; }
+      if (response.rpc.error) { lastError = `JSON-RPC ${response.rpc.error.code}`; continue; }
       const negotiated = response.rpc.result?.protocolVersion;
       this.protocolVersion = typeof negotiated === "string" && negotiated ? negotiated : version;
       const initialized = await this.post("notifications/initialized", undefined, true);
-      if (initialized.status < 200 || initialized.status >= 300) {
-        throw new Error(`MCP initialized notification failed: HTTP ${initialized.status}: ${initialized.body}`);
-      }
+      if (initialized.status < 200 || initialized.status >= 300) throw new Error(`MCP initialized notification HTTP ${initialized.status}`);
       return;
     }
     throw new Error("MCP initialize failed: " + lastError);
@@ -168,16 +198,14 @@ class McpClient {
   }
   async listTools(): Promise<string[]> {
     const response = await this.post("tools/list", {}, false);
-    if (response.status < 200 || response.status >= 300) throw new Error(`MCP tools/list HTTP ${response.status}: ${response.body}`);
-    if (response.rpc?.error) throw new Error(`MCP tools/list error ${response.rpc.error.code}: ${response.rpc.error.message}`);
+    if (response.status < 200 || response.status >= 300) throw new Error(`MCP tools/list HTTP ${response.status}`);
+    if (response.rpc?.error) throw new Error(`MCP tools/list error ${response.rpc.error.code}`);
     return (response.rpc?.result?.tools ?? []).map((tool: any) => String(tool.name));
   }
   async call(name: string, args: Record<string, unknown> = {}): Promise<McpCallOutcome> {
     const response = await this.post("tools/call", { name, arguments: args }, false);
-    if (response.status === 401 || response.status === 403) {
-      return { ok: false, error: { code: "unauthorized", message: `HTTP ${response.status}: ${response.body}` } };
-    }
-    if (response.status < 200 || response.status >= 300) throw new Error(`MCP tools/call ${name}: HTTP ${response.status}: ${response.body}`);
+    if (response.status === 401 || response.status === 403) return { ok: false, error: { code: "unauthorized", message: `HTTP ${response.status}` } };
+    if (response.status < 200 || response.status >= 300) throw new Error(`MCP tools/call ${name}: HTTP ${response.status}`);
     if (!response.rpc) throw new Error(`MCP tools/call ${name}: empty response`);
     if (response.rpc.error) return { ok: false, error: { code: "rpc_error", message: `${response.rpc.error.code}: ${response.rpc.error.message}` } };
     const result = response.rpc.result ?? {};
@@ -209,174 +237,220 @@ async function toolOK(mcp: McpClient, name: string, args: Record<string, unknown
   return outcome.value;
 }
 
-async function toolError(mcp: McpClient, name: string, args: Record<string, unknown> = {}): Promise<McpToolError> {
-  const outcome = await mcp.call(name, args);
-  assert.equal(outcome.ok, false, `MCP ${name} unexpectedly succeeded: ${JSON.stringify(outcome.ok ? outcome.value : outcome.error)}`);
-  if (outcome.ok) throw new Error("unreachable");
-  assert.ok(outcome.error.code.length > 0, "MCP tool error carries a code");
-  assert.ok(outcome.error.message.length > 0, "MCP tool error carries a message");
-  return outcome.error;
+type EntryLike = { model?: Array<{ role?: string; content?: unknown }>; data?: any };
+
+function entryText(entry: EntryLike): string {
+  const parts = Array.isArray(entry.model?.[0]?.content) ? (entry.model![0]!.content as Array<{ text?: string }>) : [];
+  return parts.map((part) => part.text ?? "").join("\n");
 }
 
-test("real Go Event Center MCP + Pi test host: operator source, MCP subscription on plugin consumer, wake-up, offline backlog and recovery", async () => {
+async function transcriptEntries(conv: any): Promise<EntryLike[]> {
+  const page = await conv.entries({ limit: 100, order: "ascending" }, context) as { items?: EntryLike[] };
+  return page.items ?? [];
+}
+
+async function countEventEntries(conv: any, eventId: string): Promise<number> {
+  try {
+    return (await transcriptEntries(conv)).filter((entry) => {
+      const first = entry.model?.[0];
+      return (
+        first?.role === "user" &&
+        entryText(entry).includes(`Event ID: ${eventId}`) &&
+        entry.data?.author?.plugin === "event.center" &&
+        entry.data?.author?.name === "Event Center"
+      );
+    }).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function mainConversation(t: TestServer, session: SessionId): Promise<any> {
+  return await t.host.root(async (root: any) => {
+    const listed = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+    try {
+      const watch = await listed.list.watch(root);
+      const row = watch.value.rows.find((r: any) => r.from === null && r.kind === AgentKind.name);
+      await watch.stop();
+      const agent = await root.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row)! });
+      try {
+        return await until(agent.main, (value: any) => value !== null, context);
+      } finally {
+        agent.release();
+      }
+    } finally {
+      listed.release();
+    }
+  }, context);
+}
+
+async function openSession(t: TestServer, dir: string, script: readonly string[]) {
+  const boss = await owner(t, context);
+  const client = await t.client(boss, context);
+  const store = await thingsStore(t.host, context);
+  const device = await t.host.root(async (root: any) => (await root.get(OneThing, { kind: ThisDevice.name })).thing.value, context);
+  const folder = path.join(dir, "session");
+  mkdirSync(folder, { recursive: true });
+  const session = (await store.makeWorkspace({
+    kind: SessionWorkspace.name,
+    workspace: store.pi,
+    name: "Go E2E receiver session",
+    input: { shared: true, location: { kind: "folder", location: { machine: device as never, folder: ids.folder(folder) } } },
+    by: { kind: "person", person: boss.person },
+  }, context)) as unknown as SessionId;
+  const provider = await testModelProvider(t, { workspace: store.pi, by: boss, script }, context);
+  const main = await t.host.root(async (root: any) => {
+    const listed = await root.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+    try {
+      const watch = await listed.list.watch(root);
+      const row = watch.value.rows.find((r: any) => r.from === null && r.kind === AgentKind.name);
+      await watch.stop();
+      const agent = await root.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row)! });
+      try {
+        await agent.setModel!({ model: { provider: provider as never, model: ids.model("faux-1"), thinking: "off" } }, root);
+        return await until(agent.main, (value: any) => value !== null, context);
+      } finally {
+        agent.release();
+      }
+    } finally {
+      listed.release();
+    }
+  }, context);
+  const conv = await client.get(AgentConversation, { session, conversation: main }, context);
+  return { boss, client, store, session, conv };
+}
+
+test("real Go Event Center server + Pi host: one-time link pairing, receiver-only delivery, restart, refusal NACK, disconnect/rebind and viewer limits", async () => {
   const tempRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "event-center-go-pi-")));
-  const workspaceDir = path.join(tempRoot, "workspace");
-  mkdirSync(workspaceDir, { recursive: true });
   const container = "ec-pi-e2e-" + randomUUID().slice(0, 8);
   const dbPort = await freePort();
   const apiPort = await freePort();
   const proxyPort = await freePort();
   const goUrl = `http://127.0.0.1:${apiPort}`;
   const baseUrl = `http://127.0.0.1:${proxyPort}`;
-  const masterKey = Buffer.alloc(32, 9).toString("base64");
   const databaseUrl = `postgres://eventcenter:eventcenter@127.0.0.1:${dbPort}/eventcenter?sslmode=disable`;
+  const masterKey = Buffer.alloc(32, 9).toString("base64");
 
-  // Transparent loopback HTTP proxy to count SSE opens, heartbeats, claims, and simulate disconnects and ACK faults.
+  const savedEnv = Object.fromEntries(LEGACY_ENV_KEYS.map((key) => [key, process.env[key]]));
+  for (const key of LEGACY_ENV_KEYS) delete process.env[key];
+
   const proxyStats = {
+    requests: [] as { method: string; path: string; query: string; authorization: string | undefined; body: any }[],
+    streams: new Set<ServerResponse>(),
     streamOpens: 0,
-    streamRejected: 0,
-    claims: 0,
-    claimRejected: 0,
-    acks: 0,
-    ackRejected: 0,
     heartbeats: 0,
-    lastClaimAt: 0,
-    failNextAckOnce: false,
-    pluginPaused: false,
-    beforeAck: undefined as ((deliveryId: string) => Promise<void>) | undefined,
-    sockets: new Set<import("node:net").Socket>(),
-    sseResponses: new Set<import("node:http").ServerResponse>(),
-    dropStreams() {
-      for (const r of [...this.sseResponses]) {
-        r.socket?.destroy();
-        this.sseResponses.delete(r);
-      }
-    },
+    pairResponses: [] as any[],
+    pairCacheControl: [] as string[],
+    claims: [] as any[],
+    acks: [] as { id: string; body: any }[],
+    nacks: [] as { id: string; body: any }[],
+    beforeAck: undefined as ((deliveryId: string) => Promise<void> | void) | undefined,
+    sockets: new Set<Socket>(),
   };
-  const { request: httpRequest } = await import("node:http");
   const proxyServer: Server = createServer((req, res) => {
-    const u = new URL(req.url ?? "/", baseUrl);
-    const isStream = req.method === "GET" && u.pathname === "/api/v1/deliveries/stream";
-    const isClaim = req.method === "POST" && u.pathname === "/api/v1/deliveries/claim";
-    const isAck = req.method === "POST" && u.pathname.endsWith("/ack");
-    if (proxyStats.pluginPaused && (isStream || isClaim || isAck)) {
-      if (isStream) proxyStats.streamRejected++;
-      if (isClaim) proxyStats.claimRejected++;
-      if (isAck) proxyStats.ackRejected++;
-      req.resume();
-      res.writeHead(503, { "Content-Type": "application/problem+json", ...(isStream ? { "Retry-After": "1" } : {}) });
-      res.end(JSON.stringify({ status: 503, title: "Service Unavailable", detail: "plugin disconnected by test proxy" }));
-      return;
-    }
-    if (isStream) {
-      proxyStats.streamOpens++;
-      proxyStats.sseResponses.add(res);
-      res.on("close", () => proxyStats.sseResponses.delete(res));
-    }
-    if (isClaim) {
-      proxyStats.claims++;
-      proxyStats.lastClaimAt = Date.now();
-    }
-    if (isAck) {
-      proxyStats.acks++;
-      const deliveryId = decodeURIComponent(u.pathname.split("/")[4] ?? "");
-      const chunks: Buffer[] = [];
-      req.on("data", (chunk: Buffer) => chunks.push(chunk));
-      req.on("end", async () => {
-        try {
-          if (proxyStats.beforeAck) await proxyStats.beforeAck(deliveryId);
-        } catch (err) {
-          if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain" });
-          res.end(String(err));
-          return;
+    void (async () => {
+      try {
+        const url = new URL(req.url ?? "/", baseUrl);
+        const method = req.method ?? "GET";
+        const hasBody = method !== "GET" && method !== "HEAD";
+        let raw = Buffer.alloc(0);
+        if (hasBody) {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          raw = Buffer.concat(chunks);
         }
-        if (proxyStats.failNextAckOnce) {
-          proxyStats.failNextAckOnce = false;
-          res.writeHead(503, { "Content-Type": "application/problem+json" });
-          res.end(JSON.stringify({ status: 503, title: "Service Unavailable", detail: "injected ack interruption" }));
-          return;
+        let body: any;
+        try { body = raw.length > 0 ? JSON.parse(raw.toString("utf8")) : undefined; } catch { body = undefined; }
+        proxyStats.requests.push({ method, path: url.pathname, query: url.search, authorization: req.headers.authorization, body });
+        if (method === "POST" && url.pathname === "/api/v1/receiver/claim") proxyStats.claims.push(body ?? {});
+        if (method === "POST" && url.pathname.startsWith("/api/v1/receiver/deliveries/") && url.pathname.endsWith("/ack")) {
+          const id = decodeURIComponent(url.pathname.split("/")[5] ?? "");
+          proxyStats.acks.push({ id, body: body ?? {} });
+          if (proxyStats.beforeAck) {
+            try { await proxyStats.beforeAck(id); }
+            catch (error) {
+              if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain" });
+              res.end(String(error));
+              return;
+            }
+          }
         }
+        if (method === "POST" && url.pathname.startsWith("/api/v1/receiver/deliveries/") && url.pathname.endsWith("/nack")) {
+          const id = decodeURIComponent(url.pathname.split("/")[5] ?? "");
+          proxyStats.nacks.push({ id, body: body ?? {} });
+        }
+        const isStream = method === "GET" && url.pathname === "/api/v1/receiver/stream";
+        if (isStream) {
+          proxyStats.streamOpens++;
+          proxyStats.streams.add(res);
+          res.on("close", () => proxyStats.streams.delete(res));
+        }
+        const isPair = method === "POST" && url.pathname === "/api/v1/receiver/pair";
         const upstream = httpRequest(
-          { hostname: "127.0.0.1", port: apiPort, path: req.url, method: req.method, headers: req.headers },
+          { hostname: "127.0.0.1", port: apiPort, path: req.url, method, headers: req.headers },
           (upRes) => {
-            res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+            if (isPair) {
+              const chunks: Buffer[] = [];
+              upRes.on("data", (chunk: Buffer | string) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+              upRes.on("end", () => {
+                const responseRaw = Buffer.concat(chunks);
+                try {
+                  const parsed = JSON.parse(responseRaw.toString("utf8"));
+                  if (parsed && typeof parsed === "object") {
+                    proxyStats.pairResponses.push(parsed);
+                    proxyStats.pairCacheControl.push(String(upRes.headers["cache-control"] ?? ""));
+                  }
+                } catch { /* keep forwarding */ }
+                if (!res.headersSent) res.writeHead(upRes.statusCode ?? 502, upRes.headers);
+                res.end(responseRaw);
+              });
+              return;
+            }
+            if (isStream) {
+              upRes.on("data", (chunk: Buffer | string) => {
+                if (String(chunk).includes(": ping")) proxyStats.heartbeats++;
+              });
+            }
+            if (!res.headersSent) res.writeHead(upRes.statusCode ?? 502, upRes.headers);
             upRes.pipe(res);
           },
         );
         upstream.on("error", () => {
-          if (!res.headersSent) res.writeHead(502);
+          if (!res.headersSent) res.writeHead(502, { "Content-Type": "text/plain" });
           res.end();
         });
         res.on("close", () => upstream.destroy());
-        if (chunks.length > 0) upstream.write(Buffer.concat(chunks));
+        if (raw.length > 0) upstream.write(raw);
         upstream.end();
-      });
-      return;
-    }
-    const upstream = httpRequest(
-      { hostname: "127.0.0.1", port: apiPort, path: req.url, method: req.method, headers: req.headers },
-      (upRes) => {
-        res.writeHead(upRes.statusCode ?? 502, upRes.headers);
-        upRes.on("data", (chunk: Buffer) => {
-          if (isStream && chunk.toString("utf8").includes(": ping")) {
-            proxyStats.heartbeats++;
-          }
-        });
-        upRes.pipe(res);
-      },
-    );
-    upstream.on("error", () => {
-      if (!res.headersSent) res.writeHead(502);
-      res.end();
-    });
-    res.on("close", () => upstream.destroy());
-    req.pipe(upstream);
+      } catch {
+        if (!res.headersSent) res.writeHead(502, { "Content-Type": "text/plain" });
+        res.end();
+      }
+    })();
   });
-  proxyServer.on("connection", (sock) => {
-    proxyStats.sockets.add(sock);
-    sock.on("close", () => proxyStats.sockets.delete(sock));
+  proxyServer.on("connection", (socket) => {
+    proxyStats.sockets.add(socket);
+    socket.on("close", () => proxyStats.sockets.delete(socket));
   });
   await new Promise<void>((resolve) => proxyServer.listen(proxyPort, "127.0.0.1", resolve));
 
-  // Outbound GitHub canary: any GitHub API call (old plugin diagnostics or registration) would hit this local server.
-  const githubCanary = { requests: 0 as number, paths: [] as string[] };
-  const githubCanaryServer: Server = createServer((req, res) => {
-    githubCanary.requests++;
-    githubCanary.paths.push(req.url ?? "");
-    req.resume();
-    res.writeHead(410, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ detail: "outbound GitHub requests are not expected" }));
-  });
-  await new Promise<void>((resolve) => githubCanaryServer.listen(0, "127.0.0.1", resolve));
-  const canaryAddress = githubCanaryServer.address();
-  const githubCanaryUrl = typeof canaryAddress === "object" && canaryAddress ? `http://127.0.0.1:${canaryAddress.port}` : "";
-
-  const psql = (sql: string) =>
-    execFileSync("docker", ["exec", container, "psql", "-U", "eventcenter", "-d", "eventcenter", "-tAc", sql], {
-      encoding: "utf8",
-      timeout: 15000,
-    }).trim();
-
-  const savedEnv = { ...process.env };
   let goProcess: ChildProcess | undefined;
   let goLogs = "";
-  let t: TestServer | undefined;
-  let h: Awaited<ReturnType<typeof testHarness>> | undefined;
   let dockerStarted = false;
-  let conv: { release(): void } | undefined;
+  let t: TestServer | undefined;
+  let tLegacy: TestServer | undefined;
   let routines: any;
+  let viewerRoutines: any;
+  let conv: any;
+  let mcp: McpClient | undefined;
   const adminKeyHolder = { key: "" };
-  const openMcpClients: McpClient[] = [];
-  const openMcp = async () => {
-    const client = new McpClient(goUrl, adminKeyHolder.key);
-    openMcpClients.push(client);
-    await client.initialize();
-    return client;
-  };
   try {
-    execFileSync("docker", ["run", "--rm", "-d", "--name", container,
+    execFileSync("docker", [
+      "run", "--rm", "-d", "--name", container,
       "-e", "POSTGRES_USER=eventcenter", "-e", "POSTGRES_PASSWORD=eventcenter", "-e", "POSTGRES_DB=eventcenter",
-      "-p", `127.0.0.1:${dbPort}:5432`, "postgres:18-alpine", "-c", "log_statement=all", "-c", "log_line_prefix=%m [%p] "], { stdio: "pipe", timeout: 120000 });
+      "-p", `127.0.0.1:${dbPort}:5432`, "postgres:18-alpine",
+      "-c", "log_statement=all", "-c", "log_line_prefix=%m [%p] ",
+    ], { stdio: "pipe", timeout: 120000 });
     dockerStarted = true;
     await waitFor(async () => ((await portOpen(dbPort)) ? true : undefined), "PostgreSQL port", 45000);
 
@@ -384,10 +458,11 @@ test("real Go Event Center MCP + Pi test host: operator source, MCP subscription
     const binary = path.join(tempRoot, binName);
     execFileSync("go", ["build", "-o", binary, "./cmd/event-center"], { cwd: SERVER_DIR, stdio: "pipe", timeout: 120000 });
 
+    const baseChildEnv: Record<string, string | undefined> = { ...process.env };
+    for (const key of Object.keys(baseChildEnv)) if (key.startsWith("EVENT_CENTER_")) delete baseChildEnv[key];
     const goEnv: Record<string, string | undefined> = {
-      ...process.env,
+      ...baseChildEnv,
       EVENT_CENTER_ENV: "test",
-      // One administrator key serves REST operator, MCP calls, and plugin delivery traffic in this isolated run.
       EVENT_CENTER_RATE_LIMIT_API_BURST: "400",
       EVENT_CENTER_HTTP_ADDR: `127.0.0.1:${apiPort}`,
       EVENT_CENTER_DATABASE_URL: databaseUrl,
@@ -395,38 +470,109 @@ test("real Go Event Center MCP + Pi test host: operator source, MCP subscription
       EVENT_CENTER_PUBLIC_BASE_URL: baseUrl,
       EVENT_CENTER_LOG_LEVEL: "error",
       EVENT_CENTER_CLAIM_DEFAULT_WAIT_SECONDS: "1",
+      EVENT_CENTER_RETRY_BASE_SECONDS: "1",
+      EVENT_CENTER_RETRY_MAX_SECONDS: "2",
       EVENT_CENTER_WATCHER_POLL_INTERVAL_SECONDS: "3600",
       EVENT_CENTER_SHUTDOWN_TIMEOUT_SECONDS: "2",
     };
-    const cliOut = execFileSync(binary, ["admin", "create-key", "--name", "e2e-admin"], { env: goEnv, encoding: "utf8", timeout: 60000 });
+    const cliOut = execFileSync(binary, ["admin", "create-key", "--name", "e2e-operator"], { env: goEnv, encoding: "utf8", timeout: 60000 });
     const jsonLine = cliOut.split(/\r?\n/).find((line) => line.trim().startsWith("{"));
-    assert.ok(jsonLine, "admin create-key printed JSON: " + cliOut);
+    assert.ok(jsonLine, "admin create-key printed JSON");
     const adminKey = JSON.parse(jsonLine!).key as string;
+    assert.ok(adminKey && adminKey.length > 10, "operator management key created");
     adminKeyHolder.key = adminKey;
 
     goProcess = spawn(binary, [], { env: goEnv, stdio: ["ignore", "pipe", "pipe"] });
     goProcess.stdout?.on("data", (chunk) => { goLogs += String(chunk); });
     goProcess.stderr?.on("data", (chunk) => { goLogs += String(chunk); });
+    await waitFor(async () => {
+      if (goProcess!.exitCode !== null) throw new Error("Go server exited early");
+      try {
+        const r = await fetch(goUrl + "/readyz");
+        if (r.status === 200) return true;
+      } catch { /* retry */ }
+      return undefined;
+    }, "Go server /readyz", 45000);
 
-    const api = async (method: string, apiPath: string, body?: unknown, key = adminKey) => {
+    // Operator REST helper: only this test uses the management key, always against the Go server directly.
+    const api = async (method: string, apiPath: string, body?: unknown, key = adminKeyHolder.key) => {
       const res = await fetch(goUrl + apiPath, {
         method,
         headers: { Authorization: `Bearer ${key}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
       const text = await res.text();
-      let data: any = undefined;
+      let data: any;
       try { data = text ? JSON.parse(text) : undefined; } catch { data = text; }
-      if (!res.ok) throw new Error(`${method} ${apiPath} -> ${res.status}: ${text}`);
+      if (!res.ok) throw new Error(`${method} ${apiPath} -> HTTP ${res.status}`);
       return data;
     };
-    await waitFor(async () => {
-      if (goProcess!.exitCode !== null) throw new Error("Go server exited early: " + goLogs);
-      try { const r = await fetch(goUrl + "/readyz"); if (r.status === 200) return true; } catch {}
-      return undefined;
-    }, "Go server /readyz", 45000);
+    const consumersOf = async () => ((await api("GET", "/api/v1/consumers?limit=100")).items ?? []) as any[];
+    const deliveriesOf = async (subscriptionId: string, query = "") =>
+      ((await api("GET", `/api/v1/deliveries?subscription_id=${encodeURIComponent(subscriptionId)}${query ? "&" + query : ""}`)).items ?? []) as any[];
+    const issueByRest = async (consumerId: string) => {
+      const res = await fetch(`${goUrl}/api/v1/consumers/${encodeURIComponent(consumerId)}/connections`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminKeyHolder.key}` },
+      });
+      assert.equal(res.status, 201, "REST connection issuance status");
+      const cacheControl = (res.headers.get("cache-control") ?? "").toLowerCase();
+      const data = await res.json();
+      assert.equal(cacheControl.includes("no-store"), true, "connection issuance response is Cache-Control: no-store");
+      assert.equal(data.consumer_id, consumerId, "issued connection belongs to the consumer");
+      assert.equal(typeof data.id === "string" && data.id.length > 0, true, "issued connection has an id");
+      assert.equal(typeof data.connection_url === "string" && data.connection_url.startsWith(`${baseUrl}/connect#`), true, "connection URL is <PublicBaseURL>/connect#<code>");
+      assert.equal(typeof data.expires_at === "string" && Number.isFinite(Date.parse(data.expires_at)), true, "issuance carries an expiry");
+      const code = data.connection_url.split("#").slice(1).join("#");
+      assert.equal(code.length > 8 && !/[?#\s]/.test(code), true, "connection URL fragment holds a one-time code");
+      return { id: data.id as string, url: data.connection_url as string, code, expiresAt: data.expires_at as string };
+    };
+    const assertReceiverOnlyAudit = (tokens: string[], codes: string[]) => {
+      for (const request of proxyStats.requests) {
+        assert.equal(request.path.startsWith("/api/v1/receiver"), true, "plugin only contacts receiver paths, never " + request.path);
+        assert.equal(new URLSearchParams(request.query).has("consumer_id"), false, "receiver request query never carries consumer_id: " + request.path);
+        assert.equal(request.query.includes(adminKey), false, "query never carries the management key");
+        for (const value of [...tokens, ...codes]) assert.equal(request.query.includes(value), false, "query never carries a receiver token or code");
+        assert.equal(JSON.stringify(request.body ?? null).includes(adminKey), false, "request body never carries the management key");
+        if (request.path === "/api/v1/receiver/pair") {
+          assert.equal(request.authorization, undefined, "pairing request sends no bearer credential");
+        } else {
+          const ok = tokens.some((token) => request.authorization === `Bearer ${token}`);
+          assert.equal(ok, true, "non-pair receiver request uses a current receiver token");
+          assert.equal(request.authorization === `Bearer ${adminKey}`, false, "management key is never used by the plugin");
+        }
+      }
+      assert.equal(proxyStats.requests.some((r) => r.authorization === `Bearer ${adminKey}`), false, "no plugin request carried the management key");
+      for (const claim of proxyStats.claims) {
+        assert.equal("consumer_id" in claim, false, "receiver claim body never includes consumer_id");
+        for (const key of Object.keys(claim)) assert.equal(key === "limit" || key === "wait_seconds", true, "receiver claim sends only limit/wait_seconds");
+      }
+      for (const ack of proxyStats.acks) {
+        assert.equal("consumer_id" in ack.body, false, "receiver ack never includes consumer_id");
+        assert.deepEqual(Object.keys(ack.body), ["lease_token"], "receiver ack sends only lease_token");
+        assert.equal(typeof ack.body.lease_token === "string" && ack.body.lease_token.length > 0, true, "ack lease token is present");
+      }
+      for (const nack of proxyStats.nacks) {
+        assert.equal("consumer_id" in nack.body, false, "receiver nack never includes consumer_id");
+        const keys = Object.keys(nack.body).sort();
+        assert.equal(keys.every((key) => key === "lease_token" || key === "error"), true, "receiver nack sends only lease_token and error");
+        assert.equal(nack.body.error, "session_refused", "receiver nack carries the safe session_refused code");
+        assert.equal(typeof nack.body.lease_token === "string" && nack.body.lease_token.length > 0, true, "nack lease token is present");
+      }
+    };
 
-    // 1) REST operator: create the inbound GitHub source once and keep the one-time signing secret locally.
+    // Clean Pi start: no legacy environment and no global provider configuration are present.
+    const mainDataDir = path.join(tempRoot, "pi-main");
+    mkdirSync(mainDataDir, { recursive: true });
+    t = await testServer({ dataDir: mainDataDir, plugins: [ROOT, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] }, context);
+    const opened = await openSession(t, tempRoot, ["Noted event one.", "Noted event two.", "Noted event three.", "Noted event four."]);
+    const { boss, session } = opened;
+    conv = opened.conv;
+    let client = opened.client;
+
+    // Operator creates the Consumer and source through management REST; the plugin never auto-provisions a consumer.
+    const consumer = await api("POST", "/api/v1/consumers", { name: `pi-roam-e2e-${randomUUID().slice(0, 8)}` });
+    assert.ok(consumer.id, "operator consumer created");
     const createdSource = await api("POST", "/api/v1/sources", {
       name: "GitHub acme/real",
       kind: "webhook",
@@ -436,654 +582,546 @@ test("real Go Event Center MCP + Pi test host: operator source, MCP subscription
       metadata: { configured_by: "e2e-operator" },
     });
     const source = createdSource.source;
-    const webhook = createdSource.webhook;
     const signingSecret = createdSource.webhook_secret as string;
-    assert.equal(source.provider, "github");
-    assert.equal(source.external_id, "acme/real");
-    assert.equal(source.status, "active");
-    assert.equal(webhook.verification_type, "hmac_sha256");
-    assert.ok(webhook.url.startsWith(baseUrl + "/hooks/"), webhook.url);
-    assert.ok(signingSecret && signingSecret.length > 10, "REST create returns the one-time signing secret");
-    const restSource = await api("GET", `/api/v1/sources/${source.id}`);
-    assert.equal(restSource.webhook.url, webhook.url);
-    assert.equal("webhook_secret" in restSource, false, "webhook_secret is shown only on creation");
-
-    // The outbound GitHub URL points at the local canary: any GitHub API request fails the test.
-    process.env.EVENT_CENTER_GITHUB_API_URL = githubCanaryUrl;
-    process.env.EVENT_CENTER_GITHUB_TOKEN = "gh-canary-token";
-    delete process.env.EVENT_CENTER_CONSUMER_KEY;
-    delete process.env.EVENT_CENTER_CONSUMER_ID;
-    delete process.env.EVENT_CENTER_SESSION;
-
-    t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] }, context);
-    const store = await thingsStore(t.host, context);
-    const boss: PagePerson = await owner(t, context);
-    const client = await t.client(boss, context);
-    // Configure the real plugin connection through its owner settings (isolated Pi test server + isolated Vault).
-    const settings = await client.get(EventCenterSettings, {}, context);
-    try {
-      const saved = await settings.save({ baseUrl }, context);
-      assert.equal(saved.configured, true);
-      const withToken = await settings.setSecret({ slot: "token", value: adminKey }, context);
-      assert.equal(withToken.token, true);
-    } finally { settings.release(); }
-
-    const deviceId = await t.host.root(async (root) => (await root.get(OneThing, { kind: ThisDevice.name })).thing.value, context);
-    h = await testHarness(t, {
-      plugins: [ROOT, builtInPlugin("mentions")],
-      location: { machine: deviceId as never, folder: ids.folder(workspaceDir) },
-    }, context);
-    // A harmless session turn starts the real worker and main conversation; the plugin exposes no old management tools.
-    h.respond([fauxAssistantMessage([fauxText("Ready for Event Center deliveries.")])]);
-    const settled = await h.ask("Confirm this session is ready to receive Event Center deliveries.", context);
-    assert.equal(settled.status, "done");
-
-    const consumersOf = async () => ((await api("GET", "/api/v1/consumers?limit=100")).items ?? []) as any[];
-    // Opening the session Routines remote is the real session-settings path; it binds the session's Event Center consumer.
-    routines = await client.get(EventCenterRoutines, { session: h.session }, context);
-    const initialRoutines = await routines.list({}, context);
-    assert.equal(initialRoutines.configured, true);
-    const sessionConsumer = await waitFor(async () => {
-      const rows = await consumersOf();
-      return rows.find((row: any) => row.name === `pi-roam-${h!.session}`);
-    }, "plugin-bound session consumer pi-roam-<session>", 30000);
-    assert.equal(sessionConsumer.status, "active");
-    assert.equal(initialRoutines.consumerId, sessionConsumer.id, "session settings expose the copyable Consumer ID for MCP");
-    assert.deepEqual((await api("GET", `/api/v1/subscriptions?consumer_id=${sessionConsumer.id}`)).items ?? [], [], "bound session starts without subscriptions");
-
-    // 2) Independent MCP HTTP client: inspect the existing source and consumer, then manage the subscription.
-    const mcp1 = await openMcp();
-    const toolNames = await mcp1.listTools();
-    for (const required of ["list_sources", "get_source", "list_consumers", "get_consumer", "list_subscriptions", "get_subscription", "manage_subscription", "preview_subscription", "get_event", "list_events", "list_deliveries", "replay_event"]) {
-      assert.ok(toolNames.includes(required), `MCP catalog exposes ${required}: ${toolNames.join(", ")}`);
-    }
-    for (const retired of ["watch_github_repository", "watch_github_releases", "check_github_hook", "add_github_hook_events", "pause", "resume", "history", "subscribe"]) {
-      assert.ok(!toolNames.includes(retired), `MCP catalog does not expose retired plugin tool ${retired}`);
-    }
-
-    const mcpSources = await toolOK(mcp1, "list_sources", { kind: "webhook", status: "active" });
-    assert.ok(mcpSources.items.some((item: any) => item.source.id === source.id), "list_sources finds the REST-created source");
-    assert.equal(JSON.stringify(mcpSources).includes(signingSecret), false, "list_sources never reveals the webhook secret");
-
-    const mcpSource = await toolOK(mcp1, "get_source", { source_id: source.id });
-    assert.equal(mcpSource.source.id, source.id);
-    assert.equal(mcpSource.source.kind, "webhook");
-    assert.equal(mcpSource.webhook.url, webhook.url, "get_source returns the usable webhook URL");
-    assert.equal(mcpSource.webhook.verification_type, "hmac_sha256");
-    assert.equal("webhook_secret" in mcpSource, false, "get_source never returns webhook_secret");
-    assert.equal(JSON.stringify(mcpSource).includes(signingSecret), false, "get_source never leaks the signing secret");
-
-    const mcpConsumers = await toolOK(mcp1, "list_consumers", { limit: 100 });
-    assert.ok(mcpConsumers.items.some((item: any) => item.id === sessionConsumer.id && item.name === `pi-roam-${h!.session}`), "list_consumers finds the plugin-bound consumer");
-    assert.equal(JSON.stringify(mcpConsumers).includes(adminKey), false, "list_consumers never returns credentials");
-    const mcpConsumer = await toolOK(mcp1, "get_consumer", { consumer_id: sessionConsumer.id });
-    assert.equal(mcpConsumer.id, sessionConsumer.id);
-    assert.equal(mcpConsumer.name, `pi-roam-${h!.session}`);
-    assert.equal(mcpConsumer.status, "active");
-
-    // manage_subscription create: consumer_id + source_id + filter; result is {subscription, changed, pending_repair?}.
-    const defaultTypes = ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"];
-    const created = await toolOK(mcp1, "manage_subscription", {
-      action: "create",
-      consumer_id: sessionConsumer.id,
-      source_id: source.id,
-      filter: { types: defaultTypes },
-    });
-    assert.equal(created.changed, true);
-    assert.ok(!created.pending_repair, "fresh subscription create has no pending_repair");
-    const watchSub = created.subscription;
-    assert.ok(watchSub?.id);
-    assert.equal(watchSub.consumer_id, sessionConsumer.id);
-    assert.equal(watchSub.source_id, source.id);
-    assert.equal(watchSub.enabled, true);
-    assert.equal(watchSub.scope_mode, "current");
-    assert.deepEqual(watchSub.filter, { types: defaultTypes });
-    const persistedCreated = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.equal(persistedCreated.consumer_id, sessionConsumer.id);
-    assert.deepEqual(persistedCreated.filter, { types: defaultTypes });
-
-    const ensuredSame = await toolOK(mcp1, "manage_subscription", {
-      action: "create",
-      consumer_id: sessionConsumer.id,
-      source_id: source.id,
-      filter: { types: defaultTypes },
-    });
-    assert.equal(ensuredSame.changed, false);
-    assert.ok(!ensuredSame.pending_repair);
-    assert.equal(ensuredSame.subscription.id, watchSub.id);
-
-    const ensuredDifferent = await toolOK(mcp1, "manage_subscription", {
-      action: "create",
-      consumer_id: sessionConsumer.id,
-      source_id: source.id,
-      filter: { types: ["github.release.published"] },
-    });
-    assert.equal(ensuredDifferent.changed, false);
-    assert.match(ensuredDifferent.pending_repair?.reason ?? "", /subscription_filter_mismatch/);
-    assert.equal(ensuredDifferent.subscription.id, watchSub.id);
-    assert.deepEqual(ensuredDifferent.subscription.filter, { types: defaultTypes });
-    assert.deepEqual((await api("GET", `/api/v1/subscriptions/${watchSub.id}`)).filter, { types: defaultTypes });
-
-    const ownGet = await toolOK(mcp1, "get_subscription", { subscription_id: watchSub.id });
-    assert.equal(ownGet.id, watchSub.id, "get_subscription returns the subscription object directly");
-    assert.equal(ownGet.consumer_id, sessionConsumer.id);
-    assert.deepEqual(ownGet.filter, { types: defaultTypes });
-    const listedSubs = await toolOK(mcp1, "list_subscriptions", { consumer_id: sessionConsumer.id, source_id: source.id });
-    assert.equal(listedSubs.items.length, 1);
-    assert.equal(listedSubs.items[0].id, watchSub.id);
-
-    const paused = await toolOK(mcp1, "manage_subscription", { action: "pause", subscription_id: watchSub.id });
-    assert.equal(paused.changed, true);
-    assert.equal(paused.subscription.enabled, false);
-    assert.deepEqual(paused.subscription.filter, { types: defaultTypes });
-    const pausedAgain = await toolOK(mcp1, "manage_subscription", { action: "pause", subscription_id: watchSub.id });
-    assert.equal(pausedAgain.changed, false);
-    assert.equal(pausedAgain.subscription.enabled, false);
-    const resumed = await toolOK(mcp1, "manage_subscription", { action: "resume", subscription_id: watchSub.id });
-    assert.equal(resumed.changed, true);
-    assert.equal(resumed.subscription.enabled, true);
-    const resumedAgain = await toolOK(mcp1, "manage_subscription", { action: "resume", subscription_id: watchSub.id });
-    assert.equal(resumedAgain.changed, false);
-    assert.equal(resumedAgain.subscription.enabled, true);
-    assert.equal((await api("GET", `/api/v1/subscriptions/${watchSub.id}`)).enabled, true);
-
-    // Conditions update and explicit [] clear round trip with persistence in Go.
-    const failureCondition = [{ field: "conclusion", operator: "in", values: ["failure"] }];
-    const setConditions = await toolOK(mcp1, "manage_subscription", {
-      action: "update",
-      subscription_id: watchSub.id,
-      filter: { conditions: failureCondition },
-    });
-    assert.equal(setConditions.changed, true);
-    assert.deepEqual(setConditions.subscription.filter.conditions, failureCondition);
-    assert.deepEqual(setConditions.subscription.filter.types, defaultTypes);
-    assert.equal(setConditions.subscription.scope_mode, "current");
-    assert.equal(setConditions.subscription.enabled, true);
-    const setPersisted = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.deepEqual(setPersisted.filter.conditions, failureCondition);
-    assert.deepEqual(setPersisted.filter.types, defaultTypes);
-    const cleared = await toolOK(mcp1, "manage_subscription", {
-      action: "update",
-      subscription_id: watchSub.id,
-      filter: { conditions: [] },
-    });
-    assert.equal(cleared.changed, true);
-    assert.equal("conditions" in cleared.subscription.filter, false);
-    assert.deepEqual(cleared.subscription.filter, { types: defaultTypes });
-    const clearedPersisted = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.equal("conditions" in clearedPersisted.filter, false);
-    assert.deepEqual(clearedPersisted.filter, { types: defaultTypes });
-    assert.equal(clearedPersisted.scope_mode, "current");
-    assert.equal(clearedPersisted.enabled, true);
-
-    // Event-rules filter: create reports mismatch without overwriting; update replaces types/conditions in place while
-    // preserving exclusion, scope and enabled; retired and mixed shapes are rejected without writes.
-    const eventRules = [
-      { type: "github.issue.opened" },
-      { type: "github.pull_request.*" },
-      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in" as const, values: ["failure", "startup_failure", "timed_out"] }] },
-      { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in" as const, values: ["success"] }] },
-    ];
-    const explicitRulesFilter = { rules: eventRules, exclude_actors: ["blocked"] };
-    const mismatchRules = await toolOK(mcp1, "manage_subscription", {
-      action: "create",
-      consumer_id: sessionConsumer.id,
-      source_id: source.id,
-      filter: { rules: eventRules },
-    });
-    assert.equal(mismatchRules.changed, false);
-    assert.match(mismatchRules.pending_repair?.reason ?? "", /subscription_filter_mismatch/);
-    assert.equal(mismatchRules.subscription.id, watchSub.id);
-    assert.deepEqual(mismatchRules.subscription.filter, { types: defaultTypes });
-    const afterMismatch = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.deepEqual(afterMismatch.filter, { types: defaultTypes });
-    assert.equal("rules" in afterMismatch.filter, false);
-
-    await api("PATCH", `/api/v1/subscriptions/${watchSub.id}`, { filter: { types: defaultTypes, exclude_actors: ["blocked"] } });
-    const setRules = await toolOK(mcp1, "manage_subscription", {
-      action: "update",
-      subscription_id: watchSub.id,
-      filter: { rules: eventRules },
-    });
-    assert.equal(setRules.changed, true);
-    assert.deepEqual(setRules.subscription.filter, { exclude_actors: ["blocked"], rules: eventRules });
-    assert.equal("types" in setRules.subscription.filter, false);
-    assert.equal("conditions" in setRules.subscription.filter, false);
-    assert.equal(setRules.subscription.scope_mode, "current");
-    assert.equal(setRules.subscription.enabled, true);
-    const rulesPersisted = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.deepEqual(rulesPersisted.filter, { exclude_actors: ["blocked"], rules: eventRules });
-    assert.equal(rulesPersisted.scope_mode, "current");
-    assert.equal(rulesPersisted.enabled, true);
-
-    const retiredShape = await toolError(mcp1, "manage_subscription", {
-      action: "update",
-      subscription_id: watchSub.id,
-      filter: { rules: [{ types: ["github.issue.opened"] }] },
-    });
-    assert.ok(retiredShape.message.length > 0);
-    const afterRetiredShape = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.deepEqual(afterRetiredShape.filter, { exclude_actors: ["blocked"], rules: eventRules });
-
-    const conditionsOnRulesRejected = await toolError(mcp1, "manage_subscription", {
-      action: "update",
-      subscription_id: watchSub.id,
-      filter: { conditions: [] },
-    });
-    assert.ok(conditionsOnRulesRejected.message.length > 0);
-    const unchangedRules = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.deepEqual(unchangedRules.filter, { exclude_actors: ["blocked"], rules: eventRules });
-
-    const reusedExplicit = await toolOK(mcp1, "manage_subscription", {
-      action: "create",
-      consumer_id: sessionConsumer.id,
-      source_id: source.id,
-      filter: explicitRulesFilter,
-    });
-    assert.equal(reusedExplicit.changed, false);
-    assert.ok(!reusedExplicit.pending_repair);
-    assert.equal(reusedExplicit.subscription.id, watchSub.id);
-    assert.deepEqual(reusedExplicit.subscription.filter, { exclude_actors: ["blocked"], rules: eventRules });
-
-    // A second plugin delivery queue (Kanban provider) uses its own consumer on the same shared source.
-    const board = await t.host.root(async (root) => {
-      const provider = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
-      try {
-        const { consumerId } = await provider.ensureConsumer({}, root);
-        assert.notEqual(consumerId, sessionConsumer.id);
-        const input = { sourceId: source.id, filter: { types: ["github.issue.opened"] } };
-        const sub = await provider.subscribe(input, root);
-        assert.deepEqual(await provider.subscribe(input, root), sub);
-        await assert.rejects(provider.subscribe({ ...input, filter: { ...input.filter, exclude_actors: ["alice"] } }, root));
-        assert.notEqual(sub.subscriptionId, watchSub.id);
-        return { subscriptionId: sub.subscriptionId, consumerId };
-      } finally { provider.release(); }
-    }, context);
-    const boardSubscription = board.subscriptionId;
-    const boardConsumerId = board.consumerId;
-
-    // 3) Verify 60s healthy idle SSE stream: zero claims, zero periodic reconnects, zero recurring delivery scans, real heartbeats.
-    const readScanCounts = () => {
-      const row = psql("SELECT COALESCE(seq_scan,0) || ',' || COALESCE(idx_scan,0) || ',' || COALESCE(last_idx_scan::text,'') FROM pg_stat_user_tables WHERE relname = 'deliveries'");
-      const [seq, idx, lastIdx] = row.split(",");
-      return { seq: Number(seq) || 0, idx: Number(idx) || 0, total: (Number(seq) || 0) + (Number(idx) || 0), lastIdx: lastIdx ?? "" };
-    };
-    await waitFor(() => (proxyStats.streamOpens >= 1 ? true : undefined), "initial session SSE stream open", 15000);
-    // Wait until PostgreSQL flushes the initial connect-time GetConsumerSchedule stats so they do not land inside the idle window.
-    const scansIdleStart = await waitFor(() => {
-      const s = readScanCounts();
-      return s.idx > 0 ? s : undefined;
-    }, "initial GetConsumerSchedule stats flush", 15000);
-    await sleep(500);
-    const claimsIdleStart = proxyStats.claims;
-    const streamsIdleStart = proxyStats.streamOpens;
-    const heartbeatsIdleStart = proxyStats.heartbeats;
-    const idleStartMark = new Date().toISOString();
-    console.log(`[idle-start] ts=${idleStartMark} claims=${claimsIdleStart} streams=${streamsIdleStart} heartbeats=${heartbeatsIdleStart} seq=${scansIdleStart.seq} idx=${scansIdleStart.idx}`);
-    await sleep(61_000);
-    const claimsIdleEnd = proxyStats.claims;
-    const streamsIdleEnd = proxyStats.streamOpens;
-    const heartbeatsIdleEnd = proxyStats.heartbeats;
-    const scansIdleEnd = readScanCounts();
-    console.log(`[idle-end] ts=${new Date().toISOString()} claims=${claimsIdleEnd} streams=${streamsIdleEnd} heartbeats=${heartbeatsIdleEnd} seq=${scansIdleEnd.seq} idx=${scansIdleEnd.idx}`);
-    const { spawnSync } = await import("node:child_process");
-    const idlePg = spawnSync("docker", ["logs", "--since", idleStartMark, container], { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
-    const idleDeliveryQueries = `${idlePg.stdout ?? ""}\n${idlePg.stderr ?? ""}`
-      .split(/\r?\n/)
-      .filter((l) => /deliveries|GetConsumerSchedule|DeleteAcknowledged/i.test(l) && !/pg_stat_user_tables|pg_stat_user_indexes/.test(l));
-    assert.equal(idleDeliveryQueries.length, 0, "expected ZERO deliveries SQL statements during 60s idle window:\n" + idleDeliveryQueries.join("\n"));
-    assert.equal(claimsIdleEnd - claimsIdleStart, 0, "expected ZERO claims during 60s idle window");
-    assert.equal(streamsIdleEnd - streamsIdleStart, 0, "expected ZERO reconnects during 60s idle window");
-    assert.equal(scansIdleEnd.total - scansIdleStart.total, 0, "expected ZERO delivery table/index scans during 60s idle window");
-    assert.ok(heartbeatsIdleEnd - heartbeatsIdleStart >= 3, `expected >=3 heartbeats during 61s, got ${heartbeatsIdleEnd - heartbeatsIdleStart}`);
-
-    const explainPlan = psql(
-      `EXPLAIN (FORMAT TEXT) SELECT EXISTS (SELECT 1 FROM deliveries d1 WHERE d1.consumer_id = '${sessionConsumer.id}' AND ((d1.status IN ('pending', 'retry') AND d1.next_attempt_at <= now()) OR (d1.status = 'leased' AND d1.lease_expires_at <= now()))), (SELECT min(d2.next_attempt_at) FROM deliveries d2 WHERE d2.consumer_id = '${sessionConsumer.id}' AND d2.status IN ('pending', 'retry') AND d2.next_attempt_at > now()), (SELECT min(d3.lease_expires_at) FROM deliveries d3 WHERE d3.consumer_id = '${sessionConsumer.id}' AND d3.status = 'leased' AND d3.lease_expires_at > now()), now()`,
-    );
-    console.log(`[explain-schedule]\n${explainPlan}`);
-
-    // Provider event-rules subscription round trip runs after the idle window so its setup cannot shift idle stats.
-    const mailRulesId = await t.host.root(async (root) => {
-      const mail = await root.get(EventCenterProvider, { plugin: "example.mail" });
-      try {
-        const input = { sourceId: source.id, filter: explicitRulesFilter };
-        const sub = await mail.subscribe(input, root);
-        assert.deepEqual(await mail.subscribe(input, root), sub);
-        await assert.rejects(mail.subscribe({ sourceId: source.id, filter: { rules: eventRules, exclude_actors: ["other"] } }, root), /subscription_filter_mismatch/);
-        const retiredRule = { types: ["github.issue.opened"] } as unknown as { type: string };
-        await assert.rejects(mail.subscribe({ sourceId: source.id, filter: { rules: [retiredRule], exclude_actors: ["blocked"] } }, root));
-        return sub.subscriptionId;
-      } finally { mail.release(); }
-    }, context);
-    const mailPersisted = await api("GET", `/api/v1/subscriptions/${mailRulesId}`);
-    assert.deepEqual(mailPersisted.filter, explicitRulesFilter);
-    await api("DELETE", `/api/v1/subscriptions/${mailRulesId}`);
-
-    // Session-panel isolation: another consumer's subscription fails read, toggle and remove exactly like a missing id.
-    const otherConsumer = await api("POST", "/api/v1/consumers", { name: "pi-roam-other-session" });
-    const otherFilter = { types: ["github.issue.opened"], exclude_actors: ["other"] };
-    const otherSub = await api("POST", "/api/v1/subscriptions", { consumer_id: otherConsumer.id, source_id: source.id, filter: otherFilter });
-    const listedOwn = await routines.list({}, context);
-    assert.deepEqual(listedOwn.items.map((item: any) => item.subscriptionId), [watchSub.id], "session panel lists only its own subscription");
-    const missingSubId = randomUUID();
-    const isolationErrors: Record<string, string> = {};
-    for (const [label, id] of [["foreign", otherSub.id], ["missing", missingSubId]] as const) {
-      const attempts: [string, () => Promise<unknown>][] = [
-        ["detail", () => routines.detail({ subscriptionId: id }, context)],
-        ["setEnabled", () => routines.setEnabled({ subscriptionId: id, enabled: false }, context)],
-        ["remove", () => routines.remove({ subscriptionId: id }, context)],
-      ];
-      for (const [op, run] of attempts) {
-        try { await run(); isolationErrors[`${op}-${label}`] = "unexpected"; }
-        catch (error) { isolationErrors[`${op}-${label}`] = String((error as Error)?.message ?? error); }
-      }
-    }
-    for (const op of ["detail", "setEnabled", "remove"]) {
-      assert.notEqual(isolationErrors[`${op}-foreign`], "unexpected", `${op} foreign must fail`);
-      assert.notEqual(isolationErrors[`${op}-missing`], "unexpected", `${op} missing must fail`);
-      assert.equal(isolationErrors[`${op}-foreign`], isolationErrors[`${op}-missing`], `${op} foreign and missing errors must be identical`);
-    }
-    const otherAfter = await api("GET", `/api/v1/subscriptions/${otherSub.id}`);
-    assert.equal(otherAfter.enabled, true);
-    assert.deepEqual(otherAfter.filter, otherFilter);
-    await api("DELETE", `/api/v1/subscriptions/${otherSub.id}`);
-
-    // Open the session's main conversation BEFORE sending webhooks so the proxy proves commit happens strictly before ACK.
-    const main = await t.host.root(async (root) => {
-      const listed = await root.get(ThingsList, { workspace: h!.session, kind: AgentKind.name, from: "" });
-      try {
-        const w = await listed.list.watch(root);
-        const row = w.value.rows.find((r) => r.from === null && r.kind === AgentKind.name)!;
-        await w.stop();
-        const agent = await root.get(AgentKind.contract, { workspace: h!.session, thing: idOf(AgentKind, row)! });
-        try { return (await until(agent.main, (v) => v !== null, context))!; } finally { agent.release(); }
-      } finally { listed.release(); }
-    }, context);
-    const conversation = await client.get(AgentConversation, { session: h.session as SessionId, conversation: main }, context);
-    conv = conversation;
-    const eventTranscriptEntries = (targetEventId: string): string[] => {
-      const view = conversation.view?.value as { entries?: Array<{ data?: any; model?: Array<{ role?: string; content?: unknown }> }> } | null | undefined;
-      const matched: string[] = [];
-      for (const entry of view?.entries ?? []) {
-        const first = entry.model?.[0];
-        if (first?.role !== "user") continue;
-        const text = (Array.isArray(first.content) ? first.content as Array<{ text?: string }> : []).map((p) => p.text ?? "").join("\n");
-        if (text.includes(`Event ID: ${targetEventId}`) && entry.data?.author?.plugin === "event.center" && entry.data?.author?.name === "Event Center") matched.push(text);
-      }
-      return matched;
-    };
-    const commitBeforeAck = new Map<string, boolean>();
-    proxyStats.beforeAck = async (deliveryId) => {
-      const d = await api("GET", `/api/v1/deliveries?subscription_id=${watchSub.id}`);
-      const row = d.items?.find((x: any) => x.id === deliveryId);
-      const evId = row?.event_id as string | undefined;
-      if (evId) {
-        // Check synchronously at the instant POST /ack arrives at the proxy, BEFORE forwarding to Go.
-        const committed = eventTranscriptEntries(evId).length > 0;
-        commitBeforeAck.set(evId, committed);
-        console.log(`[order] event=${evId} committed_in_session_before_ack=${committed}`);
-        assert.equal(committed, true, `expected event ${evId} to be committed in Pi session BEFORE POST /ack was forwarded`);
-      }
-    };
+    assert.ok(signingSecret && signingSecret.length > 10, "source signing secret kept by operator only");
 
     const sendSignedWebhook = async (eventName: string, payloadValue: unknown) => {
       const payload = JSON.stringify(payloadValue);
       const signature = "sha256=" + createHmac("sha256", signingSecret).update(payload).digest("hex");
-      const hookPostUrl = webhook.url.replace(baseUrl, goUrl);
-      const webhookSentAt = Date.now();
-      const res = await fetch(hookPostUrl, {
+      const hookUrl = createdSource.webhook.url.replace(baseUrl, goUrl);
+      const res = await fetch(hookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-GitHub-Event": eventName, "X-GitHub-Delivery": randomUUID(), "X-Hub-Signature-256": signature },
         body: payload,
       });
       const accepted = await res.json();
-      return { status: res.status, accepted, webhookSentAt };
+      assert.equal(res.status, 202, "signed webhook accepted by Go: " + JSON.stringify(accepted));
+      assert.equal(accepted.status, "accepted");
+      assert.ok(accepted.event_id, "webhook produced an event");
+      return accepted.event_id as string;
+    };
+    const issuePayload = (number: number, title: string) => ({
+      action: "opened",
+      issue: { number, title, html_url: `https://github.com/acme/real/issues/${number}`, user: { login: "alice" }, labels: [] },
+      repository: { full_name: "acme/real" },
+    });
+
+    // Operator MCP session: management tools carry the admin credential; the plugin never sees it.
+    mcp = new McpClient(goUrl, adminKeyHolder.key);
+    await mcp.initialize();
+    const toolNames = await mcp.listTools();
+    assert.ok(toolNames.includes("manage_consumer_connection"), "MCP catalog includes manage_consumer_connection");
+    assert.ok(toolNames.includes("manage_subscription"), "MCP catalog includes manage_subscription");
+    const createdSubscription = await toolOK(mcp, "manage_subscription", {
+      action: "create",
+      consumer_id: consumer.id,
+      source_id: source.id,
+      filter: { types: ["github.issue.opened", "github.pull_request.*"] },
+    });
+    const subscription = createdSubscription.subscription;
+    assert.equal(subscription.consumer_id, consumer.id);
+    assert.equal(subscription.enabled, true);
+    const subId = subscription.id as string;
+
+    // Routines starts unpaired; no plugin request occurred while the operator prepared resources.
+    // The commit-before-ACK observer must be registered before the first pairing so the first receiver ACK is observed.
+    let currentConv = conv;
+    const commitBeforeAck = new Map<string, boolean>();
+    proxyStats.beforeAck = async (deliveryId) => {
+      const row = (await deliveriesOf(subId)).find((item: any) => item.id === deliveryId);
+      if (!row?.event_id) return;
+      const committed = (await countEventEntries(currentConv, row.event_id)) > 0;
+      commitBeforeAck.set(row.event_id, committed);
+      assert.equal(committed, true, `event ${row.event_id} must be committed in the Pi session before POST /receiver/deliveries/{id}/ack arrives`);
     };
 
-    const consumersBaseline = await consumersOf();
+    routines = await client.get(EventCenterRoutines, { session }, context);
+    const initialSnapshot = await routines.list({}, context);
+    assert.deepEqual(initialSnapshot, { configured: false, canEdit: true, stream: "unknown", connection: { state: "unpaired" }, items: [] });
+    assert.equal(proxyStats.requests.length, 0, "a clean plugin start sends no Event Center traffic before pairing");
+    assert.deepEqual((await consumersOf()).map((row: any) => row.id), [consumer.id], "the plugin creates no Consumer on read");
 
-    // 4) Close MCP completely, then deliver webhook #1: the plugin wakes the session and ACKs without any MCP client.
-    const mcp1CallsAtClose = mcp1.calls;
-    mcp1.close();
-    assert.equal(mcp1.closed, true);
-    await assert.rejects(mcp1.call("list_sources", {}), /closed/i);
-    assert.equal(mcp1.calls, mcp1CallsAtClose, "closed MCP client sends no requests");
+    // 1) Old environment variables cannot start session consumption or legacy delivery when clean configuration exists.
+    // The delivery of event #1 is created before pairing and stays pending with zero plugin traffic.
+    const event1 = await sendSignedWebhook("issues", issuePayload(42, "Real Go to Pi issue"));
+    const backlog = await waitFor(async () => {
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event1)}`);
+      return rows.length ? rows[0] : undefined;
+    }, "delivery created before pairing");
+    assert.equal(backlog.status, "pending");
+    await sleep(1200);
+    assert.equal(proxyStats.requests.length, 0, "unpaired plugin makes no receiver or legacy management request");
+    assert.equal((await deliveriesOf(subId, `event_id=${encodeURIComponent(event1)}`))[0].status, "pending", "unpaired plugin never claims a delivery");
+    assert.equal(await countEventEntries(conv, event1), 0, "unpaired plugin injects nothing into the session");
 
-    h.respond([fauxAssistantMessage([fauxText("Noted the first issue.")])]);
-    const first = await sendSignedWebhook("issues", {
-      action: "opened",
-      issue: { number: 42, title: "Real Go to Pi issue", html_url: "https://github.com/acme/real/issues/42", user: { login: "alice" }, labels: [] },
-      repository: { full_name: "acme/real" },
-    });
-    assert.equal(first.status, 202, JSON.stringify(first.accepted));
-    assert.equal(first.accepted.status, "accepted");
-    const eventId = first.accepted.event_id as string;
-    assert.ok(eventId);
+    // 2) Operator REST issues a one-time connection link; the session editor pairs through EventCenterRoutines.connect.
+    const issued1 = await issueByRest(consumer.id);
+    const connection1Id = issued1.id;
+    const code1 = issued1.code;
+    const connected = await routines.connect({ connectionUrl: issued1.url }, context);
+    assert.equal(connected.state, "active");
+    assert.equal(connected.consumerId, consumer.id);
+    assert.equal(connected.connectionId, connection1Id);
+    assert.equal(typeof connected.pairedAt, "string");
+    assert.equal(JSON.stringify(connected).includes(adminKey), false, "pair result never contains the management key");
+    assert.equal(JSON.stringify(connected).includes(code1), false, "pair result never contains the pairing code");
+    assert.equal(JSON.stringify(connected).includes(issued1.url), false, "pair result never echo the link");
+    const pair1Request = proxyStats.requests.find((r) => r.path === "/api/v1/receiver/pair");
+    assert.ok(pair1Request, "pair exchange went through the plugin path");
+    assert.deepEqual(Object.keys(pair1Request!.body), ["code"], "pair request body contains only code");
+    assert.equal(pair1Request!.body.code === code1, true, "pair request body matches the issued code");
+    assert.equal(pair1Request!.query, "", "pair code is never placed in the query string");
+    assert.equal(proxyStats.pairResponses.length >= 1, true, "pair response observed");
+    const token1 = String(proxyStats.pairResponses[0]?.token ?? "");
+    assert.equal(token1.length > 10 && token1 !== adminKey, true, "receiver token issued separately from the management key");
+    assert.equal(proxyStats.pairCacheControl[0]?.toLowerCase().includes("no-store"), true, "pair response is Cache-Control: no-store");
 
-    const acked = await waitFor(async () => {
-      const list = await api("GET", `/api/v1/deliveries?subscription_id=${watchSub.id}&status=acknowledged`);
-      const row = list.items?.find((d: any) => d.event_id === eventId);
-      return row ? row : undefined;
-    }, "delivery acknowledged by Go server after MCP closed", 30000);
-    assert.equal(acked.status, "acknowledged");
-    assert.ok(acked.acked_at);
-    assert.equal(commitBeforeAck.get(eventId), true, "webhook #1 must commit in Pi session strictly before ACK");
-    assert.equal(mcp1.calls, mcp1CallsAtClose, "delivery and ACK required no MCP traffic");
-    console.log(`[latency] webhook_to_last_claim_ms=${Math.max(0, proxyStats.lastClaimAt - first.webhookSentAt)} claims_for_first=${proxyStats.claims - claimsIdleEnd}`);
+    const snapshot = await routines.list({}, context);
+    assert.equal(snapshot.configured, true);
+    assert.equal(snapshot.canEdit, true);
+    assert.equal(snapshot.consumerId, consumer.id);
+    assert.equal(snapshot.connection.state, "active");
+    assert.equal(snapshot.connection.consumerId, consumer.id);
+    assert.equal(snapshot.items.length, 1);
+    assert.equal(snapshot.items[0].subscriptionId, subId);
+    assert.equal(snapshot.items[0].name, "GitHub acme/real");
+    assert.equal(snapshot.items[0].repository, "acme/real");
+    assert.equal(snapshot.items[0].consumerId, consumer.id);
+    assert.equal(JSON.stringify(snapshot).includes(token1), false, "snapshot never contains the receiver token");
+    assert.equal(JSON.stringify(snapshot).includes(code1), false, "snapshot never contains the pairing code");
+    assert.equal(JSON.stringify(snapshot).includes(adminKey), false, "snapshot never contains the management key");
 
-    // 5) Reconnect a fresh independent MCP client: the same resources exist, with no new Consumer or subscription.
-    const mcp2 = await openMcp();
-    const consumersAfterReconnect = await consumersOf();
-    assert.deepEqual(consumersAfterReconnect.map((c: any) => c.id).sort(), consumersBaseline.map((c: any) => c.id).sort(), "MCP reconnect creates no Consumer");
-    assert.equal(consumersAfterReconnect.filter((c: any) => c.name === `pi-roam-${h!.session}`).length, 1, "exactly one session consumer");
-    const subsAfterReconnect = await api("GET", `/api/v1/subscriptions?consumer_id=${sessionConsumer.id}`);
-    assert.deepEqual(subsAfterReconnect.items.map((s: any) => s.id), [watchSub.id], "MCP reconnect creates no subscription");
-    const detailEvent1 = await toolOK(mcp2, "get_event", { event_id: eventId });
-    assert.equal(detailEvent1.id, eventId);
-    assert.equal(detailEvent1.type, "github.issue.opened");
-    const sessionDeliveries1 = await toolOK(mcp2, "list_deliveries", { subscription_id: watchSub.id, event_id: eventId });
-    assert.deepEqual(sessionDeliveries1.items.map((row: any) => row.id), [acked.id]);
-    assert.equal(sessionDeliveries1.items[0].status, "acknowledged");
-    assert.equal(sessionDeliveries1.items[0].consumer_id, sessionConsumer.id);
+    // The receiver token and code are kept out of plaintext data files (stored only in Pi Vault).
+    assertNoPlaintext(mainDataDir, [token1, code1], "receiver token and pairing code after pairing");
 
-    // Real preview round trip against Go: an owned rules subscription and a candidate source filter use native
-    // preview semantics without changing the filter or adding deliveries.
-    const deliveriesBeforePreview = (await api("GET", `/api/v1/deliveries?subscription_id=${watchSub.id}`)).items?.length ?? 0;
-    const previewOwned = await toolOK(mcp2, "preview_subscription", { subscription_id: watchSub.id, event_id: eventId });
-    assert.equal(previewOwned.sample_size, 1);
-    assert.equal(previewOwned.matched_count, 1);
-    assert.equal(previewOwned.items.length, 1);
-    assert.equal(previewOwned.items[0].event_id, eventId);
-    assert.equal(previewOwned.items[0].type, "github.issue.opened");
-    assert.equal(previewOwned.items[0].matched, true);
-    assert.deepEqual(previewOwned.items[0].reasons, []);
-    const previewCandidate = await toolOK(mcp2, "preview_subscription", { source_id: source.id, filter: { types: ["github.pull_request.*"] }, event_id: eventId });
-    assert.equal(previewCandidate.sample_size, 1);
-    assert.equal(previewCandidate.matched_count, 0);
-    assert.equal(previewCandidate.items.length, 1);
-    assert.equal(previewCandidate.items[0].event_id, eventId);
-    assert.equal(previewCandidate.items[0].matched, false);
-    assert.ok(previewCandidate.items[0].reasons.includes("type"), JSON.stringify(previewCandidate));
-    const deliveriesAfterPreview = (await api("GET", `/api/v1/deliveries?subscription_id=${watchSub.id}`)).items?.length ?? 0;
-    assert.equal(deliveriesAfterPreview, deliveriesBeforePreview, "preview never adds deliveries");
-    const afterPreview = await api("GET", `/api/v1/subscriptions/${watchSub.id}`);
-    assert.deepEqual(afterPreview.filter, { exclude_actors: ["blocked"], rules: eventRules });
-    assert.equal(afterPreview.enabled, true);
-    assert.equal(afterPreview.scope_mode, "current");
+    // Wait for the receiver SSE stream and the backlog delivery ACK.
+    await waitFor(() => (proxyStats.streams.size > 0 ? true : undefined), "receiver SSE stream open", 20000);
+    const acked1 = await waitFor(async () => {
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event1)}&status=acknowledged`);
+      return rows.length ? rows[0] : undefined;
+    }, "backlog delivery acknowledged after pairing", 30000);
+    assert.equal(acked1.status, "acknowledged");
+    assert.ok(acked1.acked_at);
+    assert.equal(commitBeforeAck.get(event1), true, "webhook #1 committed before the receiver ACK arrived");
+    await waitFor(async () => ((await countEventEntries(conv, event1)) === 1 ? true : undefined), "first event input in session", 20000);
+    const input1 = (await transcriptEntries(conv)).map(entryText).find((text) => text.includes(`Event ID: ${event1}`)) ?? "";
+    assert.match(input1, /untrusted data/);
+    assert.match(input1, /github\.issue\.opened/);
+    assert.match(input1, /Real Go to Pi issue/);
+    assert.equal(proxyStats.streamOpens >= 1, true, "plugin opened the receiver SSE stream");
+    assert.equal(proxyStats.claims.length >= 1, true, "plugin claimed through the receiver API");
+    assert.equal(proxyStats.acks.length >= 1, true, "plugin acknowledged through the receiver API");
+    assert.equal(proxyStats.acks.some((ack) => ack.id === acked1.id), true, "ACK used the receiver endpoint");
+    assertReceiverOnlyAudit([token1], [code1]);
 
-    // Session ACK does not settle the board delivery. A NACK transfers it to a fresh lease.
-    await t.host.root(async (root) => {
-      const boardProvider = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
-      const other = await root.get(EventCenterProvider, { plugin: "example.mail" });
-      try {
-        const claim = () => waitFor(async () => (await boardProvider.claim({ limit: 1, waitSeconds: 1 }, root)).items[0], "provider claim");
-        const firstClaim = await claim();
-        assert.equal(firstClaim.event.id, eventId);
-        assert.equal(firstClaim.event.type, "github.issue.opened");
-        const lease = { deliveryId: firstClaim.deliveryId, leaseToken: firstClaim.leaseToken };
-        await assert.rejects(other.ack(lease, root));
-        assert.equal((await boardProvider.nack({ ...lease, error: "retry" }, root)).status, "retry");
-        const retry = await claim();
-        assert.equal(retry.deliveryId, firstClaim.deliveryId);
-        assert.notEqual(retry.leaseToken, firstClaim.leaseToken);
-        await assert.rejects(boardProvider.ack(lease, root));
-        assert.equal((await boardProvider.ack({ deliveryId: retry.deliveryId, leaseToken: retry.leaseToken }, root)).status, "acknowledged");
-      } finally { boardProvider.release(); other.release(); }
-    }, context);
-    const confirmedBoard = await api("GET", `/api/v1/deliveries?subscription_id=${boardSubscription}&status=acknowledged`);
-    assert.ok(confirmedBoard.items?.some((d: any) => d.event_id === eventId));
-    const boardDeliveries1 = await toolOK(mcp2, "list_deliveries", { subscription_id: boardSubscription, event_id: eventId });
-    assert.equal(boardDeliveries1.items.length, 1);
-    assert.equal(boardDeliveries1.items[0].status, "acknowledged");
-    assert.equal(boardDeliveries1.items[0].consumer_id, boardConsumerId);
-    assert.notEqual(boardDeliveries1.items[0].consumer_id, sessionConsumer.id, "two consumers each own their delivery of the same event");
-    const totalDeliveriesForEvent1 = sessionDeliveries1.items.length + boardDeliveries1.items.length;
-    assert.equal(totalDeliveriesForEvent1, 2, "reconnect observes both deliveries for the same event");
+    // 2b) Healthy idle SSE regression gate (61 s): after the first receiver ACK, before any other Consumer activity,
+    // the paired session keeps one SSE stream open with real heartbeats and makes no claims, no reconnect, no empty
+    // polling, no deliveries SQL and no deliveries table scans. Heartbeat authentication may query the connection
+    // table, which is allowed; nothing may scan deliveries.
+    const psql = (sql: string) =>
+      execFileSync("docker", ["exec", container, "psql", "-U", "eventcenter", "-d", "eventcenter", "-tAc", sql], {
+        encoding: "utf8",
+        timeout: 15000,
+      }).trim();
+    const readDeliveryScanCounts = () => {
+      const row = psql("SELECT COALESCE(seq_scan,0) || ',' || COALESCE(idx_scan,0) FROM pg_stat_user_tables WHERE relname = 'deliveries'");
+      const [seq, idx] = row.split(",");
+      return { seq: Number(seq) || 0, idx: Number(idx) || 0, total: (Number(seq) || 0) + (Number(idx) || 0) };
+    };
+    await waitFor(() => (proxyStats.streams.size > 0 ? true : undefined), "active receiver SSE stream before idle window", 15000);
+    // Let PostgreSQL flush pending per-backend statistics from the setup and first ACK before taking the baseline.
+    let settled = readDeliveryScanCounts();
+    let stableSeconds = 0;
+    for (let attempt = 0; attempt < 40 && stableSeconds < 10; attempt++) {
+      await sleep(1000);
+      const next = readDeliveryScanCounts();
+      stableSeconds = next.seq === settled.seq && next.idx === settled.idx ? stableSeconds + 1 : 0;
+      settled = next;
+    }
+    assert.equal(stableSeconds >= 10, true, "delivery scan statistics settle before the idle window");
+    const scansIdleStart = settled;
+    const claimsIdleStart = proxyStats.claims.length;
+    const streamsIdleStart = proxyStats.streamOpens;
+    const requestsIdleStart = proxyStats.requests.length;
+    const heartbeatsIdleStart = proxyStats.heartbeats;
+    const idleStartMark = new Date().toISOString();
+    await sleep(61_000);
+    const claimsIdleEnd = proxyStats.claims.length;
+    const streamsIdleEnd = proxyStats.streamOpens;
+    const requestsIdleEnd = proxyStats.requests.length;
+    const heartbeatsIdleEnd = proxyStats.heartbeats;
+    const scansIdleEnd = readDeliveryScanCounts();
+    const idlePg = spawnSync("docker", ["logs", "--since", idleStartMark, container], { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
+    assert.equal(idlePg.status, 0, "docker logs for the idle window must succeed");
+    const idleDeliveryQueries = `${idlePg.stdout ?? ""}\n${idlePg.stderr ?? ""}`
+      .split(/\r?\n/)
+      .filter((line) => /deliveries|GetConsumerSchedule|DeleteAcknowledged/i.test(line) && !/pg_stat_user_tables|pg_stat_user_indexes/.test(line));
+    assert.equal(idleDeliveryQueries.length, 0, "expected zero deliveries SQL statements during the 61s idle window; connection auth queries are allowed");
+    assert.equal(claimsIdleEnd - claimsIdleStart, 0, "expected zero receiver claims during the 61s idle window");
+    assert.equal(streamsIdleEnd - streamsIdleStart, 0, "expected zero receiver SSE reconnects during the 61s idle window");
+    assert.equal(requestsIdleEnd - requestsIdleStart, 0, "expected zero new plugin requests (no empty polling) during the 61s idle window");
+    assert.equal(scansIdleEnd.total - scansIdleStart.total, 0, "expected zero deliveries table scans during the 61s idle window");
+    assert.equal(scansIdleEnd.seq - scansIdleStart.seq, 0, "expected zero sequential scans of deliveries during the 61s idle window");
+    assert.equal(scansIdleEnd.idx - scansIdleStart.idx, 0, "expected zero index scans of deliveries during the 61s idle window");
+    assert.equal(heartbeatsIdleEnd - heartbeatsIdleStart >= 3, true, "expected at least 3 real SSE heartbeats during the 61s idle window");
 
-    // 6) Disconnect the plugin (proxy drops its stream and rejects delivery traffic) while MCP management keeps working.
-    const streamsBeforeOffline = proxyStats.streamOpens;
-    const acksBeforeOffline = proxyStats.acks;
-    proxyStats.pluginPaused = true;
-    proxyStats.dropStreams();
-    await waitFor(() => (proxyStats.streamRejected > 0 ? true : undefined), "plugin SSE reconnect rejected while disconnected", 15000);
-    proxyStats.dropStreams();
+    // 3) Viewer (read tick only) can read routines but cannot connect, disconnect, toggle or remove; targets stay unchanged.
+    const viewer = await person(t, { name: "E2E Viewer", in: [session], role: "viewer" }, context);
+    const viewerClient = await t.client(viewer, context);
+    viewerRoutines = await viewerClient.get(EventCenterRoutines, { session }, context);
+    const viewerSnapshot = await viewerRoutines.list({}, context);
+    assert.equal(viewerSnapshot.canEdit, false);
+    assert.equal(viewerSnapshot.consumerId, consumer.id);
+    assert.deepEqual(viewerSnapshot.items.map((item: any) => item.subscriptionId), [subId]);
+    assert.equal(JSON.stringify(viewerSnapshot).includes(token1), false, "viewer snapshot never contains the receiver token");
+    const viewerBefore = proxyStats.requests.length;
+    const viewerCode = "viewer-attempt-code-secret";
+    await assert.rejects(() => viewerRoutines.connect({ connectionUrl: `https://events.example/connect#${viewerCode}` }, context), /editor access/);
+    await assert.rejects(() => viewerRoutines.disconnect({}, context), /editor access/);
+    await assert.rejects(() => viewerRoutines.setEnabled({ subscriptionId: subId, enabled: false }, context), /editor access/);
+    await assert.rejects(() => viewerRoutines.remove({ subscriptionId: subId }, context), /editor access/);
+    assert.equal(proxyStats.requests.length, viewerBefore, "viewer write attempts make no Event Center request");
+    const subAfterViewer = await api("GET", `/api/v1/subscriptions/${subId}`);
+    assert.equal(subAfterViewer.enabled, true, "viewer cannot disable the subscription");
+    assert.deepEqual(subAfterViewer.filter, subscription.filter, "viewer cannot change the filter");
+    const connectionsAfterViewer = await api("GET", `/api/v1/consumers/${consumer.id}/connections`);
+    assert.equal(connectionsAfterViewer.items.length, 1, "viewer cannot issue or revoke connections");
+    assert.equal(connectionsAfterViewer.items[0].status, "active");
 
-    h.respond([fauxAssistantMessage([fauxText("Noted the recovered issue.")])]);
-    const second = await sendSignedWebhook("issues", {
-      action: "opened",
-      issue: { number: 43, title: "Recovered after disconnect issue", html_url: "https://github.com/acme/real/issues/43", user: { login: "bob" }, labels: [] },
-      repository: { full_name: "acme/real" },
-    });
-    assert.equal(second.status, 202, JSON.stringify(second.accepted));
-    const eventId2 = second.accepted.event_id as string;
-    assert.ok(eventId2);
-    const pendingBacklog = await waitFor(async () => {
-      const list = await api("GET", `/api/v1/deliveries?subscription_id=${watchSub.id}&event_id=${eventId2}`);
-      return list.items?.length ? list.items[0] : undefined;
-    }, "delivery created while plugin is disconnected");
-    await sleep(500);
-    const stillPending = (await api("GET", `/api/v1/deliveries?subscription_id=${watchSub.id}&event_id=${eventId2}`)).items[0];
-    assert.notEqual(stillPending.status, "acknowledged", "plugin cannot ACK while disconnected");
-    assert.equal(eventTranscriptEntries(eventId2).length, 0, "disconnected plugin injects nothing into the session");
-    assert.equal(pendingBacklog.id, stillPending.id);
+    // 4) Restart the Pi test server on the same dataDir: reuse the binding and receiver token without pairing again.
+    const pairsBeforeRestart = proxyStats.requests.filter((r) => r.path === "/api/v1/receiver/pair").length;
+    const streamsBeforeRestart = proxyStats.streamOpens;
+    viewerRoutines.release();
+    viewerRoutines = undefined;
+    routines.release();
+    routines = undefined;
+    conv.release();
+    conv = undefined;
+    t = await t.restart(context);
+    client = await t.client(boss, context);
+    routines = await client.get(EventCenterRoutines, { session }, context);
+    const restartedSnapshot = await routines.list({}, context);
+    assert.equal(restartedSnapshot.configured, true);
+    assert.equal(restartedSnapshot.connection.state, "active");
+    assert.equal(restartedSnapshot.consumerId, consumer.id);
+    assert.equal(restartedSnapshot.connection.connectionId, connection1Id);
+    assert.deepEqual(restartedSnapshot.items.map((item: any) => item.subscriptionId), [subId]);
+    assert.equal(JSON.stringify(restartedSnapshot).includes(token1), false, "restarted snapshot never contains the receiver token");
+    await waitFor(() => (proxyStats.streams.size > 0 && proxyStats.streamOpens > streamsBeforeRestart ? true : undefined), "receiver SSE stream after restart", 20000);
+    assert.equal(proxyStats.requests.filter((r) => r.path === "/api/v1/receiver/pair").length, pairsBeforeRestart, "restart does not pair again");
+    const requestsAfterRestart = proxyStats.requests.slice(-1)[0];
+    assert.equal(requestsAfterRestart.authorization === `Bearer ${token1}`, true, "restart reuses the same stored receiver token");
+    conv = await client.get(AgentConversation, { session, conversation: await mainConversation(t, session) }, context);
+    currentConv = conv;
+    assertNoPlaintext(mainDataDir, [token1, code1], "receiver token and code after restart");
 
-    // MCP management remains fully available with the plugin disconnected: reads, preview and idempotent create.
-    const offlineEvent = await toolOK(mcp2, "get_event", { event_id: eventId2 });
-    assert.equal(offlineEvent.id, eventId2);
-    assert.equal(offlineEvent.type, "github.issue.opened");
-    const offlineEvents = await toolOK(mcp2, "list_events", { source_id: source.id, type: "github.issue.opened" });
-    assert.ok(offlineEvents.items.some((e: any) => e.id === eventId), "list_events includes event #1");
-    assert.ok(offlineEvents.items.some((e: any) => e.id === eventId2), "list_events includes the queued event #2");
-    const offlineDeliveries = await toolOK(mcp2, "list_deliveries", { subscription_id: watchSub.id, event_id: eventId2 });
-    assert.equal(offlineDeliveries.items.length, 1);
-    assert.notEqual(offlineDeliveries.items[0].status, "acknowledged");
-    const offlinePreview = await toolOK(mcp2, "preview_subscription", { subscription_id: watchSub.id, event_id: eventId2 });
-    assert.equal(offlinePreview.matched_count, 1);
-    const offlineConsumer = await toolOK(mcp2, "get_consumer", { consumer_id: sessionConsumer.id });
-    assert.equal(offlineConsumer.status, "active");
-    const offlineEnsured = await toolOK(mcp2, "manage_subscription", {
-      action: "create",
-      consumer_id: sessionConsumer.id,
-      source_id: source.id,
-      filter: explicitRulesFilter,
-    });
-    assert.equal(offlineEnsured.changed, false);
-    assert.ok(!offlineEnsured.pending_repair);
-    assert.equal(offlineEnsured.subscription.id, watchSub.id);
-    assert.equal((await consumersOf()).length, consumersBaseline.length, "offline management creates no Consumer");
-
-    // 7) Restore the plugin: SSE reconnects, claims the backlog, commits before ACK, retries one injected ACK 503.
-    proxyStats.failNextAckOnce = true;
-    const ackRejectedBefore = proxyStats.ackRejected;
-    proxyStats.pluginPaused = false;
+    const event2 = await sendSignedWebhook("issues", issuePayload(43, "After restart issue"));
     const acked2 = await waitFor(async () => {
-      const list = await api("GET", `/api/v1/deliveries?subscription_id=${watchSub.id}&status=acknowledged`);
-      const row = list.items?.find((d: any) => d.event_id === eventId2);
-      return row ? row : undefined;
-    }, "delivery #2 acknowledged after plugin reconnect and ACK retry", 30000);
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event2)}&status=acknowledged`);
+      return rows.length ? rows[0] : undefined;
+    }, "delivery after restart acknowledged", 30000);
     assert.equal(acked2.status, "acknowledged");
-    assert.ok(acked2.acked_at);
-    assert.equal(commitBeforeAck.get(eventId2), true, "webhook #2 must commit in Pi session strictly before ACK");
-    assert.ok(proxyStats.streamOpens > streamsBeforeOffline, "expected SSE reconnect after the plugin is restored");
-    assert.ok(proxyStats.acks - acksBeforeOffline >= 2, "expected retried ACK after injected 503");
-    assert.equal(proxyStats.ackRejected, ackRejectedBefore, "no ACK reached the paused proxy; recovery ACK was retried after restore");
+    assert.equal(commitBeforeAck.get(event2), true, "event #2 committed before ACK");
+    await waitFor(async () => ((await countEventEntries(conv, event2)) === 1 ? true : undefined), "second event input in session", 20000);
+    assert.equal(proxyStats.requests.filter((r) => r.path === "/api/v1/receiver/pair").length, pairsBeforeRestart, "delivery after restart used no new pairing");
 
-    const inputText2 = eventTranscriptEntries(eventId2);
-    assert.equal(inputText2.length, 1, "recovered event delivered exactly once");
-    assert.match(inputText2[0]!, /untrusted data/);
-    assert.match(inputText2[0]!, /github\.issue\.opened/);
-    assert.match(inputText2[0]!, /Recovered after disconnect issue/);
-    const inputText1 = eventTranscriptEntries(eventId);
-    assert.equal(inputText1.length, 1, "first event delivered exactly once");
-    assert.match(inputText1[0]!, /untrusted data/);
-    assert.match(inputText1[0]!, /github\.issue\.opened/);
-    assert.match(inputText1[0]!, /Real Go to Pi issue/);
+    // 4b) Targeted replay through operator MCP re-delivers the same event id: the receiver ACKs it again but Pi
+    // deduplicates by stable event id and never places a second input or wakes the session twice.
+    const acksForEvent2Before = proxyStats.acks.filter((ack) => ack.id === acked2.id).length;
+    const replayKey = randomUUID();
+    const replayArgs = { subscription_id: subId, event_id: event2, idempotency_key: replayKey };
+    const replayed = await toolOK(mcp, "replay_event", replayArgs);
+    assert.equal(replayed.id, acked2.id, "targeted replay reuses the same delivery record");
+    assert.equal(replayed.status, "pending", "replayed delivery returns to pending");
+    assert.deepEqual(await toolOK(mcp, "replay_event", replayArgs), replayed, "the same idempotency key is stable");
+    const reacked2 = await waitFor(async () => {
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event2)}&status=acknowledged`);
+      const row = rows[0];
+      return row && row.acked_at && row.acked_at !== acked2.acked_at ? row : undefined;
+    }, "replayed delivery acknowledged again", 35000);
+    assert.equal(reacked2.id, acked2.id);
+    assert.equal(proxyStats.acks.filter((ack) => ack.id === acked2.id).length >= acksForEvent2Before + 1, true, "replayed delivery was received through the receiver API again");
+    await sleep(600);
+    assert.equal(await countEventEntries(conv, event2), 1, "replaying the same event id places no second input and does not wake the session twice");
 
-    // Targeted replay through MCP is idempotent, does not duplicate the notification, and requires no new resources.
-    const target = { subscription_id: watchSub.id, event_id: eventId2 };
-    const detailEvent2 = await toolOK(mcp2, "get_event", { event_id: eventId2 });
-    assert.equal(detailEvent2.type, "github.issue.opened");
-    const deliveries2 = await toolOK(mcp2, "list_deliveries", target);
-    assert.deepEqual(deliveries2.items.map((row: { id: string }) => row.id), [acked2.id]);
-    assert.equal(deliveries2.items[0].status, "acknowledged");
-    assert.ok(!("lease_token" in deliveries2.items[0]), "list_deliveries never returns lease tokens");
-    assert.ok(deliveries2.items[0].last_error == null, "safe delivery summary has no raw error");
-    const replayArgs = { ...target, idempotency_key: randomUUID() };
-    const replayed = await toolOK(mcp2, "replay_event", replayArgs);
-    assert.equal(replayed.id, acked2.id);
-    assert.equal(replayed.status, "pending");
-    assert.deepEqual(await toolOK(mcp2, "replay_event", replayArgs), replayed);
-    await waitFor(async () => {
-      const rows = await api("GET", `/api/v1/deliveries?subscription_id=${target.subscription_id}&event_id=${eventId2}`);
-      return rows.items.find((row: any) => row.status === "acknowledged" && row.acked_at !== acked2.acked_at);
-    }, "replayed delivery acknowledged again", 30000);
-    await sleep(300);
-    assert.equal(eventTranscriptEntries(eventId2).length, 1, "replayed delivery does not notify the session twice");
+    // 5) Archived session refuses intake: the plugin NACKs with session_refused and never injects or ACKs; restoring recovers.
+    const store2 = await thingsStore(t.host, context);
+    const archived = await store2.setArchived({ parent: store2.pi, workspace: session, archived: true }, context);
+    assert.deepEqual(archived, { archived: true });
+    const event3 = await sendSignedWebhook("issues", issuePayload(44, "Refused issue"));
+    const refused = await waitFor(async () => {
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event3)}`);
+      const row = rows[0];
+      if (!row) return undefined;
+      const nacked = proxyStats.nacks.some((nack) => nack.id === row.id);
+      return nacked ? row : undefined;
+    }, "receiver NACK for archived session", 30000);
+    assert.equal(proxyStats.nacks.some((nack) => nack.id === refused.id), true, "NACK sent through receiver endpoint");
+    assert.equal(proxyStats.acks.some((ack) => ack.id === refused.id), false, "refused delivery is never ACKed");
+    const refusedNow = (await deliveriesOf(subId, `event_id=${encodeURIComponent(event3)}`))[0];
+    assert.notEqual(refusedNow.status, "acknowledged", "refused delivery is not acknowledged");
+    assert.equal(refusedNow.acked_at ?? null, null, "refused delivery has no acked_at");
+    assert.equal(await countEventEntries(conv, event3), 0, "refused delivery injects nothing into the archived session");
+    assertReceiverOnlyAudit([token1], [code1]);
 
-    // Inspect the real subscription through the plugin's session panel after recovery.
-    const { items: routineItems } = await routines.list({}, context);
-    assert.deepEqual(routineItems.map((item: any) => item.subscriptionId), [watchSub.id]);
-    const routineKey = { subscriptionId: watchSub.id };
-    const checked = await routines.check(routineKey, context);
-    assert.equal(checked.status, "unknown", "plugin no longer checks GitHub upstream and does not claim verified/missing");
-    assert.deepEqual(checked.events, []);
-    assert.equal(githubCanary.requests, 0, "no outbound GitHub request was made: " + githubCanary.paths.join(", "));
-    const detail = await routines.detail(routineKey, context);
-    assert.equal(detail.routine.repository, "acme/real");
-    assert.equal(detail.routine.consumerId, sessionConsumer.id);
-    assert.ok(detail.deliveries.some((row: any) => row.id === acked2.id && row.type === "github.issue.opened" && row.deliveredAt));
-    await routines.setEnabled({ ...routineKey, enabled: false }, context);
-    assert.equal((await routines.detail(routineKey, context)).routine.enabled, false);
-    await routines.remove(routineKey, context);
-    assert.deepEqual((await routines.list({}, context)).items, []);
+    // Restore the session; Go retries the NACKed delivery and the receiver claims and ACKs it.
+    const restored = await store2.setArchived({ parent: store2.pi, workspace: session, archived: false }, context);
+    assert.deepEqual(restored, { archived: false });
+    const recovered = await waitFor(async () => {
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event3)}&status=acknowledged`);
+      return rows.length ? rows[0] : undefined;
+    }, "refused delivery recovered after session restore", 35000);
+    assert.equal(recovered.id, refused.id, "recovery uses the same delivery record");
+    assert.ok(recovered.acked_at);
+    assert.equal(Number(recovered.attempt_count ?? 0) >= 1, true, "refused delivery was retried before recovery");
+    assert.equal(commitBeforeAck.get(event3), true, "recovered event #3 committed before ACK");
+    assert.equal(proxyStats.acks.some((ack) => ack.id === refused.id), true, "recovered delivery ACKed through receiver");
+    await waitFor(async () => ((await countEventEntries(conv, event3)) === 1 ? true : undefined), "recovered event input in session", 20000);
 
-    // Final resource and isolation accounting: no extra Consumer, one subscription per owner, shared source untouched.
+    // 6) Disconnect stops the local receiver stream; re-pair with a new link (created via MCP) to the same Consumer.
+    const streamsBeforeDisconnect = proxyStats.streamOpens;
+    const disconnected = await routines.disconnect({}, context);
+    assert.equal(disconnected.state, "unpaired");
+    assert.deepEqual(Object.keys(disconnected), ["state"]);
+    await waitFor(() => (proxyStats.streams.size === 0 ? true : undefined), "receiver SSE stream closed after disconnect", 15000);
+    const requestsAtDisconnect = proxyStats.requests.length;
+    await sleep(700);
+    assert.equal(proxyStats.requests.length, requestsAtDisconnect, "disconnected session sends no further receiver requests");
+    assert.equal(proxyStats.streamOpens >= streamsBeforeDisconnect, true);
+    const afterDisconnect = await routines.list({}, context);
+    assert.deepEqual(afterDisconnect, { configured: false, canEdit: true, stream: "unknown", connection: { state: "unpaired" }, items: [] });
+    const subAfterDisconnect = await api("GET", `/api/v1/subscriptions/${subId}`);
+    assert.equal(subAfterDisconnect.enabled, true, "disconnect does not delete or disable server resources");
+    const consumerAfterDisconnect = await api("GET", `/api/v1/consumers/${consumer.id}`);
+    assert.equal(consumerAfterDisconnect.status, "active");
+    const connectionsAfterDisconnect = await api("GET", `/api/v1/consumers/${consumer.id}/connections`);
+    assert.equal(connectionsAfterDisconnect.items.some((item: any) => item.id === connection1Id && item.status === "active"), true, "disconnect keeps the server connection record");
+
+    const issuedByMcp = await toolOK(mcp, "manage_consumer_connection", { action: "create", consumer_id: consumer.id });
+    assert.equal(issuedByMcp.consumer_id, consumer.id);
+    assert.notEqual(issuedByMcp.id, connection1Id, "MCP issues a new connection");
+    assert.equal(typeof issuedByMcp.connection_url === "string" && issuedByMcp.connection_url.startsWith(`${baseUrl}/connect#`), true, "MCP create returns a connection URL");
+    assert.equal(JSON.stringify(issuedByMcp).includes(adminKey), false);
+    const connection2Id = issuedByMcp.id as string;
+    const code2 = String(issuedByMcp.connection_url).split("#").slice(1).join("#");
+    assert.equal(code2.length > 8 && code2 !== code1, true, "new connection uses a new one-time code");
+
+    const rebound = await routines.connect({ connectionUrl: issuedByMcp.connection_url }, context);
+    assert.equal(rebound.state, "active");
+    assert.equal(rebound.consumerId, consumer.id);
+    assert.equal(rebound.connectionId, connection2Id);
+    const pairResponses = proxyStats.pairResponses;
+    assert.equal(pairResponses.length >= 2, true, "second pair exchange observed");
+    const token2 = String(pairResponses[pairResponses.length - 1]?.token ?? "");
+    assert.equal(token2.length > 10 && token2 !== adminKey && token2 !== token1, true, "re-pairing issues a distinct receiver token");
+    const pair2Index = proxyStats.requests.map((r) => r.path === "/api/v1/receiver/pair").lastIndexOf(true);
+    assert.equal(pair2Index >= 0, true);
+    const requestsSincePair2 = () => proxyStats.requests.slice(pair2Index + 1);
+    assert.equal(requestsSincePair2().length > 0, true, "receiver requests after re-pairing");
+    assert.equal(requestsSincePair2().every((r) => r.authorization === `Bearer ${token2}`), true, "after re-pairing only the new receiver token is used");
+    await waitFor(() => (proxyStats.streams.size > 0 ? true : undefined), "receiver SSE stream after re-pairing", 20000);
+    await waitFor(() => (requestsSincePair2().some((r) => r.path === "/api/v1/receiver/stream" && r.authorization === `Bearer ${token2}`) ? true : undefined), "receiver stream opened with the new token", 15000);
+    const reboundSnapshot = await routines.list({}, context);
+    assert.equal(reboundSnapshot.connection.state, "active");
+    assert.equal(reboundSnapshot.connection.connectionId, connection2Id);
+    assert.equal(reboundSnapshot.items.length, 1);
+    assert.equal(reboundSnapshot.items[0].subscriptionId, subId, "subscription survives disconnect and re-pairing");
+    assertNoPlaintext(mainDataDir, [token1, token2, code1, code2], "receiver tokens and codes after re-pairing");
+    assertReceiverOnlyAudit([token1, token2], [code1, code2]);
+
+    // Old connection is revoked through MCP; the new connection remains active and the new token keeps working.
+    const listedConnections = await toolOK(mcp, "manage_consumer_connection", { action: "list", consumer_id: consumer.id });
+    assert.equal(Array.isArray(listedConnections.items), true);
+    assert.equal(listedConnections.items.length, 2);
+    assert.equal(JSON.stringify(listedConnections).includes("connection_url"), false, "connection listing never returns URLs or codes");
+    assert.equal(JSON.stringify(listedConnections).includes(code1) || JSON.stringify(listedConnections).includes(code2), false, "connection listing never returns codes");
+    const revoked = await toolOK(mcp, "manage_consumer_connection", { action: "revoke", consumer_id: consumer.id, connection_id: connection1Id });
+    assert.deepEqual(revoked, { revoked: true, connection_id: connection1Id });
+    const oldTokenCheck = await fetch(`${goUrl}/api/v1/receiver`, { headers: { Authorization: `Bearer ${token1}` } });
+    assert.equal(oldTokenCheck.status, 401, "revoked old receiver token is rejected by Go");
+    const newTokenCheck = await fetch(`${goUrl}/api/v1/receiver`, { headers: { Authorization: `Bearer ${token2}` } });
+    assert.equal(newTokenCheck.status, 200, "new receiver token remains valid after old connection revocation");
+
+    const event4 = await sendSignedWebhook("issues", issuePayload(45, "After rebind issue"));
+    const acked4 = await waitFor(async () => {
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event4)}&status=acknowledged`);
+      return rows.length ? rows[0] : undefined;
+    }, "delivery acknowledged after disconnect and re-pair", 30000);
+    assert.equal(acked4.status, "acknowledged");
+    assert.equal(commitBeforeAck.get(event4), true, "event #4 committed before ACK");
+    await waitFor(async () => ((await countEventEntries(conv, event4)) === 1 ? true : undefined), "fourth event input in session", 20000);
+    assert.equal(requestsSincePair2().every((r) => r.authorization === `Bearer ${token2}`), true, "old receiver token is never reused after re-pairing");
+
+    // 6b) Same source, two Consumers: each Consumer owns an independent delivery of the same event. The session
+    // ACK settles only its own delivery, and an independent receiver for the second Consumer reaches its own copy
+    // without touching the session input.
+    const independentConsumer = await api("POST", "/api/v1/consumers", { name: `operator-independent-${randomUUID().slice(0, 8)}` });
+    const independentSubResult = await toolOK(mcp, "manage_subscription", {
+      action: "create",
+      consumer_id: independentConsumer.id,
+      source_id: source.id,
+      filter: { types: ["github.issue.opened"] },
+    });
+    const independentSubId = independentSubResult.subscription.id as string;
+    assert.notEqual(independentSubId, subId, "second Consumer gets its own subscription on the shared source");
+    const event5 = await sendSignedWebhook("issues", issuePayload(47, "Two consumers same source"));
+    const sessionDelivery5 = await waitFor(async () => {
+      const rows = await deliveriesOf(subId, `event_id=${encodeURIComponent(event5)}&status=acknowledged`);
+      return rows.length ? rows[0] : undefined;
+    }, "session consumer delivery of shared event acknowledged", 30000);
+    const otherDelivery5 = await waitFor(async () => {
+      const rows = await deliveriesOf(independentSubId, `event_id=${encodeURIComponent(event5)}`);
+      return rows.length ? rows[0] : undefined;
+    }, "second consumer delivery of the same event created", 20000);
+    assert.equal(commitBeforeAck.get(event5), true, "shared event #5 committed in the session before its ACK");
+    await waitFor(async () => ((await countEventEntries(conv, event5)) === 1 ? true : undefined), "fifth event input in session", 20000);
+    assert.notEqual(sessionDelivery5.id, otherDelivery5.id, "each Consumer has its own delivery record for the same event");
+    assert.equal(sessionDelivery5.consumer_id, consumer.id);
+    assert.equal(otherDelivery5.consumer_id, independentConsumer.id);
+    await sleep(600);
+    const otherBeforeClaim = (await deliveriesOf(independentSubId, `event_id=${encodeURIComponent(event5)}`))[0];
+    assert.equal(otherBeforeClaim.status, "pending", "the session ACK settles only its own Consumer's delivery");
+    assert.equal(otherBeforeClaim.acked_at ?? null, null, "the other Consumer's delivery stays unacknowledged");
+    const independentLink = await issueByRest(independentConsumer.id);
+    const pairOther = await fetch(`${goUrl}/api/v1/receiver/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: independentLink.code }),
+    });
+    assert.equal(pairOther.status, 200, "independent consumer paired its own connection");
+    const pairedOther = await pairOther.json();
+    assert.equal(pairedOther.consumer_id, independentConsumer.id);
+    const otherToken = String(pairedOther.token ?? "");
+    assert.equal(otherToken.length > 10 && otherToken !== adminKey && otherToken !== token2, true, "independent consumer has its own receiver token");
+    const otherClaimRes = await fetch(`${goUrl}/api/v1/receiver/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${otherToken}` },
+      body: JSON.stringify({ limit: 10, wait_seconds: 0 }),
+    });
+    assert.equal(otherClaimRes.status, 200, "independent receiver claim status");
+    const otherClaim = await otherClaimRes.json();
+    const claimedOther = (otherClaim.items ?? []).find((item: any) => item.delivery_id === otherDelivery5.id);
+    assert.ok(claimedOther, "second consumer's own receiver claims its delivery for the shared event");
+    assert.equal(claimedOther.event.id, event5, "both Consumers receive the same event independently");
+    const otherAckRes = await fetch(`${goUrl}/api/v1/receiver/deliveries/${encodeURIComponent(otherDelivery5.id)}/ack`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${otherToken}` },
+      body: JSON.stringify({ lease_token: claimedOther.lease_token }),
+    });
+    assert.equal(otherAckRes.status, 200, "second consumer acknowledges its own delivery");
+    const otherAfterAck = (await deliveriesOf(independentSubId, `event_id=${encodeURIComponent(event5)}`))[0];
+    assert.equal(otherAfterAck.status, "acknowledged");
+    assert.ok(otherAfterAck.acked_at);
+    const sessionAfterOtherAck = (await deliveriesOf(subId, `event_id=${encodeURIComponent(event5)}`))[0];
+    assert.equal(sessionAfterOtherAck.status, "acknowledged");
+    assert.equal(sessionAfterOtherAck.acked_at, sessionDelivery5.acked_at, "the second consumer's ACK leaves the session delivery unchanged");
+    await sleep(500);
+    assert.equal(await countEventEntries(conv, event5), 1, "the second consumer never duplicates or removes the session input");
+    assert.equal(proxyStats.requests.every((r) => r.authorization !== `Bearer ${otherToken}`), true, "the plugin never uses another Consumer's receiver token");
+
+    // 7) Provider compatibility without management credentials refuses and never reads the session binding.
+    const providerRequestsBefore = proxyStats.requests.length;
+    const consumersBeforeProvider = (await consumersOf()).length;
+    await t.host.root(async (root: any) => {
+      const provider = await root.get(EventCenterProvider, { plugin: "myroam.kanban" });
+      try {
+        await assert.rejects(provider.ensureConsumer({}, root), (error: any) => {
+          assert.match(String(error?.message ?? error), /Event Center/);
+          assert.equal(String(error?.message ?? "").includes(adminKey), false);
+          return true;
+        });
+      } finally {
+        provider.release();
+      }
+    }, context);
+    assert.equal(proxyStats.requests.length, providerRequestsBefore, "provider without credentials makes no Event Center request");
+    assert.equal((await consumersOf()).length, consumersBeforeProvider, "provider without credentials creates no consumer");
+    const afterProvider = await routines.list({}, context);
+    assert.equal(afterProvider.connection.state, "active");
+    assert.equal(afterProvider.consumerId, consumer.id);
+    assert.equal(afterProvider.connection.connectionId, connection2Id);
+    assert.equal(afterProvider.items.length, 1);
+
+    // Leave the main session disconnected before testing the legacy environment trap so no plugin runner is active.
+    await routines.disconnect({}, context);
+    await waitFor(() => (proxyStats.streams.size === 0 ? true : undefined), "main receiver stream closed before legacy trap", 15000);
+
+    // 8) Legacy environment variables cannot start session consumption for another operator Consumer with a pending delivery.
+    const legacyConsumer = await api("POST", "/api/v1/consumers", { name: `pi-roam-legacy-${randomUUID().slice(0, 8)}` });
+    const legacySubResult = await toolOK(mcp, "manage_subscription", {
+      action: "create",
+      consumer_id: legacyConsumer.id,
+      source_id: source.id,
+      filter: { types: ["github.issue.opened"] },
+    });
+    const legacySubId = legacySubResult.subscription.id as string;
+    const proxyBeforeLegacy = proxyStats.requests.length;
+    const providersBeforeLegacy = (await consumersOf()).length;
+    process.env.EVENT_CENTER_URL = baseUrl;
+    process.env.EVENT_CENTER_ADMIN_KEY = adminKeyHolder.key;
+    process.env.EVENT_CENTER_CONSUMER_KEY = adminKeyHolder.key;
+    process.env.EVENT_CENTER_CONSUMER_ID = legacyConsumer.id;
+    process.env.EVENT_CENTER_SESSION = "legacy-env-session";
+    process.env.EVENT_CENTER_TRANSPORT = "sse";
+    process.env.EVENT_CENTER_WAIT_SECONDS = "1";
+    process.env.EVENT_CENTER_LIMIT = "10";
+    try {
+      const legacyDataDir = path.join(tempRoot, "pi-legacy");
+      mkdirSync(legacyDataDir, { recursive: true });
+      tLegacy = await testServer({ dataDir: legacyDataDir, plugins: [ROOT], leaveOut: ["ssh"] }, context);
+      await sleep(1000);
+      assert.equal(proxyStats.requests.length, proxyBeforeLegacy, "old environment starts no legacy stream or claim on a fresh plugin host");
+      const legacyEvent = await sendSignedWebhook("issues", issuePayload(46, "Legacy env must not consume"));
+      const legacyDelivery = await waitFor(async () => {
+        const rows = await deliveriesOf(legacySubId, `event_id=${encodeURIComponent(legacyEvent)}`);
+        return rows.length ? rows[0] : undefined;
+      }, "legacy consumer delivery created");
+      assert.equal(legacyDelivery.status, "pending");
+      await sleep(1500);
+      const legacyNow = (await deliveriesOf(legacySubId, `event_id=${encodeURIComponent(legacyEvent)}`))[0];
+      assert.equal(legacyNow.status, "pending", "old environment did not consume or ACK the delivery");
+      assert.equal(legacyNow.acked_at ?? null, null, "old environment did not ACK the delivery");
+      assert.equal(proxyStats.requests.length, proxyBeforeLegacy, "old environment made no plugin request through the proxy");
+      assert.equal((await consumersOf()).length, providersBeforeLegacy, "old environment created no consumer");
+    } finally {
+      for (const key of LEGACY_ENV_KEYS) delete process.env[key];
+    }
+    await tLegacy?.close(context).catch(() => {});
+    tLegacy = undefined;
+
+    // Final accounting and leak audit across the whole run.
+    assertReceiverOnlyAudit([token1, token2], [code1, code2]);
+    const pairRequests = proxyStats.requests.filter((r) => r.path === "/api/v1/receiver/pair");
+    assert.equal(pairRequests.length, 2, "exactly two pairing exchanges happened");
+    assert.equal(proxyStats.nacks.length >= 1, true, "at least one NACK was observed");
+    assert.equal(proxyStats.acks.length >= 3, true, "acks were observed for paired deliveries");
+    assert.equal(proxyStats.streamOpens >= 1, true, "receiver SSE stream was opened");
+    assert.equal((await api("GET", `/api/v1/sources/${source.id}`)).source.status, "active", "shared source stays active");
+    assert.equal((await api("GET", `/api/v1/subscriptions/${subId}`)).enabled, true, "session subscription stays on the Consumer");
     const finalConsumers = await consumersOf();
-    assert.deepEqual(finalConsumers.map((c: any) => c.id).sort(), consumersBaseline.map((c: any) => c.id).sort(), "no extra Consumer was created");
-    assert.equal(finalConsumers.filter((c: any) => c.name === `pi-roam-${h!.session}`).length, 1, "plugin-bound Consumer is reused");
-    const finalSubs = await api("GET", `/api/v1/subscriptions?consumer_id=${sessionConsumer.id}`);
-    assert.deepEqual(finalSubs.items, [], "removing the routine deletes only the session subscription");
-    assert.equal((await api("GET", `/api/v1/subscriptions/${boardSubscription}`)).enabled, true);
-    assert.equal((await api("GET", `/api/v1/subscriptions?consumer_id=${boardConsumerId}`)).items.some((s: any) => s.id === boardSubscription), true);
-    assert.equal((await api("GET", `/api/v1/sources/${source.id}`)).source.status, "active");
-    assert.equal(githubCanary.requests, 0, "no outbound GitHub request was made: " + githubCanary.paths.join(", "));
+    assert.equal(finalConsumers.length, 3, "only the three operator-created Consumers exist");
+    assert.equal(finalConsumers.some((row: any) => row.id === consumer.id), true, "session consumer kept");
+    assert.equal(finalConsumers.some((row: any) => row.id === independentConsumer.id), true, "second shared-source consumer kept");
+    assert.equal(finalConsumers.some((row: any) => row.id === legacyConsumer.id), true, "legacy-trap consumer kept unchanged");
+    assertNoPlaintext(mainDataDir, [token1, token2, code1, code2, adminKey], "plaintext credentials in the plugin data directory");
   } finally {
     proxyStats.beforeAck = undefined;
-    for (const mcp of openMcpClients) mcp.close();
+    mcp?.close();
+    viewerRoutines?.release?.();
     routines?.release?.();
     conv?.release();
-    await h?.close(context).catch(() => {});
+    await tLegacy?.close(context).catch(() => {});
     await t?.close(context).catch(() => {});
     if (goProcess) await waitExit(goProcess);
     if (dockerStarted) {
-      try { execFileSync("docker", ["rm", "-f", container], { stdio: "ignore", timeout: 30000 }); } catch {}
+      try { execFileSync("docker", ["rm", "-f", container], { stdio: "ignore", timeout: 30000 }); } catch { /* ignore */ }
     }
-    await new Promise<void>((resolve) => githubCanaryServer.close(() => resolve()));
-    for (const sock of [...proxyStats.sockets]) sock.destroy();
+    for (const socket of [...proxyStats.sockets]) socket.destroy();
     await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
-    for (const key of ["EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_WAIT_SECONDS", "EVENT_CENTER_POLL_INTERVAL_MS", "EVENT_CENTER_LIMIT", "EVENT_CENTER_SESSION"]) {
-      if (savedEnv[key] === undefined) delete process.env[key]; else process.env[key] = savedEnv[key];
+    for (const key of LEGACY_ENV_KEYS) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
     }
-    try { rmSync(tempRoot, { recursive: true, force: true }); } catch {}
+    try { rmSync(tempRoot, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 });

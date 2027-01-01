@@ -1,13 +1,12 @@
-// Global Event Center connection and automatic per-session delivery identities. The connection has one Event Center
-// API key (management scopes plus deliveries:consume) in Pi Vault and, from older versions, an optional legacy GitHub
-// token that stays untouched and is never read for active GitHub operations. The plugin creates each session's or
-// server plugin's Event Center consumer and stores only its id; delivery clients reuse the global key with that
-// consumer id. Session settings ensure this binding on read and expose the copyable Consumer ID for MCP targeting.
-// No per-consumer key ever enters a thing state read by a page or agent.
+// Event Center global connection settings (kept for the independent Provider compatibility path and upgrades) and
+// per-session receiver bindings. A session pairs by exchanging a one-time connection link for a long-lived receiver
+// token; the token is stored in Pi Vault under a reference owned by that session, and the binding row keeps only the
+// reference plus connection metadata. Session delivery reads only the session's own ReceiverClient. The global
+// management key and old environment variables never start session consumption or provision session consumers.
 import { type Ctx, type FacetHost, type PiRoamPrincipal, type Static, arr, method, nul, obj, str, union, invalid, query } from "@earendil-works/pi-roam/v1";
 import { admitOwner, OneThing, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { EventCenterClient, type ConsumerState } from "@event-center/sdk";
+import { ConnectionLinkError, EventCenterClient, EventCenterError, ReceiverClient, pairReceiverFromLink, type ConsumerState } from "@event-center/sdk";
 import { EventCenterSettings, EventCenterSettingsKind } from "./contract.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 
@@ -21,9 +20,9 @@ const Store = eventCenterPlugin.local("connection-store", {
   version: 1, params: {}, members: { read: method(obj({}), union([Row, nul()])), save: method(Row, nul()) },
 });
 
-// Session IDs are UUIDs. Provider queues share this mapping table but never feed SessionControl.
-// `token` stays in the table schema so rows written by older versions survive upgrades. New rows store an empty
-// string; old per-consumer Vault tokens are deleted when found and are never read or used for delivery.
+// Session IDs are UUIDs. Provider queues share this legacy mapping table but never feed SessionControl.
+// `token` stays in the table schema so rows written by older versions survive upgrades; new rows store an empty
+// string. Old per-consumer Vault tokens are deleted when found and are never read or used for delivery.
 const PROVIDER_PREFIX = "plugin:";
 const ConsumerRow = obj({ session: str(), baseUrl: str(), consumerId: str(), token: str() });
 type SessionConsumer = Static<typeof ConsumerRow>;
@@ -36,6 +35,56 @@ const SessionStore = eventCenterPlugin.local("session-consumers", {
     put: method(ConsumerRow, nul()), remove: method(obj({ session: str() }), nul()),
   },
 });
+
+// Per-session receiver bindings. `vaultRef` is this session's own Vault reference for its receiver token and is
+// never returned to pages, tools or errors. Old session-consumers rows stay untouched (display-only legacy consumer
+// id) and never authorize or start consumption.
+const BindingRow = obj({
+  session: str(), baseUrl: str(), connectionId: str(), consumerId: str(), name: str(),
+  vaultRef: str(), pairedAt: str(), status: str(),
+});
+type Binding = Static<typeof BindingRow>;
+const BindingsTable = eventCenterPlugin.table("session-bindings", {
+  version: 1,
+  columns: {
+    session: str(), baseUrl: str(), connectionId: str(), consumerId: str(), name: str(),
+    vaultRef: str(), pairedAt: str(), status: str(),
+  },
+  key: ["session"],
+});
+const BindingStore = eventCenterPlugin.local("session-bindings", {
+  version: 1, params: {}, members: {
+    list: method(obj({}), arr(BindingRow)), get: method(obj({ session: str() }), union([BindingRow, nul()])),
+    put: method(BindingRow, nul()), remove: method(obj({ session: str() }), nul()),
+  },
+});
+
+/** Safe connection state for one session: never contains the receiver token, the Vault reference or the link. */
+export type ConnectionState = {
+  state: "unpaired" | "active" | "revoked";
+  consumerId?: string;
+  connectionId?: string;
+  pairedAt?: string;
+  name?: string;
+  /** Old plugin consumer id kept for display only; never used for authorization or delivery. */
+  legacyConsumerId?: string;
+};
+/** Restricted receiver client for one session. The token lives only inside the ReceiverClient. */
+export type SessionReceiver = {
+  client: ReceiverClient;
+  consumerId: string;
+  connectionId: string;
+  baseUrl: string;
+};
+/** Metadata of one active session binding, without credentials. */
+export type SessionBinding = { session: string; consumerId: string; connectionId: string; baseUrl: string; pairedAt: string };
+
+/** Host hooks the runner manager provides: global settings changed, one session binding changed, stop one runner. */
+export type SettingsEvents = {
+  settingsChanged(): void;
+  bindingChanged(session: string): void;
+  stopSession(session: string): Promise<void>;
+};
 
 function environment(): Config {
   const env = process.env;
@@ -86,7 +135,7 @@ async function removeSecret(ctx: Context, token: string): Promise<void> {
 }
 
 export type SettingsService = ReturnType<typeof serveSettings>;
-export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => void) {
+export function serveSettings(host: FacetHost<PiRoamPrincipal>, events: SettingsEvents) {
   // Only the current runner may update the session. Clearing or replacing its entry retires its callbacks.
   type StreamListener = (state: ConsumerState | "unknown") => void;
   const observations = new Map<string, { baseUrl: string; consumerId: string; state: ConsumerState }>();
@@ -103,9 +152,11 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
     }
   }
   function markChanged() {
-    observations.clear();
-    for (const session of streamListeners.keys()) notifyStream(session, "unknown");
-    changed();
+    events.settingsChanged();
+  }
+  function resetConsumer(session: string) {
+    observations.delete(session);
+    notifyStream(session, "unknown");
   }
   function trackConsumer(session: string, baseUrl: string, consumerId: string) {
     const current = { baseUrl, consumerId, state: "connecting" as ConsumerState };
@@ -117,9 +168,12 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       notifyStream(session, state);
     };
   }
-  function consumerState(session: string, baseUrl: string, consumerId: string): ConsumerState | "unknown" {
+  function consumerState(session: string, baseUrl?: string, consumerId?: string): ConsumerState | "unknown" {
     const current = observations.get(session);
-    return current && current.baseUrl === baseUrl && current.consumerId === consumerId ? current.state : "unknown";
+    if (!current) return "unknown";
+    if (baseUrl !== undefined && current.baseUrl !== baseUrl) return "unknown";
+    if (consumerId !== undefined && current.consumerId !== consumerId) return "unknown";
+    return current.state;
   }
   function followConsumer(session: string, onChange: StreamListener) {
     let listeners = streamListeners.get(session);
@@ -155,8 +209,26 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       remove: ({ session }, ctx) => self.tx(async (tx) => { tx.delete(table, { session }); return null; }, ctx),
     };
   }, { untraced: true });
+  host.serve(BindingStore, (_params, self) => {
+    const table = self.table(BindingsTable);
+    return {
+      list: async (_args, ctx) => { const rows = []; for await (const row of table.rows(query(BindingsTable), ctx)) rows.push(row); return rows; },
+      get: ({ session }, ctx) => self.tx(async (tx) => (await tx.get(table, { session })) ?? null, ctx),
+      put: (row, ctx) => self.tx(async (tx) => { tx.put(table, row); return null; }, ctx),
+      remove: ({ session }, ctx) => self.tx(async (tx) => { tx.delete(table, { session }); return null; }, ctx),
+    };
+  }, { untraced: true });
   let previous = Promise.resolve();
   function edit<T>(fn: () => Promise<T>) { const result = previous.then(fn); previous = result.then(() => {}, () => {}); return result; }
+  const sessionQueues = new Map<string, Promise<void>>();
+  function withSessionLock<T>(session: string, fn: () => Promise<T>): Promise<T> {
+    const previousWork = sessionQueues.get(session) ?? Promise.resolve();
+    const result = previousWork.then(fn);
+    const tail = result.then(() => {}, () => {});
+    sessionQueues.set(session, tail);
+    void tail.then(() => { if (sessionQueues.get(session) === tail) sessionQueues.delete(session); });
+    return result;
+  }
   async function discardLegacyToken(ctx: Context, store: { put: (row: SessionConsumer, ctx: Context) => Promise<unknown> }, row: SessionConsumer) {
     if (!row.token) return;
     try { await removeSecret(ctx, row.token); } catch { /* the old credential is unused; never block the mapping on cleanup */ }
@@ -184,10 +256,10 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
     }
     return config;
   }
+
+  // Provider compatibility path only: provider queues use the legacy global management credential and the shared
+  // session-consumers mapping table (plugin: prefix). It never reads session bindings or receiver tokens.
   const provisioning = new Map<string, Promise<{ consumerId: string }>>();
-  async function ensureConsumer(ctx: Context, session: string) {
-    return provision(ctx, session, await connection(ctx, ["token"]));
-  }
   async function provision(ctx: Context, session: string, config: { baseUrl: string; admin: string }) {
     if (!config.baseUrl || !config.admin) throw new Error("event-center: configure the Event Center URL and token in global settings first");
     const cacheKey = `${config.baseUrl}|${session}`;
@@ -217,25 +289,168 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       }
       if (!consumer?.id || consumer.status === "disabled") throw new Error("event-center: this session's consumer is unavailable");
       await store.put({ session, baseUrl: config.baseUrl, consumerId: consumer.id, token: "" }, ctx);
-      if (!session.startsWith(PROVIDER_PREFIX)) markChanged();
       return { consumerId: consumer.id };
     })();
     provisioning.set(cacheKey, work);
     try { return await work; } finally { provisioning.delete(cacheKey); }
   }
-  async function listSessionConsumers(ctx: Context) {
-    const config = await connection(ctx, ["token"]);
-    if (!config.baseUrl || !config.admin) return { configured: false as const, baseUrl: "", apiKey: "", items: [] };
-    const items: { session: string; consumerId: string }[] = [];
-    for (const row of await (await ctx.get(SessionStore, {})).list({}, ctx)) {
-      if (row.session.startsWith(PROVIDER_PREFIX) || row.baseUrl !== config.baseUrl || !row.consumerId) continue;
-      items.push({ session: row.session, consumerId: row.consumerId });
-    }
-    return { configured: true as const, baseUrl: config.baseUrl, apiKey: config.admin, items };
+  function pluginConsumer(ctx: Context, plugin: string) {
+    return edit(async () => {
+      const { thing } = await binding(ctx);
+      const config = await connection(ctx, ["token"]);
+      const identity = await provision(ctx, `${PROVIDER_PREFIX}${thing}:${plugin}`, config);
+      return { consumerId: identity.consumerId, baseUrl: config.baseUrl, apiKey: config.admin };
+    });
   }
-  async function listConsumers(ctx: Context) {
-    const listing = await listSessionConsumers(ctx);
-    return listing.items.map((item) => ({ ...item, baseUrl: listing.baseUrl, apiKey: listing.apiKey }));
+
+  // Read-only lookup of the legacy mapping row kept for upgrades; display only, never used for authorization.
+  async function legacyConsumer(ctx: Context, session: string): Promise<string | undefined> {
+    if (session.startsWith(PROVIDER_PREFIX)) return undefined;
+    try {
+      const row = await (await ctx.get(SessionStore, {})).get({ session }, ctx);
+      return row && row.consumerId ? row.consumerId : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  function stateOf(row: Binding): ConnectionState {
+    const state: ConnectionState = {
+      state: row.status === "revoked" ? "revoked" : "active",
+      consumerId: row.consumerId,
+      connectionId: row.connectionId,
+      pairedAt: row.pairedAt,
+    };
+    if (row.name) state.name = row.name;
+    return state;
+  }
+  async function connectionState(ctx: Context, session: string): Promise<ConnectionState> {
+    const row = await (await ctx.get(BindingStore, {})).get({ session }, ctx);
+    if (row) return stateOf(row);
+    const legacy = await legacyConsumer(ctx, session);
+    return legacy ? { state: "unpaired", legacyConsumerId: legacy } : { state: "unpaired" };
+  }
+  async function receiverFor(ctx: Context, session: string): Promise<SessionReceiver | undefined> {
+    const row = await (await ctx.get(BindingStore, {})).get({ session }, ctx);
+    if (!row || row.status !== "active" || !row.vaultRef) return undefined;
+    let token: string;
+    try {
+      const { thing, secrets } = await binding(ctx);
+      token = await withSecret(secrets, { thing, token: row.vaultRef }, (bytes) => new TextDecoder().decode(bytes), ctx);
+    } catch {
+      throw new Error("event-center: session connection is unavailable");
+    }
+    let client: ReceiverClient;
+    try { client = new ReceiverClient({ baseUrl: row.baseUrl, token }); }
+    catch { throw new Error("event-center: session connection is unavailable"); }
+    return { client, consumerId: row.consumerId, connectionId: row.connectionId, baseUrl: row.baseUrl };
+  }
+  async function listBindings(ctx: Context): Promise<SessionBinding[]> {
+    const rows = await (await ctx.get(BindingStore, {})).list({}, ctx);
+    return rows
+      .filter((row) => row.status === "active" && !row.session.startsWith(PROVIDER_PREFIX) && row.consumerId !== "")
+      .map((row) => ({ session: row.session, consumerId: row.consumerId, connectionId: row.connectionId, baseUrl: row.baseUrl, pairedAt: row.pairedAt }));
+  }
+  const DUPLICATE_BINDING_MESSAGE = "This Event Center Consumer is already connected to another session";
+  function safePairError(error: unknown): Error {
+    if (error instanceof ConnectionLinkError) return new Error("Enter a valid Event Center connection link");
+    if (error instanceof EventCenterError) return new Error(`Event Center pairing failed (HTTP ${error.status})`);
+    return new Error("Event Center pairing failed");
+  }
+  async function connectSession(ctx: Context, session: string, connectionUrl: string): Promise<ConnectionState> {
+    if (session.startsWith(PROVIDER_PREFIX)) throw new Error("Event Center pairing failed");
+    return withSessionLock(session, async () => {
+      let paired: { baseUrl: string; connectionId: string; consumerId: string; token: string };
+      try {
+        paired = await pairReceiverFromLink(connectionUrl, ctx.abortSignal ? { signal: ctx.abortSignal } : {});
+      } catch (error) {
+        throw safePairError(error);
+      }
+      // Verify the freshly exchanged token before touching the current binding. Any lookup failure (network, 5xx,
+      // revoked or mismatched binding) fails safely and keeps the existing binding and its runner untouched.
+      let name = "";
+      try {
+        const probe = new ReceiverClient({ baseUrl: paired.baseUrl, token: paired.token });
+        const info = await probe.getReceiver(ctx.abortSignal);
+        if (info.connection_id !== paired.connectionId || info.consumer_id !== paired.consumerId || info.status !== "active") {
+          throw new Error("event-center: receiver binding rejected");
+        }
+        name = typeof info.name === "string" ? info.name : "";
+      } catch (error) {
+        if (error instanceof Error && error.message === "event-center: receiver binding rejected") throw new Error("Event Center pairing failed");
+        throw safePairError(error);
+      }
+      // Stop the session's old runner before the binding switches so no old event enters the session after the switch.
+      // A failure to stop it aborts the switch; the old binding stays in effect.
+      try { await events.stopSession(session); } catch {
+        events.bindingChanged(session);
+        throw new Error("Event Center pairing failed");
+      }
+      try {
+        const state = await edit(async () => {
+          const store = await ctx.get(BindingStore, {});
+          const old = await store.get({ session }, ctx);
+          // Local duplicate check under the serialized write: one origin+Consumer must never be consumed by two
+          // sessions at once. Revoked records do not consume and do not block another session.
+          const rows = await store.list({}, ctx);
+          const duplicate = rows.find((row) => row.session !== session && row.status === "active" && row.baseUrl === paired.baseUrl && row.consumerId === paired.consumerId);
+          if (duplicate) throw new Error(DUPLICATE_BINDING_MESSAGE);
+          const vaultRef = await putSecret(ctx, paired.token);
+          const row: Binding = {
+            session, baseUrl: paired.baseUrl, connectionId: paired.connectionId, consumerId: paired.consumerId,
+            name, vaultRef, pairedAt: new Date().toISOString(), status: "active",
+          };
+          try { await store.put(row, ctx); }
+          catch (error) { await removeSecret(ctx, vaultRef).catch(() => {}); throw error; }
+          if (old?.vaultRef) await removeSecret(ctx, old.vaultRef).catch(() => {});
+          resetConsumer(session);
+          return stateOf(row);
+        });
+        events.bindingChanged(session);
+        return state;
+      } catch (error) {
+        // The previous binding row is intact; wake the host to resume it.
+        events.bindingChanged(session);
+        if (error instanceof Error && error.message === DUPLICATE_BINDING_MESSAGE) throw new Error(DUPLICATE_BINDING_MESSAGE);
+        throw new Error("Event Center pairing failed");
+      }
+    });
+  }
+  async function disconnectSession(ctx: Context, session: string): Promise<ConnectionState> {
+    return withSessionLock(session, async () => {
+      // Failing to stop the old runner aborts the disconnect; the binding stays in effect.
+      try { await events.stopSession(session); } catch {
+        events.bindingChanged(session);
+        throw new Error("Event Center disconnect failed");
+      }
+      try {
+        await edit(async () => {
+          const store = await ctx.get(BindingStore, {});
+          const old = await store.get({ session }, ctx);
+          if (old) {
+            await store.remove({ session }, ctx);
+            if (old.vaultRef) await removeSecret(ctx, old.vaultRef).catch(() => {});
+          }
+          resetConsumer(session);
+        });
+      } catch {
+        events.bindingChanged(session);
+        throw new Error("Event Center disconnect failed");
+      }
+      events.bindingChanged(session);
+      return connectionState(ctx, session);
+    });
+  }
+  async function markRevoked(ctx: Context, session: string, connectionId: string): Promise<void> {
+    let changed = false;
+    await edit(async () => {
+      const store = await ctx.get(BindingStore, {});
+      const row = await store.get({ session }, ctx);
+      if (!row || row.connectionId !== connectionId || row.status === "revoked") return;
+      await store.put({ ...row, status: "revoked" }, ctx);
+      resetConsumer(session);
+      changed = true;
+    });
+    if (changed) events.bindingChanged(session);
   }
   host.serve(EventCenterSettings, (_params, _principal, _admitted, self) => {
     const store = self.get(Store, {});
@@ -274,24 +489,10 @@ export function serveSettings(host: FacetHost<PiRoamPrincipal>, changed: () => v
       removeSecret: ({ slot }, ctx) => update(ctx, slot),
     };
   }, { admit: admitOwner, untraced: true });
-  // Pin the origin and credentials to one settings snapshot. Never hold the edit lock during a long poll.
-  function pluginConsumer(ctx: Context, plugin: string) {
-    return edit(async () => {
-      const { thing } = await binding(ctx);
-      const config = await connection(ctx, ["token"]);
-      const identity = await provision(ctx, `${PROVIDER_PREFIX}${thing}:${plugin}`, config);
-      return { consumerId: identity.consumerId, baseUrl: config.baseUrl, apiKey: config.admin };
-    });
-  }
-  // Non-provisioning lookup of a session's consumer: absent until a management tool or provider provisioned it.
-  async function lookupSessionConsumer(ctx: Context, session: string) {
-    const config = await connection(ctx, ["token"]);
-    if (!config.baseUrl || !config.admin) return { configured: false as const };
-    const row = await (await ctx.get(SessionStore, {})).get({ session }, ctx);
-    const consumer = row && row.baseUrl === config.baseUrl && row.consumerId
-      ? { baseUrl: config.baseUrl, apiKey: config.admin, consumerId: row.consumerId }
-      : undefined;
-    return { configured: true as const, ...(consumer ? { consumer } : {}) };
-  }
-  return { connection, ensureConsumer, pluginConsumer, listSessionConsumers, listConsumers, lookupSessionConsumer, trackConsumer, consumerState, followConsumer };
+
+  return {
+    connection, pluginConsumer,
+    connectionState, receiverFor, listBindings, connectSession, disconnectSession, markRevoked,
+    trackConsumer, consumerState, followConsumer,
+  };
 }

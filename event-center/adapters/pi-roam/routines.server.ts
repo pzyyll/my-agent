@@ -1,6 +1,8 @@
-// Authorized aggregation and actions for the session Routines remote. The caller is admitted through the session's
-// agent thing; reads ensure the session's own consumer binding once (so its copyable Consumer ID exists for Event
-// Center MCP calls), and writes check editor ticks and ownership per call. GitHub hooks are never inspected here.
+// Authorized aggregation and actions for the session Routines remote. Every Event Center read and write goes through
+// the session's own restricted Receiver client (never a management key or consumer_id parameter). Pairing and
+// disconnecting are editor-only and delegate to the settings service, which owns the per-session Vault reference.
+// Revoked or disabled connections stop receiving and are reported as revoked; nothing falls back to old management
+// paths. GitHub hooks are never inspected here.
 import {
   type Admission,
   type Admit,
@@ -17,25 +19,33 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import {
-  EventCenterClient,
   EventCenterError,
-  type Consumer,
-  type Delivery,
-  type DeliveryList,
-  type Event as EventRecord,
-  type SourceWithWebhook,
+  type ReceiverClient,
+  type ReceiverDelivery,
+  type ReceiverDeliveryList,
+  type ReceiverEventSummary,
+  type ReceiverSourceResponse,
   type Subscription,
 } from "@event-center/sdk";
-import { EventCenterRoutines, type Routine, type RoutineCondition, type RoutineDirectory, type RoutineCheck, type RoutineDelivery, type RoutineDetail, type RoutineRule, type RoutineSnapshot } from "./routines.ts";
-import type { SettingsService } from "./settings.server.ts";
+import {
+  EventCenterRoutines,
+  type Routine,
+  type RoutineCondition,
+  type RoutineConnection,
+  type RoutineDirectory,
+  type RoutineCheck,
+  type RoutineDelivery,
+  type RoutineDetail,
+  type RoutineRule,
+  type RoutineSnapshot,
+} from "./routines.ts";
+import type { ConnectionState, SettingsService } from "./settings.server.ts";
 
 const ALLOW: Admission<Record<string, never>> = allow({});
 const DENY: Admission<never> = deny("event-center: no access to this session");
 const PAGE_LIMIT = 50;
 const DETAIL_DELIVERY_LIMIT = 20;
 const MAX_CONCURRENCY = 4;
-/** Error codes the Pi adapter and provider contracts use; any other stored text is never shown. */
-const SAFE_ERROR_CODES = new Set(["inbox_write_failed", "retry_later", "session_refused"]);
 const REPOSITORY_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const REPOSITORY_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 /** Bounds of the stored filter contract; malformed or oversized upstream filter data is dropped, never shown. */
@@ -46,7 +56,7 @@ const MAX_CONDITION_VALUES = 32;
 const MAX_CONDITION_STRING_LENGTH = 256;
 const CONDITION_FIELD = /^[A-Za-z0-9_]{1,64}$/;
 
-type Identity = { baseUrl: string; apiKey: string; consumerId: string };
+type ReceiverHandle = { client: ReceiverClient; consumerId: string; connectionId: string; baseUrl: string };
 type Summary = { lastReceivedAt?: string; lastDeliveredAt?: string; failed: boolean };
 
 /** Readers (Viewer and above: the session's agent thing gives Read) may open the remote; writes recheck Editor. */
@@ -83,11 +93,8 @@ async function requireEditor(ctx: Ctx<PiRoamPrincipal>, session: string, princip
   if (!(await editor(ctx, session, principal))) throw forbidden("event-center: changing routines needs editor access to this session");
 }
 
-function qs(params: Record<string, string | undefined>): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== "") search.set(key, value);
-  const text = search.toString();
-  return text ? `?${text}` : "";
+function isAuthError(error: unknown): boolean {
+  return error instanceof EventCenterError && (error.status === 401 || error.status === 403);
 }
 
 function safeApiError(error: unknown): Error {
@@ -96,11 +103,11 @@ function safeApiError(error: unknown): Error {
     : new Error("Event Center request failed");
 }
 
-async function api<T>(run: () => Promise<T>): Promise<T> {
+async function markRevoked(ctx: Ctx<PiRoamPrincipal>, session: string, settings: SettingsService, receiver: ReceiverHandle): Promise<void> {
   try {
-    return await run();
-  } catch (error) {
-    throw safeApiError(error);
+    await settings.markRevoked(ctx, session, receiver.connectionId);
+  } catch {
+    // The revoked snapshot is still reported; the next state read retries the persisted mark.
   }
 }
 
@@ -134,37 +141,71 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: 
   return results;
 }
 
-async function fetchSource(client: EventCenterClient, sourceId: string): Promise<SourceWithWebhook | undefined> {
+function toConnection(state: ConnectionState): RoutineConnection {
+  const connection: RoutineConnection = { state: state.state };
+  if (state.consumerId) connection.consumerId = state.consumerId;
+  if (state.connectionId) connection.connectionId = state.connectionId;
+  if (state.pairedAt) connection.pairedAt = state.pairedAt;
+  if (state.name) connection.name = state.name;
+  if (state.legacyConsumerId) connection.legacyConsumerId = state.legacyConsumerId;
+  return connection;
+}
+
+function idleSnapshot(state: ConnectionState, canEdit: boolean): RoutineSnapshot {
+  return {
+    configured: false,
+    canEdit,
+    stream: "unknown",
+    connection: toConnection(state),
+    ...(state.state === "active" && state.consumerId ? { consumerId: state.consumerId } : {}),
+    items: [],
+  };
+}
+
+function ownedSubscriptionRecord(subscription: Subscription | undefined, consumerId: string): boolean {
+  if (!subscription || typeof subscription.id !== "string") return false;
+  return typeof subscription.consumer_id !== "string" || subscription.consumer_id === consumerId;
+}
+
+async function allSubscriptions(client: ReceiverClient, consumerId: string, signal: AbortSignal | undefined): Promise<Subscription[]> {
+  const records = await pages<Subscription>((cursor) => client.listSubscriptions({ limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }, signal));
+  return records.filter((subscription) => ownedSubscriptionRecord(subscription, consumerId));
+}
+
+async function requireReceiver(ctx: Ctx<PiRoamPrincipal>, session: string, settings: SettingsService): Promise<ReceiverHandle> {
+  let receiver: ReceiverHandle | undefined;
   try {
-    return await client.getSource(sourceId);
+    receiver = await settings.receiverFor(ctx, session);
+  } catch (error) {
+    throw safeApiError(error);
+  }
+  if (!receiver) throw invalid("args", "event-center: subscription not found");
+  return receiver;
+}
+
+async function fetchSource(client: ReceiverClient, sourceId: string, signal: AbortSignal | undefined): Promise<ReceiverSourceResponse | undefined> {
+  try {
+    return await client.getSource(sourceId, signal);
   } catch (error) {
     if (error instanceof EventCenterError && error.status === 404) return undefined;
-    throw safeApiError(error);
+    throw error;
   }
 }
 
-async function loadSources(client: EventCenterClient, subscriptions: readonly Subscription[]): Promise<Map<string, SourceWithWebhook>> {
+async function loadSources(client: ReceiverClient, subscriptions: readonly Subscription[], signal: AbortSignal | undefined): Promise<Map<string, ReceiverSourceResponse>> {
   const sourceIds = [...new Set(subscriptions.map((subscription) => subscription.source_id))];
-  const entries = await mapLimited(sourceIds, MAX_CONCURRENCY, async (sourceId) => [sourceId, await fetchSource(client, sourceId)] as const);
-  const sources = new Map<string, SourceWithWebhook>();
+  const entries = await mapLimited(sourceIds, MAX_CONCURRENCY, async (sourceId) => [sourceId, await fetchSource(client, sourceId, signal)] as const);
+  const sources = new Map<string, ReceiverSourceResponse>();
   for (const [sourceId, entry] of entries) if (entry) sources.set(sourceId, entry);
   return sources;
 }
 
-async function consumerStatusOf(client: EventCenterClient, consumerId: string, signal: AbortSignal | undefined): Promise<string> {
+async function eventOf(client: ReceiverClient, eventId: string, signal: AbortSignal | undefined): Promise<ReceiverEventSummary | undefined> {
   try {
-    const consumer = await client.get<Consumer>(`/api/v1/consumers/${encodeURIComponent(consumerId)}`, { signal });
-    return typeof consumer?.status === "string" ? consumer.status : "unknown";
-  } catch {
-    return "unknown";
-  }
-}
-
-async function eventOf(client: EventCenterClient, eventId: string, signal: AbortSignal | undefined): Promise<EventRecord | undefined> {
-  try {
-    return await client.get<EventRecord>(`/api/v1/events/${encodeURIComponent(eventId)}`, { signal });
-  } catch {
-    return undefined;
+    return await client.getEvent(eventId, signal);
+  } catch (error) {
+    if (error instanceof EventCenterError && error.status === 404) return undefined;
+    throw error;
   }
 }
 
@@ -179,19 +220,16 @@ function safeRepository(raw: string | undefined): string | undefined {
   return value;
 }
 
-function repositoryOf(entry: SourceWithWebhook | undefined): string {
-  if (!entry || entry.source.provider !== "github") return "";
-  return safeRepository(entry.source.external_id) ?? safeRepository(entry.watcher?.config.repository) ?? "";
+function repositoryOf(entry: ReceiverSourceResponse | undefined): string {
+  const source = entry?.source;
+  if (!source || source.provider !== "github") return "";
+  return safeRepository(source.external_id) ?? "";
 }
 
-function kindOf(entry: SourceWithWebhook | undefined): Routine["kind"] {
+function kindOf(entry: ReceiverSourceResponse | undefined): Routine["kind"] {
   if (entry?.source.kind === "watcher") return "watcher";
   if (entry?.source.provider === "github") return "github";
   return "webhook";
-}
-
-function safeErrorCode(value: unknown): string | undefined {
-  return typeof value === "string" && SAFE_ERROR_CODES.has(value) ? value : undefined;
 }
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -241,43 +279,47 @@ function safeRules(raw: unknown): RoutineRule[] {
   return rules;
 }
 
-function ownedDeliveries(page: DeliveryList | undefined, subscriptionId: string, consumerId: string): Delivery[] {
+function ownedDeliveries(page: ReceiverDeliveryList | undefined, subscriptionId: string, consumerId: string): ReceiverDelivery[] {
   const items = Array.isArray(page?.items) ? page.items : [];
-  return items.filter((delivery) => delivery.subscription_id === subscriptionId && delivery.consumer_id === consumerId);
+  return items.filter(
+    (delivery) =>
+      delivery.subscription_id === subscriptionId &&
+      (typeof delivery.consumer_id !== "string" || delivery.consumer_id === consumerId),
+  );
 }
 
 async function recentDeliveries(
-  client: EventCenterClient,
+  client: ReceiverClient,
   subscriptionId: string,
   consumerId: string,
   limit: number,
   signal: AbortSignal | undefined,
-): Promise<Delivery[]> {
-  const page = await api(() => client.get<DeliveryList>(`/api/v1/deliveries${qs({ subscription_id: subscriptionId, limit: String(limit) })}`, { signal }));
+): Promise<ReceiverDelivery[]> {
+  const page = await client.listDeliveries({ subscription_id: subscriptionId, limit }, signal);
   return ownedDeliveries(page, subscriptionId, consumerId);
 }
 
-async function hasDeadLetter(client: EventCenterClient, subscriptionId: string, consumerId: string, signal: AbortSignal | undefined): Promise<boolean> {
-  const page = await api(() => client.get<DeliveryList>(`/api/v1/deliveries${qs({ subscription_id: subscriptionId, status: "dead_letter", limit: "5" })}`, { signal }));
+async function hasDeadLetter(client: ReceiverClient, subscriptionId: string, consumerId: string, signal: AbortSignal | undefined): Promise<boolean> {
+  const page = await client.listDeliveries({ subscription_id: subscriptionId, status: "dead_letter", limit: 5 }, signal);
   return ownedDeliveries(page, subscriptionId, consumerId).some((delivery) => delivery.status === "dead_letter");
 }
 
 async function loadEvents(
-  client: EventCenterClient,
-  deliveries: readonly Delivery[],
+  client: ReceiverClient,
+  deliveries: readonly ReceiverDelivery[],
   signal: AbortSignal | undefined,
-): Promise<Map<string, EventRecord | undefined>> {
+): Promise<Map<string, ReceiverEventSummary | undefined>> {
   const eventIds = [...new Set(deliveries.map((delivery) => delivery.event_id).filter((id): id is string => typeof id === "string" && id !== ""))];
   const entries = await mapLimited(eventIds, MAX_CONCURRENCY, async (eventId) => [eventId, await eventOf(client, eventId, signal)] as const);
   return new Map(entries);
 }
 
 async function deliverySummary(
-  client: EventCenterClient,
+  client: ReceiverClient,
   subscriptionId: string,
   consumerId: string,
   signal: AbortSignal | undefined,
-  cached?: { recent: Delivery[]; events: Map<string, EventRecord | undefined> },
+  cached?: { recent: ReceiverDelivery[]; events: Map<string, ReceiverEventSummary | undefined> },
 ): Promise<Summary> {
   const items = cached?.recent ?? await recentDeliveries(client, subscriptionId, consumerId, PAGE_LIMIT, signal);
   const failed = await hasDeadLetter(client, subscriptionId, consumerId, signal);
@@ -290,7 +332,7 @@ async function deliverySummary(
     }
   }
   let lastReceivedAt: string | undefined;
-  const newest = items[0]; // Event Center orders deliveries by creation time, newest first.
+  const newest = items[0]; // The Receiver delivery list keeps newest first.
   if (newest && typeof newest.event_id === "string" && newest.event_id !== "") {
     const event = cached?.events.has(newest.event_id) ? cached.events.get(newest.event_id) : await eventOf(client, newest.event_id, signal);
     if (typeof event?.received_at === "string" && event.received_at !== "") lastReceivedAt = event.received_at;
@@ -304,17 +346,14 @@ async function deliverySummary(
 
 function routineOf(
   subscription: Subscription,
-  entry: SourceWithWebhook | undefined,
-  identity: Identity,
+  entry: ReceiverSourceResponse | undefined,
+  consumerId: string,
   consumerStatus: string,
   summary: Summary,
 ): Routine {
   const source = entry?.source;
-  const watcher = entry?.watcher;
-  const rawInterval = watcher?.interval_seconds ?? watcher?.config.interval_seconds;
-  const intervalSeconds = typeof rawInterval === "number" && Number.isInteger(rawInterval) ? rawInterval : undefined;
   const kind = kindOf(entry);
-  const filter = subscription.filter as {
+  const filter = (subscription.filter ?? {}) as {
     types?: string[];
     exclude_actors?: string[];
     conditions?: unknown;
@@ -328,26 +367,25 @@ function routineOf(
   return {
     subscriptionId: subscription.id,
     sourceId: subscription.source_id,
-    consumerId: identity.consumerId,
+    consumerId,
     name: source?.name ?? "",
     repository: repositoryOf(entry),
     kind,
     enabled: subscription.enabled,
     sourceStatus: source?.status ?? "unknown",
     consumerStatus,
-    types: [...(filter.types ?? [])],
+    types: [...(Array.isArray(filter.types) ? filter.types : [])],
     conditions: safeConditions(filter.conditions),
     rules,
-    excludeActors: [...(filter.exclude_actors ?? [])],
+    excludeActors: [...(Array.isArray(filter.exclude_actors) ? filter.exclude_actors : [])],
     scopeMode: subscription.scope_mode,
-    ...(kind === "watcher" && intervalSeconds !== undefined ? { intervalSeconds } : {}),
     ...(summary.lastReceivedAt ? { lastReceivedAt: summary.lastReceivedAt } : {}),
     ...(summary.lastDeliveredAt ? { lastDeliveredAt: summary.lastDeliveredAt } : {}),
     failed: summary.failed,
   };
 }
 
-type Owned = { identity: Identity; client: EventCenterClient; subscription: Subscription };
+type Owned = { receiver: ReceiverHandle; client: ReceiverClient; subscription: Subscription };
 
 async function ownedSubscription(
   ctx: Ctx<PiRoamPrincipal>,
@@ -355,21 +393,22 @@ async function ownedSubscription(
   settings: SettingsService,
   subscriptionId: string,
 ): Promise<Owned> {
-  const lookup = await settings.lookupSessionConsumer(ctx, session);
-  if (!lookup.configured || !lookup.consumer) throw invalid("args", "event-center: subscription not found");
-  const identity = lookup.consumer;
-  const client = new EventCenterClient({ baseUrl: identity.baseUrl, apiKey: identity.apiKey });
+  const receiver = await requireReceiver(ctx, session, settings);
   let subscription: Subscription | undefined;
   try {
-    subscription = await client.get<Subscription>(`/api/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { signal: ctx.abortSignal });
+    subscription = await receiver.client.getSubscription(subscriptionId, ctx.abortSignal);
   } catch (error) {
-    if (error instanceof EventCenterError && error.status === 404) subscription = undefined;
-    else throw safeApiError(error);
+    if (isAuthError(error)) {
+      await markRevoked(ctx, session, settings, receiver);
+      throw safeApiError(error);
+    }
+    if (error instanceof EventCenterError && error.status === 404) throw invalid("args", "event-center: subscription not found");
+    throw safeApiError(error);
   }
-  if (!subscription || subscription.id !== subscriptionId || subscription.consumer_id !== identity.consumerId) {
+  if (!ownedSubscriptionRecord(subscription, receiver.consumerId) || subscription!.id !== subscriptionId) {
     throw invalid("args", "event-center: subscription not found");
   }
-  return { identity, client, subscription };
+  return { receiver, client: receiver.client, subscription: subscription! };
 }
 
 async function list(
@@ -379,49 +418,65 @@ async function list(
   settings: SettingsService,
 ): Promise<RoutineSnapshot> {
   const canEdit = await editor(ctx, session, principal);
-  let lookup = await settings.lookupSessionConsumer(ctx, session);
-  if (!lookup.configured) return { configured: false, canEdit, stream: "unknown", items: [] };
-  let consumer = lookup.consumer;
-  if (!consumer) {
-    // Opening the session's settings as an editor binds its consumer once, persisted for delivery and MCP
-    // targeting. A viewer never triggers Event Center writes or consumer creation.
-    if (!canEdit) return { configured: true, canEdit, stream: "unknown", items: [] };
-    await api(() => settings.ensureConsumer(ctx, session));
-    const refreshed = await settings.lookupSessionConsumer(ctx, session);
-    if (!refreshed.configured || !refreshed.consumer) return { configured: true, canEdit, stream: "unknown", items: [] };
-    consumer = refreshed.consumer;
+  const state = await settings.connectionState(ctx, session);
+  if (state.state !== "active") return idleSnapshot(state, canEdit);
+  const receiver = await settings.receiverFor(ctx, session);
+  if (!receiver) return idleSnapshot(await settings.connectionState(ctx, session), canEdit);
+  try {
+    const signal = ctx.abortSignal;
+    const info = await receiver.client.getReceiver(signal);
+    if (!info || info.consumer_id !== receiver.consumerId || info.connection_id !== receiver.connectionId) {
+      throw new Error("event-center: receiver identity mismatch");
+    }
+    const connection: RoutineConnection = { ...toConnection(state), ...(info.name ? { name: info.name } : {}) };
+    const stream = settings.consumerState(session, receiver.baseUrl, receiver.consumerId);
+    const subscriptions = await allSubscriptions(receiver.client, receiver.consumerId, signal);
+    if (!subscriptions.length) {
+      return { configured: true, canEdit, stream, connection, consumerId: receiver.consumerId, items: [] };
+    }
+    const sources = await loadSources(receiver.client, subscriptions, signal);
+    const items = await mapLimited(subscriptions, MAX_CONCURRENCY, async (subscription) => {
+      const summary = await deliverySummary(receiver.client, subscription.id, receiver.consumerId, signal);
+      return routineOf(subscription, sources.get(subscription.source_id), receiver.consumerId, info.status, summary);
+    });
+    return { configured: true, canEdit, stream, connection, consumerId: receiver.consumerId, items };
+  } catch (error) {
+    if (isAuthError(error)) {
+      await markRevoked(ctx, session, settings, receiver);
+      const current = await settings.connectionState(ctx, session).catch(() => undefined);
+      return idleSnapshot(current?.state === "revoked" ? current : { ...state, state: "revoked" }, canEdit);
+    }
+    throw safeApiError(error);
   }
-  const identity = consumer;
-  const stream = settings.consumerState(session, identity.baseUrl, identity.consumerId);
-  const client = new EventCenterClient({ baseUrl: identity.baseUrl, apiKey: identity.apiKey });
-  const signal = ctx.abortSignal;
-  const subscriptions = (await api(() => pages<Subscription>((cursor) => client.listSubscriptions(qs({ consumer_id: identity.consumerId, limit: String(PAGE_LIMIT), cursor })))))
-    .filter((subscription) => subscription && typeof subscription.id === "string" && subscription.consumer_id === identity.consumerId);
-  if (!subscriptions.length) return { configured: true, canEdit, stream, consumerId: identity.consumerId, items: [] };
-  const sources = await loadSources(client, subscriptions);
-  const consumerStatus = await consumerStatusOf(client, identity.consumerId, signal);
-  const items = await mapLimited(subscriptions, MAX_CONCURRENCY, async (subscription) => {
-    const summary = await deliverySummary(client, subscription.id, identity.consumerId, signal);
-    return routineOf(subscription, sources.get(subscription.source_id), identity, consumerStatus, summary);
-  });
-  return { configured: true, canEdit, stream, consumerId: identity.consumerId, items };
 }
 
 async function directory(ctx: Ctx<PiRoamPrincipal>, principal: PiRoamPrincipal, settings: SettingsService): Promise<RoutineDirectory> {
-  const listing = await settings.listSessionConsumers(ctx);
-  if (!listing.configured) return { configured: false, items: [] };
-  const readable = await mapLimited(listing.items, MAX_CONCURRENCY, async ({ session, consumerId }) => {
-    return (await hasSessionTick(ctx, session, principal, "read")) ? { session: session as SessionId, consumerId } : undefined;
-  });
-  const allowed = readable.filter((row): row is { session: SessionId; consumerId: string } => row !== undefined);
+  const bindings = await settings.listBindings(ctx);
+  if (!bindings.length) return { configured: true, items: [] };
+  // Check readability before touching each session's Vault reference.
+  const readable = await mapLimited(bindings, MAX_CONCURRENCY, async (binding) =>
+    (await hasSessionTick(ctx, binding.session, principal, "read")) ? binding : undefined,
+  );
+  const allowed = readable.filter((row): row is NonNullable<typeof row> => row !== undefined);
   if (!allowed.length) return { configured: true, items: [] };
-  const client = new EventCenterClient({ baseUrl: listing.baseUrl, apiKey: listing.apiKey });
-  const counted = await mapLimited(allowed, MAX_CONCURRENCY, async ({ session, consumerId }) => {
-    const subscriptions = (await api(() => pages<Subscription>((cursor) => client.listSubscriptions(qs({ consumer_id: consumerId, limit: String(PAGE_LIMIT), cursor })))))
-      .filter((subscription) => subscription && typeof subscription.id === "string" && subscription.consumer_id === consumerId);
+  const counted = await mapLimited(allowed, MAX_CONCURRENCY, async (binding) => {
+    let receiver: ReceiverHandle | undefined;
+    try {
+      receiver = await settings.receiverFor(ctx, binding.session);
+    } catch (error) {
+      throw safeApiError(error);
+    }
+    if (!receiver || receiver.connectionId !== binding.connectionId) return undefined;
+    let subscriptions: Subscription[];
+    try {
+      subscriptions = await allSubscriptions(receiver.client, receiver.consumerId, ctx.abortSignal);
+    } catch (error) {
+      if (isAuthError(error)) await markRevoked(ctx, binding.session, settings, receiver);
+      throw safeApiError(error);
+    }
     if (!subscriptions.length) return undefined;
     const enabled = subscriptions.filter((subscription) => subscription.enabled === true).length;
-    return { session, total: subscriptions.length, enabled, paused: subscriptions.length - enabled };
+    return { session: binding.session as SessionId, total: subscriptions.length, enabled, paused: subscriptions.length - enabled };
   });
   const nonempty = counted.filter((row): row is NonNullable<typeof row> => row !== undefined);
   const visible = await mapLimited(nonempty, MAX_CONCURRENCY, async (row) =>
@@ -440,33 +495,37 @@ async function detail(
   subscriptionId: string,
 ): Promise<RoutineDetail> {
   const owned = await ownedSubscription(ctx, session, settings, subscriptionId);
-  const { identity, client, subscription } = owned;
+  const { receiver, client, subscription } = owned;
   const signal = ctx.abortSignal;
-  const [source, recent, consumerStatus] = await Promise.all([
-    fetchSource(client, subscription.source_id),
-    recentDeliveries(client, subscription.id, identity.consumerId, PAGE_LIMIT, signal),
-    consumerStatusOf(client, identity.consumerId, signal),
-  ]);
-  const visible = recent.slice(0, DETAIL_DELIVERY_LIMIT);
-  const events = await loadEvents(client, visible, signal);
-  const summary = await deliverySummary(client, subscription.id, identity.consumerId, signal, { recent, events });
-  const routine = routineOf(subscription, source, identity, consumerStatus, summary);
-  const deliveries: RoutineDelivery[] = visible.map((delivery) => {
-    const event = events.get(delivery.event_id);
-    const error = safeErrorCode(delivery.last_error);
-    return {
-      id: delivery.id,
-      type: event?.type ?? "",
-      status: delivery.status,
-      ...(event?.received_at ? { receivedAt: event.received_at } : {}),
-      // ACK is when the session accepted the input; it is not evidence that the agent finished processing it.
-      ...(delivery.acked_at ? { deliveredAt: delivery.acked_at } : {}),
-      attempts: delivery.attempt_count,
-      maxAttempts: delivery.max_attempts,
-      ...(error ? { error } : {}),
-    };
-  });
-  return { routine, deliveries };
+  try {
+    const [source, recent, info] = await Promise.all([
+      fetchSource(client, subscription.source_id, signal),
+      recentDeliveries(client, subscription.id, receiver.consumerId, PAGE_LIMIT, signal),
+      client.getReceiver(signal),
+    ]);
+    if (!info || info.consumer_id !== receiver.consumerId) throw new Error("event-center: receiver identity mismatch");
+    const visible = recent.slice(0, DETAIL_DELIVERY_LIMIT);
+    const events = await loadEvents(client, visible, signal);
+    const summary = await deliverySummary(client, subscription.id, receiver.consumerId, signal, { recent, events });
+    const routine = routineOf(subscription, source, receiver.consumerId, info.status, summary);
+    const deliveries: RoutineDelivery[] = visible.map((delivery) => {
+      const event = events.get(delivery.event_id);
+      return {
+        id: delivery.id,
+        type: event?.type ?? "",
+        status: delivery.status,
+        ...(event?.received_at ? { receivedAt: event.received_at } : {}),
+        // ACK is when the session accepted the input; it is not evidence that the agent finished processing it.
+        ...(delivery.acked_at ? { deliveredAt: delivery.acked_at } : {}),
+        attempts: delivery.attempt_count,
+        maxAttempts: delivery.max_attempts,
+      };
+    });
+    return { routine, deliveries };
+  } catch (error) {
+    if (isAuthError(error)) await markRevoked(ctx, session, settings, receiver);
+    throw safeApiError(error);
+  }
 }
 
 // The upstream GitHub hook state is unknown to Pi Roam: checks perform no GitHub lookup and report not checked.
@@ -494,14 +553,40 @@ export function serveRoutines(host: FacetHost<PiRoamPrincipal>, settings: Settin
     setEnabled: async ({ subscriptionId, enabled }, ctx) => {
       await requireEditor(ctx, session, principal);
       const owned = await ownedSubscription(ctx, session, settings, subscriptionId);
-      await api(() => owned.client.patch<Subscription>(`/api/v1/subscriptions/${encodeURIComponent(owned.subscription.id)}`, { enabled }, { signal: ctx.abortSignal }));
+      try {
+        await owned.client.patchSubscription(owned.subscription.id, { enabled }, ctx.abortSignal);
+      } catch (error) {
+        if (isAuthError(error)) await markRevoked(ctx, session, settings, owned.receiver);
+        throw safeApiError(error);
+      }
       return null;
     },
     remove: async ({ subscriptionId }, ctx) => {
       await requireEditor(ctx, session, principal);
       const owned = await ownedSubscription(ctx, session, settings, subscriptionId);
-      await api(() => owned.client.delete<void>(`/api/v1/subscriptions/${encodeURIComponent(owned.subscription.id)}`, { signal: ctx.abortSignal }));
+      try {
+        await owned.client.deleteSubscription(owned.subscription.id, ctx.abortSignal);
+      } catch (error) {
+        if (isAuthError(error)) await markRevoked(ctx, session, settings, owned.receiver);
+        throw safeApiError(error);
+      }
       return null;
     },
-  }), { admit: admitReader });
+    connect: async ({ connectionUrl }, ctx) => {
+      await requireEditor(ctx, session, principal);
+      try {
+        return toConnection(await settings.connectSession(ctx, session, connectionUrl));
+      } catch {
+        throw new Error("event-center: pairing failed");
+      }
+    },
+    disconnect: async (_args, ctx) => {
+      await requireEditor(ctx, session, principal);
+      try {
+        return toConnection(await settings.disconnectSession(ctx, session));
+      } catch {
+        throw new Error("event-center: disconnect failed");
+      }
+    },
+  }), { admit: admitReader, untraced: true });
 }
