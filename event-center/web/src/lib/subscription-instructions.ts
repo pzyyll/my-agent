@@ -47,7 +47,7 @@ export function validateInstructionsDraft(value: unknown): string | null {
   if (typeof value !== "string") return "订阅指令必须是文本";
   if (value.includes("\u0000")) return "订阅指令不能包含 NUL 字符";
   if (instructionCodePointLength(value) > MAX_INSTRUCTIONS_CODE_POINTS) {
-    return `订阅指令最多 ${MAX_INSTRUCTIONS_CODE_POINTS} 个 Unicode 码点`;
+    return `订阅指令最多 ${MAX_INSTRUCTIONS_CODE_POINTS} 个字符`;
   }
   return null;
 }

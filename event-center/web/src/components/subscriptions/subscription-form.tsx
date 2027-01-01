@@ -690,7 +690,7 @@ export function SubscriptionForm({
                 订阅指令
               </label>
               <p className="text-[11px] text-[var(--color-muted)] m-0 mt-0.5 leading-relaxed">
-                保存到 Event Center，每次领取投递时随订阅一并提供；纯文本（可含 Markdown），最多 {MAX_INSTRUCTIONS_CODE_POINTS} 个 Unicode 码点，不渲染 HTML。
+                事件触发时，会话会按这段说明处理。支持 Markdown，最多 {MAX_INSTRUCTIONS_CODE_POINTS} 个字符。
               </p>
             </div>
             <button
@@ -737,7 +737,7 @@ export function SubscriptionForm({
             }}
           />
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--color-muted)]">
-            <span id="sub-instructions-help">修改只影响之后领取的投递；已领取的投递保留领取时的快照。</span>
+            <span id="sub-instructions-help">修改只对之后收到的事件生效。</span>
             <span
               data-testid="instructions-count"
               className={`tabular-nums ${

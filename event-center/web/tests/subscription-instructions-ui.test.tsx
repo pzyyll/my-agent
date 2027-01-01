@@ -269,6 +269,8 @@ describe("subscription instructions form interaction", () => {
       "edit textarea",
     );
     expect(textarea.value).toBe("stored **Markdown**\nsecond line");
+    expect(container.textContent).toContain("事件触发时，会话会按这段说明处理。支持 Markdown，最多 16000 个字符。");
+    expect(container.textContent).toContain("修改只对之后收到的事件生效。");
     await setTextarea(textarea, "edited line 1\nedited line 2");
     await submitForm(container.querySelector("form")!);
     await waitFor(() => saves.length === 1, "instructions-only save");
