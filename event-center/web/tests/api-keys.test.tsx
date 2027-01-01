@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ToastProvider } from "../src/components/ui/primitives.tsx";
 import { ConsumersPage, consumerDeleteMessage } from "../src/routes/consumers.tsx";
 import {
+  ALL_SCOPES,
   ApiKeyCreateForm,
   ApiKeysPage,
 } from "../src/routes/settings/api-keys.tsx";
@@ -82,6 +83,22 @@ describe("scope-only API keys", () => {
     expect(html).toContain("删除 retired-agent");
     expect(html).not.toContain("撤销 retired-agent");
     expect(html).not.toContain("disabled");
+  });
+
+  test("checks every scope including deliveries:consume by default", () => {
+    const props = {
+      name: "",
+      onNameChange: () => {},
+      scopes: ALL_SCOPES,
+      onToggleScope: () => {},
+      createError: null,
+      onDismissError: () => {},
+      onCancel: () => {},
+      onSubmit: () => {},
+    };
+    const html = renderToStaticMarkup(createElement(ApiKeyCreateForm, props));
+    expect(ALL_SCOPES).toContain("deliveries:consume");
+    expect(html.match(/checked=""/g)?.length).toBe(ALL_SCOPES.length);
   });
 
   test("does not add a special warning for deliveries:consume", () => {

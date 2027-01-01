@@ -13,9 +13,7 @@ import {
 import { unwrap } from "../../lib/api.ts";
 import { formatTime } from "../../lib/format.ts";
 
-const GLOBAL_CONSUME_SCOPE = "deliveries:consume";
-
-const ALL_SCOPES = [
+export const ALL_SCOPES = [
   "sources:read",
   "sources:write",
   "subscriptions:read",
@@ -23,7 +21,7 @@ const ALL_SCOPES = [
   "consumers:read",
   "consumers:write",
   "events:read",
-  GLOBAL_CONSUME_SCOPE,
+  "deliveries:consume",
   "deliveries:replay",
   "keys:manage",
   "audit:read",
@@ -107,7 +105,7 @@ export function ApiKeysPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
-  const [scopes, setScopes] = useState<string[]>(ALL_SCOPES.filter((s) => s !== GLOBAL_CONSUME_SCOPE));
+  const [scopes, setScopes] = useState<string[]>([...ALL_SCOPES]);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<{ id: string; action: "revoke" | "delete" } | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -120,7 +118,7 @@ export function ApiKeysPage() {
   const openCreate = () => {
     setError(null);
     setCreateError(null);
-    setScopes((prev) => prev.filter((scope) => scope !== GLOBAL_CONSUME_SCOPE));
+    setScopes([...ALL_SCOPES]);
     setCreateOpen(true);
   };
 
