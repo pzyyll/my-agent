@@ -20,10 +20,19 @@ type ConsumerRow struct {
 	Status    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// LastSeenAt is the last client stream heartbeat or claim; nil means no client has been seen.
+	LastSeenAt *time.Time
+	// Online reports client activity within the online window, judged by the database clock.
+	Online bool
 }
 
-func consumerFromGenerated(c generated.Consumer) ConsumerRow {
-	return ConsumerRow{ID: c.ID, Name: c.Name, Status: c.Status, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+func consumerFromGenerated(c generated.GetConsumerRow) ConsumerRow {
+	return ConsumerRow{ID: c.ID, Name: c.Name, Status: c.Status, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, LastSeenAt: c.LastSeenAt, Online: c.Online}
+}
+
+// TouchConsumer records client activity (a stream heartbeat or claim) for a consumer.
+func (s *Store) TouchConsumer(ctx context.Context, id uuid.UUID) error {
+	return s.queries.TouchConsumer(ctx, id)
 }
 
 // CreateConsumer inserts a consumer; duplicate name is ErrConflict.
@@ -74,7 +83,7 @@ func (s *Store) ListConsumers(ctx context.Context, limit int, cursor string) ([]
 	}
 	var out []ConsumerRow
 	for _, row := range rows {
-		out = append(out, consumerFromGenerated(row))
+		out = append(out, consumerFromGenerated(generated.GetConsumerRow(row)))
 	}
 	items, next := encodeNextCursor(out, limit, func(c ConsumerRow) (time.Time, uuid.UUID) { return c.CreatedAt, c.ID })
 	return items, next, nil

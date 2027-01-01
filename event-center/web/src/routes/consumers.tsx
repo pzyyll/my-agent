@@ -12,7 +12,7 @@ import {
   type ConsumerConnectionCreated,
 } from "@event-center/sdk/generated";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Copy, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Copy, Plug, Plus, Trash2, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   ConfirmDialog,
@@ -318,12 +318,34 @@ export function ConsumerConnectionsPanel({ consumer }: { consumer: Consumer }) {
   );
 }
 
+// Matches the server's refresh cadence, so a dropped client shows up without a manual reload.
+const PRESENCE_REFETCH_MS = 15_000;
+
+// Client presence is separate from both the enabled state and the pairing state.
+export function ConsumerPresence({ consumer }: { consumer: Consumer }) {
+  const { online, last_seen_at: lastSeenAt } = consumer;
+  const Icon = online ? Plug : Unplug;
+  const offlineClass = consumer.status === "active" ? "ec-badge-outline-warning" : "ec-badge-soft";
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-consumer-presence={online ? "online" : "offline"}>
+      <span className={`ec-badge ${online ? "ec-badge-outline-success" : offlineClass}`}>
+        <Icon className="w-3 h-3" aria-hidden="true" />
+        <span>{online ? "客户端已连接" : "无客户端连接"}</span>
+      </span>
+      <span className="text-[11px] text-[var(--color-muted)]">
+        {lastSeenAt ? `最近在线 ${formatTime(lastSeenAt)}` : "暂无连接记录"}
+      </span>
+    </div>
+  );
+}
+
 export function ConsumersPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const query = useQuery({
     queryKey: ["consumers"],
     queryFn: async () => unwrap(await listConsumers({ query: { limit: 100 } })),
+    refetchInterval: PRESENCE_REFETCH_MS,
   });
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -387,6 +409,7 @@ export function ConsumersPage() {
   return (
     <div className="space-y-4">
       <ProblemAlert error={error} onDismiss={() => setError(null)} />
+      <ProblemAlert error={query.error} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-[var(--color-muted)]">每个 Consumer 拥有独立的订阅关系与投递队列；Pi 会话通过一次性连接链接自动绑定对应 Consumer，且只能接收其自身订阅（不再用 consumer_id 选择目标）。API Key 在 API Keys 中按 Scopes 授权。</p>
         <button type="button" className="ec-btn ec-btn-primary" onClick={openCreate}>
@@ -406,6 +429,7 @@ export function ConsumersPage() {
                 </div>
                 <StatusBadge status={c.status} />
               </div>
+              <ConsumerPresence consumer={c} />
               <div className="flex items-start gap-2 min-w-0">
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-bold text-[var(--color-muted)]">consumer_id</div>

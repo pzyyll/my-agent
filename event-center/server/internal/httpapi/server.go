@@ -120,7 +120,7 @@ func watcherAPI(w store.WatcherRow) gen.WatcherStatus {
 }
 
 func consumerAPI(c store.ConsumerRow) gen.Consumer {
-	return gen.Consumer{Id: uid(c.ID), Name: c.Name, Status: gen.ConsumerStatus(c.Status), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+	return gen.Consumer{Id: uid(c.ID), Name: c.Name, Status: gen.ConsumerStatus(c.Status), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, LastSeenAt: c.LastSeenAt, Online: c.Online}
 }
 
 func subscriptionAPI(r store.SubscriptionRow) gen.Subscription {

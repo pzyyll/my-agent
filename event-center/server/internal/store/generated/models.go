@@ -99,11 +99,12 @@ type AuditLog struct {
 }
 
 type Consumer struct {
-	ID        uuid.UUID
-	Name      string
-	Status    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID         uuid.UUID
+	Name       string
+	Status     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	LastSeenAt *time.Time
 }
 
 type ConsumerConnection struct {

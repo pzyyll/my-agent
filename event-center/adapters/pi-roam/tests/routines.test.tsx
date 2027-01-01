@@ -297,7 +297,7 @@ test("live stream state updates without a refresh or another stream", async (t) 
   t.after(() => page.close(context));
   await see("pi-x-ide");
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
-  assert.ok(page.screen.getAllByText("Connected").length >= 1);
+  await see("Paired · Event stream connected");
   setStream("reconnecting");
   await see("Reconnecting");
   await see("The event stream is reconnecting automatically; subscriptions stay enabled.");
@@ -307,6 +307,47 @@ test("live stream state updates without a refresh or another stream", async (t) 
   await see("The event stream has stopped. Pair this session again with a new connection link if it was revoked.");
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
   assert.equal(calls.filter((call) => call.name === "detail").length, 0);
+  assert.deepEqual(page.errors, []);
+});
+
+const headings = () => [...document.querySelectorAll("h2")].map((node) => node.textContent);
+
+test("subscriptions come before the connection, and stream problems show above both", async (t) => {
+  const { page, setStream } = await openPanel();
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  assert.deepEqual(headings(), ["This session", "Event Center connection"]);
+  assert.equal(document.querySelectorAll('[data-tone="ok"]').length, 2, "one status for the row and one for the connection");
+  setStream("disconnected");
+  await see("Paired · Event stream disconnected");
+  const alert = page.screen.getByRole("alert");
+  const first = document.querySelector("h2")!;
+  assert.ok(alert.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING, "the alert precedes the subscriptions");
+  assert.deepEqual(page.errors, []);
+});
+
+test("an unpaired session shows the pairing form before its connection state", async (t) => {
+  const { page } = await openPanel({
+    snapshot: snapshot({ configured: false, stream: "unknown", connection: unpaired(), consumerId: undefined, items: [] }),
+  });
+  t.after(() => page.close(context));
+  await see("Not paired");
+  assert.deepEqual(headings(), ["Pair this session with Event Center", "Event Center connection"]);
+  assert.ok(page.screen.getByRole("button", { name: "All sessions" }));
+  assert.deepEqual(page.errors, []);
+});
+
+test("the queued-delivery caveat appears once a subscription is off", async (t) => {
+  const caveat = "Turning a subscription off stops new matches only; deliveries already queued can still be claimed.";
+  const { page } = await openPanel();
+  t.after(() => page.close(context));
+  await see("Switches affect this session only.");
+  notSee(caveat);
+  await page.user.click(page.screen.getByRole("switch", { name: "Enable pi-x-ide" }));
+  await see(caveat);
+  await page.user.click(page.screen.getByRole("switch", { name: "Enable pi-x-ide" }));
+  await see("1 enabled · 0 paused");
+  notSee(caveat);
   assert.deepEqual(page.errors, []);
 });
 
@@ -362,9 +403,10 @@ test("Chinese messages render for the session panel", async (t) => {
   await see("当前会话");
   await see("1 已启用 · 0 已暂停");
   await see("监听中");
-  await see("关闭订阅只停止新匹配，已排队的投递仍会被领取。");
+  await see("已配对 · 事件流已连接");
+  await see("开关只影响当前会话。");
   assert.ok(page.screen.getByRole("switch", { name: "启用 pi-x-ide" }));
-  await page.user.click(page.screen.getByRole("button", { name: "所有会话的订阅" }));
+  await page.user.click(page.screen.getByRole("button", { name: "所有会话" }));
   await see("Session Beta");
   await see("2 条订阅 · 1 已启用 · 1 已暂停");
   assert.deepEqual(page.errors, []);
@@ -378,7 +420,7 @@ test("an empty session opens the directory on demand and refreshes its subscript
   });
   t.after(() => page.close(context));
   await see("No subscriptions in this session");
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "All sessions" }));
   await see("1 session with subscriptions");
   await see("Session Beta");
   await see("2 subscriptions · 1 enabled · 1 paused");
@@ -399,7 +441,7 @@ test("an empty session opens the directory on demand and refreshes its subscript
   await page.user.click(page.screen.getByRole("button", { name: "Back" }));
   await see("No subscriptions in this session");
   notSee("Session Beta");
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "All sessions" }));
   await see("Session Beta");
   assert.equal(calls.filter((call) => call.name === "directory").length, 3);
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
@@ -420,7 +462,7 @@ test("the directory marks the current session and follows a native link to anoth
   });
   t.after(() => page.close(context));
   await see("pi-x-ide");
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "All sessions" }));
   await see("Session Alpha");
   await see("Session Beta");
   const current = page.screen.getByRole("button", { name: /Session Alpha/ });
@@ -439,7 +481,7 @@ test("the directory marks the current session and follows a native link to anoth
   notSee("Session Beta");
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
 
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "All sessions" }));
   await see("Session Beta");
   const before = page.log.moves.length;
   await page.user.click(page.screen.getByRole("link", { name: /Session Beta/ }));
@@ -466,7 +508,7 @@ test("directory loading, failure retry and empty states stay explicit", async (t
   t.after(() => page.close(context));
   await see("No subscriptions in this session");
   wait = true;
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "All sessions" }));
   await see("Loading…");
   await page.user.click(page.screen.getByRole("button", { name: "Back" }));
   await see("No subscriptions in this session");
@@ -476,7 +518,7 @@ test("directory loading, failure retry and empty states stay explicit", async (t
   assert.equal(calls.filter((call) => call.name === "list").length, 1);
 
   wait = false;
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "All sessions" }));
   await see("Session subscriptions could not be loaded.");
   assert.ok(document.querySelector('[role="alert"]'));
   notSee("Session Beta");
@@ -504,7 +546,7 @@ test("a failed directory refresh keeps the last confirmed list", async (t) => {
   });
   t.after(() => page.close(context));
   await see("pi-x-ide");
-  await page.user.click(page.screen.getByRole("button", { name: "All session subscriptions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "All sessions" }));
   await see("Session Beta");
   fail = true;
   await page.user.click(page.screen.getByRole("button", { name: "Refresh" }));
@@ -1133,7 +1175,7 @@ test("readers cannot pair or disconnect", async (t) => {
   const activePanel = await openPanel({ snapshot: snapshot({ canEdit: false }) });
   try {
     await see("pi-x-ide");
-    const disconnect = activePanel.page.screen.getByRole("button", { name: "Disconnect session" }) as HTMLButtonElement;
+    const disconnect = activePanel.page.screen.getByRole("button", { name: "Disconnect" }) as HTMLButtonElement;
     assert.equal(isDisabled(disconnect), true);
     fireEvent.click(disconnect);
     assert.equal(activePanel.page.screen.queryByText(/Disconnect this session\?/), null);
@@ -1148,12 +1190,14 @@ test("disconnecting confirms, shows the unpaired state and preserves the connect
   const { page, calls } = await openPanel({ impl: { disconnect: () => pending.promise } });
   t.after(() => page.close(context));
   await see("pi-x-ide");
-  await page.user.click(page.screen.getByRole("button", { name: "Disconnect session" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect" }));
   await see("Disconnect this session? It stops receiving events here. This session's subscriptions stay on its Consumer; pair again with a new link to resume.");
+  assert.equal(document.activeElement, page.screen.getByRole("button", { name: "Cancel" }));
   await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
   assert.equal(page.screen.queryByText(/Disconnect this session\?/), null);
+  assert.equal(document.activeElement, page.screen.getByRole("button", { name: "Disconnect" }));
   assert.equal(calls.filter((call) => call.name === "disconnect").length, 0);
-  await page.user.click(page.screen.getByRole("button", { name: "Disconnect session" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect" }));
   await page.user.click(page.screen.getByRole("button", { name: "Disconnect" }));
   await waitFor(() => assert.equal(calls.filter((call) => call.name === "disconnect").length, 1));
   assert.equal(isDisabled(page.screen.getByRole("button", { name: "Disconnect" })), true);
@@ -1161,7 +1205,7 @@ test("disconnecting confirms, shows the unpaired state and preserves the connect
   await see("Pair this session with Event Center");
   await see("Not paired");
   assert.equal(bodyText().includes("pi-x-ide"), false);
-  assert.equal(page.screen.queryByRole("button", { name: "Disconnect session" }), null);
+  assert.equal(page.screen.queryByRole("button", { name: "Disconnect" }), null);
   assert.equal(page.screen.queryByRole("button", { name: "Copy Consumer ID" }), null);
   assert.deepEqual(page.errors, []);
 });
@@ -1170,7 +1214,7 @@ test("a failed disconnect keeps the confirmed connection", async (t) => {
   const { page, calls } = await openPanel({ impl: { disconnect: () => Promise.reject(new Error("raw disconnect failure")) } });
   t.after(() => page.close(context));
   await see("pi-x-ide");
-  await page.user.click(page.screen.getByRole("button", { name: "Disconnect session" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Disconnect" }));
   await page.user.click(page.screen.getByRole("button", { name: "Disconnect" }));
   await see("Disconnect failed. The connection is unchanged. Try again.");
   await see("Paired");

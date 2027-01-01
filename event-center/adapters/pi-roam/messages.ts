@@ -60,7 +60,7 @@ export const messages = eventCenterPlugin.messages({
     refreshFailed: "Could not refresh subscriptions. The last confirmed data stays shown.",
     refreshedAt: (time: string) => `Refreshed · ${time}`,
     removed: "Subscription removed.",
-    directoryEntry: "All session subscriptions",
+    directoryEntry: "All sessions",
     directoryTitle: "All session subscriptions",
     directorySummary: (count: number) => `${count} ${count === 1 ? "session" : "sessions"} with subscriptions`,
     directoryCounts: (total: number, enabled: number, paused: number) => `${total} ${total === 1 ? "subscription" : "subscriptions"} · ${enabled} enabled · ${paused} paused`,
@@ -87,7 +87,18 @@ export const messages = eventCenterPlugin.messages({
     healthConsumerUnknown: "Consumer status unknown",
     connectionLabel: "Event Center connection",
     connectionStatus: "Connection status",
-    statusPaired: "Paired",
+    pairedStream: (stream: string) =>
+      `Paired · ${
+        stream === "connected"
+          ? "Event stream connected"
+          : stream === "reconnecting"
+            ? "Event stream reconnecting"
+            : stream === "disconnected"
+              ? "Event stream disconnected"
+              : stream === "connecting"
+                ? "Event stream connecting"
+                : "Event stream status unknown"
+      }`,
     statusUnpaired: "Not paired",
     legacyConsumerLabel: "Previous Consumer ID",
     legacyConsumerHint: "Saved by an earlier plugin version. It is not used for delivery.",
@@ -99,7 +110,7 @@ export const messages = eventCenterPlugin.messages({
     pairAction: "Pair this session",
     pairFailed: "Pairing failed. Check the link and ask the Event Center admin for a new one if it expired.",
     pairViewerNote: "Only an editor of this session can pair or disconnect it.",
-    disconnectAction: "Disconnect session",
+    disconnectAction: "Disconnect",
     disconnectConfirm: "Disconnect this session? It stops receiving events here. This session's subscriptions stay on its Consumer; pair again with a new link to resume.",
     confirmDisconnect: "Disconnect",
     disconnectFailed: "Disconnect failed. The connection is unchanged. Try again.",
@@ -110,6 +121,7 @@ export const messages = eventCenterPlugin.messages({
     summaryCurrent: "This session",
     summaryCounts: (enabled: number, paused: number) => `${enabled} enabled · ${paused} paused`,
     enableRoutine: (name: string) => `Enable ${name}`,
+    listSwitchScope: "Switches affect this session only.",
     listSwitchNote:
       "Switches affect this session only and never pause a shared source. Turning a subscription off stops new matches only; deliveries already queued can still be claimed.",
     toggleScope: "Turning this off stops new matches only; deliveries already queued can still be claimed.",
@@ -256,7 +268,7 @@ export const messages = eventCenterPlugin.messages({
     refreshFailed: "刷新订阅失败，当前显示上次确认的数据。",
     refreshedAt: (time: string) => `已刷新 · ${time}`,
     removed: "已移除订阅。",
-    directoryEntry: "所有会话的订阅",
+    directoryEntry: "所有会话",
     directoryTitle: "所有会话的订阅",
     directorySummary: (count: number) => `${count} 个会话有订阅`,
     directoryCounts: (total: number, enabled: number, paused: number) => `${total} 条订阅 · ${enabled} 已启用 · ${paused} 已暂停`,
@@ -283,7 +295,18 @@ export const messages = eventCenterPlugin.messages({
     healthConsumerUnknown: "Consumer 状态未知",
     connectionLabel: "Event Center 连接",
     connectionStatus: "连接状态",
-    statusPaired: "已配对",
+    pairedStream: (stream: string) =>
+      `已配对 · ${
+        stream === "connected"
+          ? "事件流已连接"
+          : stream === "reconnecting"
+            ? "事件流重连中"
+            : stream === "disconnected"
+              ? "事件流连接中断"
+              : stream === "connecting"
+                ? "事件流连接中"
+                : "事件流状态未知"
+      }`,
     statusUnpaired: "未配对",
     legacyConsumerLabel: "旧 Consumer ID",
     legacyConsumerHint: "旧版插件保存，不再用于投递。",
@@ -306,6 +329,7 @@ export const messages = eventCenterPlugin.messages({
     summaryCurrent: "当前会话",
     summaryCounts: (enabled: number, paused: number) => `${enabled} 已启用 · ${paused} 已暂停`,
     enableRoutine: (name: string) => `启用 ${name}`,
+    listSwitchScope: "开关只影响当前会话。",
     listSwitchNote:
       "开关只影响当前会话，不会暂停共享事件源。关闭订阅只停止新匹配，已排队的投递仍会被领取。",
     toggleScope: "关闭只停止新匹配；已排队的投递仍会被领取。",

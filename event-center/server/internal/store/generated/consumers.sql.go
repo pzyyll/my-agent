@@ -50,26 +50,40 @@ func (q *Queries) DeleteConsumer(ctx context.Context, id uuid.UUID) (int64, erro
 }
 
 const getConsumer = `-- name: GetConsumer :one
-SELECT id, name, status, created_at, updated_at
+SELECT id, name, status, created_at, updated_at, last_seen_at,
+       coalesce(last_seen_at > now() - interval '45 seconds', false)::boolean AS online
 FROM consumers
 WHERE id = $1
 `
 
-func (q *Queries) GetConsumer(ctx context.Context, id uuid.UUID) (Consumer, error) {
+type GetConsumerRow struct {
+	ID         uuid.UUID
+	Name       string
+	Status     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	LastSeenAt *time.Time
+	Online     bool
+}
+
+func (q *Queries) GetConsumer(ctx context.Context, id uuid.UUID) (GetConsumerRow, error) {
 	row := q.db.QueryRow(ctx, getConsumer, id)
-	var i Consumer
+	var i GetConsumerRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastSeenAt,
+		&i.Online,
 	)
 	return i, err
 }
 
 const listConsumers = `-- name: ListConsumers :many
-SELECT id, name, status, created_at, updated_at
+SELECT id, name, status, created_at, updated_at, last_seen_at,
+       coalesce(last_seen_at > now() - interval '45 seconds', false)::boolean AS online
 FROM consumers
 WHERE ($1::timestamptz IS NULL
        OR (created_at, id) < ($1::timestamptz, $2::uuid))
@@ -83,21 +97,33 @@ type ListConsumersParams struct {
 	Limit    int64
 }
 
-func (q *Queries) ListConsumers(ctx context.Context, arg ListConsumersParams) ([]Consumer, error) {
+type ListConsumersRow struct {
+	ID         uuid.UUID
+	Name       string
+	Status     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	LastSeenAt *time.Time
+	Online     bool
+}
+
+func (q *Queries) ListConsumers(ctx context.Context, arg ListConsumersParams) ([]ListConsumersRow, error) {
 	rows, err := q.db.Query(ctx, listConsumers, arg.CursorAt, arg.CursorID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Consumer
+	var items []ListConsumersRow
 	for rows.Next() {
-		var i Consumer
+		var i ListConsumersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.LastSeenAt,
+			&i.Online,
 		); err != nil {
 			return nil, err
 		}
@@ -127,4 +153,17 @@ func (q *Queries) PatchConsumer(ctx context.Context, arg PatchConsumerParams) (t
 	var updated_at time.Time
 	err := row.Scan(&updated_at)
 	return updated_at, err
+}
+
+const touchConsumer = `-- name: TouchConsumer :exec
+UPDATE consumers
+SET last_seen_at = now()
+WHERE id = $1
+  AND (last_seen_at IS NULL OR last_seen_at < now() - interval '10 seconds')
+`
+
+// Online covers three 15-second stream heartbeats. Touches are throttled so busy clients do not rewrite the row.
+func (q *Queries) TouchConsumer(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchConsumer, id)
+	return err
 }

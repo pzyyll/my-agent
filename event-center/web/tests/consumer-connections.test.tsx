@@ -8,6 +8,8 @@ type Consumer = {
   id: string;
   name: string;
   status: "active" | "disabled";
+  online: boolean;
+  last_seen_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -32,6 +34,7 @@ const CONSUMER: Consumer = {
   id: "con-1",
   name: "repo-inbox",
   status: "active",
+  online: false,
   created_at: "2026-12-31T00:00:00Z",
   updated_at: "2026-12-31T00:00:00Z",
 };
@@ -39,6 +42,7 @@ const OTHER_CONSUMER: Consumer = {
   id: "con-2",
   name: "second-inbox",
   status: "active",
+  online: false,
   created_at: "2026-12-31T00:00:00Z",
   updated_at: "2026-12-31T00:00:00Z",
 };
@@ -272,6 +276,26 @@ let mounted: MountedPage | null = null;
 afterEach(async () => {
   await unmountPage(mounted);
   mounted = null;
+});
+
+describe("consumer client presence", () => {
+  test("separates connected, dropped and never-seen clients from the enabled state", async () => {
+    stub.consumers = [
+      { ...CONSUMER, online: true, last_seen_at: "2027-01-01T00:00:00Z" },
+      { ...OTHER_CONSUMER, last_seen_at: "2026-12-30T08:00:00Z" },
+      { ...OTHER_CONSUMER, id: "con-3", name: "third-inbox", status: "disabled", last_seen_at: null },
+    ];
+    mounted = await mountPage();
+    const rows = Array.from(document.body.querySelectorAll("[data-consumer-presence]"));
+    expect(rows.map((row) => row.getAttribute("data-consumer-presence"))).toEqual(["online", "offline", "offline"]);
+    expect(rows[0].textContent).toContain("客户端已连接");
+    expect(rows[0].textContent).toContain("最近在线 2027-01-01 00:00:00 UTC");
+    expect(rows[1].textContent).toContain("无客户端连接");
+    expect(rows[1].textContent).toContain("最近在线 2026-12-30 08:00:00 UTC");
+    expect(rows[1].querySelector(".ec-badge-outline-warning")).toBeTruthy();
+    expect(rows[2].textContent).toContain("暂无连接记录");
+    expect(rows[2].querySelector(".ec-badge-soft")).toBeTruthy();
+  });
 });
 
 describe("consumer connection issuance", () => {

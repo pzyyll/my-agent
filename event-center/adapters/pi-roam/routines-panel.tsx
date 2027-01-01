@@ -544,8 +544,6 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
         ? backToList
         : () => backToDetail(view.subscriptionId);
 
-  const items = snapshot?.items ?? [];
-  const showsStream = view.kind === "list" && items.length > 0 && snapshot !== undefined;
   const stream: RoutineStream = liveStream ?? snapshot?.stream ?? "unknown";
 
   let content: ReactNode;
@@ -567,19 +565,9 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
       </>
     );
   } else if (view.kind === "list") {
-    content = (
-      <>
-        {snapshot ? (
-          <ConnectionCard
-            connection={snapshot.connection}
-            stream={stream}
-            canEdit={snapshot.canEdit}
-            onConnect={connectSession}
-            onDisconnect={disconnectSession}
-            t={t}
-          />
-        ) : null}
-        {snapshot && snapshot.connection.state === "active" ? (
+    content =
+      snapshot === undefined ? null : snapshot.connection.state === "active" ? (
+        <>
           <ListView
             snapshot={snapshot}
             stream={stream}
@@ -590,11 +578,23 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
             onToggle={changeEnabled}
             onOpenDirectory={() => void openDirectory()}
           />
-        ) : snapshot ? (
-          <DirectoryShortcut t={t} onOpen={() => void openDirectory()} />
-        ) : null}
-      </>
-    );
+          <ConnectionSection
+            connection={snapshot.connection}
+            stream={stream}
+            canEdit={snapshot.canEdit}
+            onDisconnect={disconnectSession}
+            t={t}
+          />
+        </>
+      ) : (
+        <PairingView
+          connection={snapshot.connection}
+          canEdit={snapshot.canEdit}
+          onConnect={connectSession}
+          onOpenDirectory={() => void openDirectory()}
+          t={t}
+        />
+      );
   } else if (view.kind === "directory") {
     if (directory !== undefined) {
       content = (
@@ -709,12 +709,12 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
           back={onBack}
           onRefresh={onRefresh}
           refreshDisabled={!canRefresh}
-          status={showsStream ? streamInfo(stream, t) : undefined}
+          stamp={stamp?.kind === "refreshed" ? t("refreshedAt", stamp.time) : undefined}
         />
         <div className={styles.content}>
-          {stamp ? (
+          {stamp?.kind === "removed" ? (
             <div className={styles.note} role="status">
-              {stamp.kind === "removed" ? t("removed") : t("refreshedAt", stamp.time)}
+              {t("removed")}
             </div>
           ) : null}
           {refreshFailed ? (
@@ -752,7 +752,7 @@ function ListView({
   onToggle,
   onOpenDirectory,
 }: {
-  readonly snapshot: RoutineSnapshot | undefined;
+  readonly snapshot: RoutineSnapshot;
   readonly stream: RoutineStream;
   readonly t: RoutinesWords;
   readonly locale?: string;
@@ -761,52 +761,45 @@ function ListView({
   readonly onToggle: (subscriptionId: string, enabled: boolean) => Promise<WriteResult>;
   readonly onOpenDirectory: () => void;
 }) {
-  if (!snapshot) return null;
-  if (snapshot.items.length === 0) {
-    return (
-      <>
-        <DirectoryShortcut t={t} onOpen={onOpenDirectory} />
-        <div className={`${styles.empty} ${styles.emptyWithShortcut}`}>
-          <CloudSyncIcon aria-hidden="true" />
-          <b>{t("emptyTitle")}</b>
-          <p>{t("emptyBody")}</p>
-        </div>
-      </>
-    );
-  }
+  const total = snapshot.items.length;
   const enabled = snapshot.items.filter((routine) => routine.enabled).length;
   const failed = snapshot.items.filter((routine) => routine.failed);
   return (
     <>
-      <DirectoryShortcut t={t} onOpen={onOpenDirectory} />
-      {stream === "reconnecting" ? <div className={styles.note}>{t("streamReconnectingNote")}</div> : null}
-      {stream === "disconnected" ? (
-        <div className={styles.alert} role="alert">
-          {t("streamDisconnectedAlert")}
+      <StreamNotice stream={stream} t={t} />
+      <SectionBar
+        title={t("summaryCurrent")}
+        detail={total > 0 ? t("summaryCounts", enabled, total - enabled) : undefined}
+        action={<DirectoryShortcut t={t} onOpen={onOpenDirectory} />}
+      />
+      {total > 0 ? (
+        <>
+          <div className={styles.list}>
+            {snapshot.items.map((routine) => (
+              <RoutineRow
+                key={routine.subscriptionId}
+                routine={routine}
+                stream={stream}
+                canEdit={snapshot.canEdit}
+                pending={pendingIds.has(routine.subscriptionId)}
+                t={t}
+                locale={locale}
+                onOpen={() => void onOpen(routine.subscriptionId)}
+                onToggle={onToggle}
+              />
+            ))}
+          </div>
+          <div className={styles.note}>{enabled < total ? t("listSwitchNote") : t("listSwitchScope")}</div>
+        </>
+      ) : (
+        <div className={styles.list}>
+          <div className={`${styles.empty} ${styles.emptyInline}`}>
+            <CloudSyncIcon aria-hidden="true" />
+            <b>{t("emptyTitle")}</b>
+            <p>{t("emptyBody")}</p>
+          </div>
         </div>
-      ) : null}
-      {stream === "unknown" ? <div className={styles.note}>{t("streamUnknownNote")}</div> : null}
-      <div className={styles.summary}>
-        <b>{t("summaryCurrent")}</b>
-        <span className={styles.count}>{snapshot.items.length}</span>
-        <span className={styles.spacer} />
-        <span>{t("summaryCounts", enabled, snapshot.items.length - enabled)}</span>
-      </div>
-      <section className={styles.lane}>
-        {snapshot.items.map((routine) => (
-          <RoutineCard
-            key={routine.subscriptionId}
-            routine={routine}
-            stream={stream}
-            canEdit={snapshot.canEdit}
-            pending={pendingIds.has(routine.subscriptionId)}
-            t={t}
-            locale={locale}
-            onOpen={() => void onOpen(routine.subscriptionId)}
-            onToggle={onToggle}
-          />
-        ))}
-      </section>
+      )}
       {failed.length > 0 ? (
         <Group title={t("attention")}>
           {failed.map((routine) => (
@@ -821,27 +814,56 @@ function ListView({
           ))}
         </Group>
       ) : null}
-      <div className={styles.note}>{t("listSwitchNote")}</div>
     </>
+  );
+}
+
+/** Stream problems sit above the subscriptions; a healthy stream shows only in the connection section. */
+function StreamNotice({ stream, t }: { readonly stream: RoutineStream; readonly t: RoutinesWords }) {
+  if (stream === "disconnected") {
+    return (
+      <div className={styles.alert} role="alert">
+        {t("streamDisconnectedAlert")}
+      </div>
+    );
+  }
+  if (stream === "reconnecting") return <div className={styles.note}>{t("streamReconnectingNote")}</div>;
+  if (stream === "unknown") return <div className={styles.note}>{t("streamUnknownNote")}</div>;
+  return null;
+}
+
+function SectionBar({
+  title,
+  detail,
+  action,
+}: {
+  readonly title: string;
+  readonly detail?: string;
+  readonly action?: ReactNode;
+}) {
+  return (
+    <div className={styles.sectionBar}>
+      <div className={styles.sectionHeading}>
+        <h2 className={styles.sectionTitle}>{title}</h2>
+        {detail ? <span className={styles.sectionDetail}>{detail}</span> : null}
+      </div>
+      {action}
+    </div>
   );
 }
 
 function DirectoryShortcut({ t, onOpen }: { readonly t: RoutinesWords; readonly onOpen: () => void }) {
   return (
-    <div className={styles.directoryShortcut}>
-      <Button
-        type="button"
-        className={styles.directoryEntry}
-        hierarchy="secondary"
-        density="compact"
-        iconStart={<ChatBubbleIcon aria-hidden="true" />}
-        iconEnd={<ChevronRightIcon aria-hidden="true" />}
-        onClick={onOpen}
-      >
-        {t("directoryEntry")}
-        <span className={styles.spacer} />
-      </Button>
-    </div>
+    <Button
+      type="button"
+      className={styles.sectionAction}
+      hierarchy="tertiary"
+      density="compact"
+      iconEnd={<ChevronRightIcon aria-hidden="true" />}
+      onClick={onOpen}
+    >
+      {t("directoryEntry")}
+    </Button>
   );
 }
 
@@ -949,7 +971,7 @@ function DirectoryView({
   );
 }
 
-function RoutineCard({
+function RoutineRow({
   routine,
   stream,
   canEdit,
@@ -978,9 +1000,9 @@ function RoutineCard({
     if (result === "failed") setFailed(true);
   };
   return (
-    <article className={styles.card} data-routine={routine.subscriptionId}>
-      <button type="button" className={styles.entry} onClick={onOpen}>
-        <span className={styles.line}>
+    <article className={styles.item} data-routine={routine.subscriptionId}>
+      <div className={styles.routine}>
+        <button type="button" className={styles.entry} onClick={onOpen}>
           {routine.kind === "github" ? (
             <CodeIcon aria-hidden="true" />
           ) : routine.kind === "watcher" ? (
@@ -988,22 +1010,24 @@ function RoutineCard({
           ) : (
             <LinkIcon aria-hidden="true" />
           )}
-          <b>{routine.name}</b>
-        </span>
-        <span className={styles.preview}>{typeSummary(routine, t)}</span>
-        <span className={styles.meta}>
-          <StatusPill tone={health.tone} label={health.label} />
-          <span className={styles.age}>{age}</span>
+          <span className={styles.entryText}>
+            <b>{routine.name}</b>
+            <span className={styles.entryMeta}>
+              <span className={styles.preview}>{typeSummary(routine, t)}</span>
+              <span className={styles.age}>{age}</span>
+            </span>
+          </span>
+          <StatusPill tone={health.tone} label={health.label} plain />
           <ChevronRightIcon aria-hidden="true" />
-        </span>
-      </button>
-      <div className={styles.slot}>
-        <ToggleSwitch
-          checked={routine.enabled}
-          disabled={!canEdit || pending}
-          label={t("enableRoutine", routine.name)}
-          onChange={(next) => void toggle(next)}
-        />
+        </button>
+        <div className={styles.slot}>
+          <ToggleSwitch
+            checked={routine.enabled}
+            disabled={!canEdit || pending}
+            label={t("enableRoutine", routine.name)}
+            onChange={(next) => void toggle(next)}
+          />
+        </div>
       </div>
       {failed ? (
         <p className={styles.cardError} role="alert">
@@ -1219,29 +1243,27 @@ function EnableRow({
   );
 }
 
-function ConnectionCard({
+/** The paired session's connection: one status line, the copyable Consumer ID and disconnect with confirmation. */
+function ConnectionSection({
   connection,
   stream,
   canEdit,
-  onConnect,
   onDisconnect,
   t,
 }: {
   readonly connection: RoutineConnection;
   readonly stream: RoutineStream;
   readonly canEdit: boolean;
-  readonly onConnect: (connectionUrl: string) => Promise<RoutineConnection>;
   readonly onDisconnect: () => Promise<RoutineConnection>;
   readonly t: RoutinesWords;
 }) {
-  const inputId = useId();
-  const [link, setLink] = useState("");
-  const [pairing, setPairing] = useState(false);
-  const [pairFailed, setPairFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectFailed, setDisconnectFailed] = useState(false);
   const alive = useRef(true);
+  const disconnectButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -1251,7 +1273,151 @@ function ConnectionCard({
   useEffect(() => {
     setConfirming(false);
     setDisconnectFailed(false);
-  }, [connection.state, connection.connectionId]);
+  }, [connection.connectionId]);
+  // The confirmation replaces the button that opened it, so keyboard focus moves with it and back on cancel.
+  useEffect(() => {
+    if (confirming) {
+      cancelButton.current?.focus();
+    } else if (returnFocus.current) {
+      disconnectButton.current?.focus();
+    }
+    returnFocus.current = false;
+  }, [confirming]);
+
+  const disconnect = async () => {
+    if (!canEdit || disconnecting) return;
+    setDisconnecting(true);
+    setDisconnectFailed(false);
+    try {
+      await onDisconnect();
+      if (alive.current) setConfirming(false);
+    } catch {
+      if (alive.current) setDisconnectFailed(true);
+    } finally {
+      if (alive.current) setDisconnecting(false);
+    }
+  };
+
+  const asking = confirming && canEdit;
+  return (
+    <>
+      <SectionBar
+        title={t("connectionLabel")}
+        action={
+          asking ? undefined : (
+            <Button
+              ref={disconnectButton}
+              type="button"
+              className={`${styles.sectionAction} ${styles.quiet}`}
+              hierarchy="tertiary"
+              density="compact"
+              disabled={!canEdit || disconnecting}
+              onClick={() => {
+                if (!canEdit) return;
+                setDisconnectFailed(false);
+                setConfirming(true);
+              }}
+            >
+              {t("disconnectAction")}
+            </Button>
+          )
+        }
+      />
+      <div className={styles.list}>
+        {asking ? (
+          <div className={`${styles.item} ${styles.confirm}`} role="group" aria-label={t("disconnectAction")}>
+            <p>{t("disconnectConfirm")}</p>
+            {disconnectFailed ? (
+              <div className={styles.alert} role="alert">
+                {t("disconnectFailed")}
+              </div>
+            ) : null}
+            <div className={styles.actions}>
+              <Button
+                type="button"
+                hierarchy="secondary"
+                semantic="negative"
+                disabled={disconnecting}
+                onClick={() => void disconnect()}
+              >
+                {t("confirmDisconnect")}
+              </Button>
+              <Button
+                ref={cancelButton}
+                type="button"
+                hierarchy="tertiary"
+                disabled={disconnecting}
+                onClick={() => {
+                  returnFocus.current = true;
+                  setConfirming(false);
+                  setDisconnectFailed(false);
+                }}
+              >
+                {t("cancel")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        <InfoRow
+          label={t("connectionStatus")}
+          value={<StatusPill tone={streamInfo(stream, t).tone} label={t("pairedStream", stream)} plain />}
+        />
+        {connection.consumerId ? (
+          <ConsumerRow consumerId={connection.consumerId} hint={t("consumerIdHint")} t={t} />
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+function ConsumerRow({
+  consumerId,
+  hint,
+  t,
+}: {
+  readonly consumerId: string;
+  readonly hint: string;
+  readonly t: RoutinesWords;
+}) {
+  return (
+    <InfoRow
+      label={t("consumerId")}
+      description={
+        <>
+          <span className={`${styles.mono} ${styles.consumerId}`}>{consumerId}</span>
+          {hint}
+        </>
+      }
+      value={<CopyButton aria-label={t("copyConsumerId")} copiedLabel={t("copied")} density="compact" value={consumerId} />}
+    />
+  );
+}
+
+/** An unpaired or revoked session: the pairing form first, then what is known about its connection. */
+function PairingView({
+  connection,
+  canEdit,
+  onConnect,
+  onOpenDirectory,
+  t,
+}: {
+  readonly connection: RoutineConnection;
+  readonly canEdit: boolean;
+  readonly onConnect: (connectionUrl: string) => Promise<RoutineConnection>;
+  readonly onOpenDirectory: () => void;
+  readonly t: RoutinesWords;
+}) {
+  const inputId = useId();
+  const [link, setLink] = useState("");
+  const [pairing, setPairing] = useState(false);
+  const [pairFailed, setPairFailed] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const pair = async () => {
     const value = link.trim();
@@ -1268,123 +1434,16 @@ function ConnectionCard({
     }
   };
 
-  const disconnect = async () => {
-    if (!canEdit || disconnecting) return;
-    setDisconnecting(true);
-    setDisconnectFailed(false);
-    try {
-      await onDisconnect();
-      if (alive.current) setConfirming(false);
-    } catch {
-      if (alive.current) setDisconnectFailed(true);
-    } finally {
-      if (alive.current) setDisconnecting(false);
-    }
-  };
-
-  if (connection.state === "active") {
-    const streamStatus = streamInfo(stream, t);
-    return (
-      <>
-        <Group title={t("connectionLabel")}>
-          <InfoRow label={t("connectionStatus")} value={<StatusPill tone="ok" label={t("statusPaired")} />} />
-          <InfoRow label={t("streamLabel")} value={<StatusPill tone={streamStatus.tone} label={streamStatus.label} />} />
-        </Group>
-        {connection.consumerId ? (
-          <Group title={t("consumerId")}>
-            <InfoRow
-              label={<span className={styles.mono}>{connection.consumerId}</span>}
-              description={t("consumerIdHint")}
-              value={
-                <CopyButton
-                  aria-label={t("copyConsumerId")}
-                  copiedLabel={t("copied")}
-                  density="compact"
-                  value={connection.consumerId}
-                />
-              }
-            />
-          </Group>
-        ) : null}
-        {confirming && canEdit ? (
-          <>
-            <div className={styles.note}>{t("disconnectConfirm")}</div>
-            {disconnectFailed ? (
-              <div className={styles.alert} role="alert">
-                {t("disconnectFailed")}
-              </div>
-            ) : null}
-            <Group>
-              <ActionButton label={t("confirmDisconnect")} danger disabled={disconnecting} onClick={() => void disconnect()} />
-              <ActionButton
-                label={t("cancel")}
-                disabled={disconnecting}
-                onClick={() => {
-                  setConfirming(false);
-                  setDisconnectFailed(false);
-                }}
-              />
-            </Group>
-          </>
-        ) : (
-          <Group>
-            <ActionButton
-              label={t("disconnectAction")}
-              disabled={!canEdit || disconnecting}
-              onClick={() => {
-                if (!canEdit) return;
-                setDisconnectFailed(false);
-                setConfirming(true);
-              }}
-            />
-          </Group>
-        )}
-      </>
-    );
-  }
-
   const revoked = connection.state === "revoked";
   return (
     <>
-      <Group title={t("connectionLabel")}>
-        <InfoRow
-          label={t("connectionStatus")}
-          value={<StatusPill tone={revoked ? "bad" : "muted"} label={revoked ? t("statusRevoked") : t("statusUnpaired")} />}
-        />
-      </Group>
       {revoked ? (
         <div className={styles.alert} role="alert">
           {t("revokedBody")}
         </div>
       ) : null}
-      {connection.consumerId ? (
-        <Group title={t("consumerId")}>
-          <InfoRow
-            label={<span className={styles.mono}>{connection.consumerId}</span>}
-            description={t("consumerIdRevokedHint")}
-            value={
-              <CopyButton
-                aria-label={t("copyConsumerId")}
-                copiedLabel={t("copied")}
-                density="compact"
-                value={connection.consumerId}
-              />
-            }
-          />
-        </Group>
-      ) : connection.legacyConsumerId ? (
-        <Group title={t("legacyConsumerLabel")}>
-          <InfoRow
-            label={<span className={styles.mono}>{connection.legacyConsumerId}</span>}
-            description={t("legacyConsumerHint")}
-            value=""
-          />
-        </Group>
-      ) : null}
-      {!revoked && connection.legacyConsumerId ? <div className={styles.note}>{t("legacyConsumerNote")}</div> : null}
-      <Group title={t("pairTitle")}>
-        <div className={styles.note}>{t("pairBody")}</div>
-      </Group>
+      <SectionBar title={t("pairTitle")} action={<DirectoryShortcut t={t} onOpen={onOpenDirectory} />} />
+      <p className={styles.pairBody}>{t("pairBody")}</p>
       {canEdit ? (
         <>
           {pairFailed ? (
@@ -1417,17 +1476,48 @@ function ConnectionCard({
             />
             <small className={styles.small}>{t("pairingHint")}</small>
           </div>
-          <Group>
-            <ActionButton
-              label={t("pairAction")}
+          <div className={styles.actions}>
+            <Button
+              type="button"
+              hierarchy="primary"
               disabled={pairing || !link.trim()}
               onClick={() => void pair()}
-            />
-          </Group>
+            >
+              {t("pairAction")}
+            </Button>
+          </div>
         </>
       ) : (
         <div className={styles.note}>{t("pairViewerNote")}</div>
       )}
+      <SectionBar title={t("connectionLabel")} />
+      <div className={styles.list}>
+        <InfoRow
+          label={t("connectionStatus")}
+          value={
+            <StatusPill
+              tone={revoked ? "bad" : "muted"}
+              label={revoked ? t("statusRevoked") : t("statusUnpaired")}
+              plain
+            />
+          }
+        />
+        {connection.consumerId ? (
+          <ConsumerRow consumerId={connection.consumerId} hint={t("consumerIdRevokedHint")} t={t} />
+        ) : connection.legacyConsumerId ? (
+          <InfoRow
+            label={t("legacyConsumerLabel")}
+            description={
+              <>
+                <span className={`${styles.mono} ${styles.consumerId}`}>{connection.legacyConsumerId}</span>
+                {t("legacyConsumerHint")}
+              </>
+            }
+            value=""
+          />
+        ) : null}
+      </div>
+      {!revoked && connection.legacyConsumerId ? <div className={styles.note}>{t("legacyConsumerNote")}</div> : null}
     </>
   );
 }
@@ -1567,14 +1657,14 @@ function Header({
   back,
   onRefresh,
   refreshDisabled = false,
-  status,
+  stamp,
 }: {
   readonly title: string;
   readonly t: RoutinesWords;
   readonly back?: () => void;
   readonly onRefresh?: () => void;
   readonly refreshDisabled?: boolean;
-  readonly status?: Health;
+  readonly stamp?: string;
 }) {
   return (
     <header className={styles.header}>
@@ -1593,8 +1683,10 @@ function Header({
         <CloudSyncIcon aria-hidden="true" />
       )}
       <h1 className={styles.title}>{title}</h1>
-      {status ? <StatusPill tone={status.tone} label={status.label} /> : null}
       <span className={styles.spacer} />
+      <span className={styles.stamp} role="status">
+        {stamp}
+      </span>
       <IconButton
         className={styles.ico}
         density="compact"
@@ -1610,9 +1702,18 @@ function Header({
   );
 }
 
-function StatusPill({ tone, label }: { readonly tone: Tone; readonly label: string }) {
+function StatusPill({
+  tone,
+  label,
+  plain = false,
+}: {
+  readonly tone: Tone;
+  readonly label: string;
+  /** Mark and text without the pill background, for status inside a list row. */
+  readonly plain?: boolean;
+}) {
   return (
-    <span className={`${styles.status} ${styles[tone]}`} data-tone={tone}>
+    <span className={`${styles.status} ${styles[tone]}${plain ? ` ${styles.plain}` : ""}`} data-tone={tone}>
       <i className={styles.mark} aria-hidden="true">
         {tone === "ok" ? <CheckIcon /> : tone === "bad" ? <ErrorIcon /> : null}
       </i>

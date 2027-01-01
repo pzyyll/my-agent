@@ -126,6 +126,14 @@ export type WatcherCheckResult = {
 };
 
 export type Consumer = {
+    /**
+     * Whether a client held a delivery stream open or claimed deliveries for this consumer within the last 45 seconds.
+     */
+    online: boolean;
+    /**
+     * Last client stream heartbeat or claim, refreshed at most every 10 seconds. Null when no client has been seen.
+     */
+    last_seen_at?: string | null;
     id: string;
     name: string;
     status: 'active' | 'disabled';

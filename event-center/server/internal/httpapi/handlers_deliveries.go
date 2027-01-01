@@ -132,7 +132,12 @@ func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesReq
 		wait = 0
 	}
 	deadline := time.Now().Add(wait)
+	var touchedAt time.Time
 	for {
+		if time.Since(touchedAt) >= presenceInterval {
+			s.touchConsumer(ctx, consumerID)
+			touchedAt = time.Now()
+		}
 		claimed, err := s.store.ClaimDeliveries(ctx, consumerID, limit, s.cfg.LeaseTTL)
 		if err != nil {
 			return nil, err

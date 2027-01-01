@@ -2080,8 +2080,16 @@ components:
           $ref: "#/components/schemas/WatcherStatus"
     Consumer:
       type: object
-      required: [id, name, status, created_at, updated_at]
+      required: [id, name, status, online, created_at, updated_at]
       properties:
+        online:
+          type: boolean
+          description: Whether a client held a delivery stream open or claimed deliveries for this consumer within the last 45 seconds.
+        last_seen_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Last client stream heartbeat or claim, refreshed at most every 10 seconds. Null when no client has been seen.
         id:
           type: string
           format: uuid

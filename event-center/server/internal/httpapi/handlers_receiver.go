@@ -379,6 +379,7 @@ func (s *Server) StreamReceiver(ctx context.Context, _ gen.StreamReceiverRequest
 			_, err := s.store.ActiveReceiverConnection(checkCtx, connectionID)
 			return err
 		},
+		touch: s.touchConsumer,
 	}, nil
 }
 
@@ -409,6 +410,7 @@ func (s *Server) ClaimReceiver(ctx context.Context, req gen.ClaimReceiverRequest
 		wait = 0
 	}
 	deadline := time.Now().Add(wait)
+	var touchedAt time.Time
 	for {
 		id, active, err := s.recheckReceiver(ctx, p)
 		if err != nil {
@@ -416,6 +418,10 @@ func (s *Server) ClaimReceiver(ctx context.Context, req gen.ClaimReceiverRequest
 		}
 		if !active {
 			return gen.ClaimReceiver401ApplicationProblemPlusJSONResponse(rxUnauthorized()), nil
+		}
+		if time.Since(touchedAt) >= presenceInterval {
+			s.touchConsumer(ctx, id.ConsumerID)
+			touchedAt = time.Now()
 		}
 		claimed, err := s.store.ClaimReceiverDeliveries(ctx, id.ConnectionID, limit, s.cfg.LeaseTTL)
 		if err != nil {

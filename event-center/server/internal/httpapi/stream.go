@@ -48,6 +48,7 @@ func (s *Server) StreamDeliveries(ctx context.Context, req gen.StreamDeliveriesR
 		keyID:      principal.KeyID,
 		consumerID: consumerID,
 		sub:        sub,
+		touch:      s.touchConsumer,
 	}, nil
 }
 
@@ -63,6 +64,7 @@ type sseStreamResponse struct {
 	keyID      uuid.UUID
 	consumerID uuid.UUID
 	sub        *StreamSub
+	touch      func(context.Context, uuid.UUID)
 }
 
 func (r sseStreamResponse) VisitStreamDeliveriesResponse(w http.ResponseWriter) error {
@@ -81,6 +83,7 @@ func (r sseStreamResponse) VisitStreamDeliveriesResponse(w http.ResponseWriter) 
 	if err := writeSSEFrame(w, flusher, sseOpeningFrame, writeTimeout); err != nil {
 		return nil
 	}
+	r.sub.touchWith(r.ctx, r.touch)
 	hb := time.NewTicker(r.sub.HeartbeatInterval())
 	defer hb.Stop()
 	for {
@@ -104,6 +107,7 @@ func (r sseStreamResponse) VisitStreamDeliveriesResponse(w http.ResponseWriter) 
 			if err := writeSSEFrame(w, flusher, sseHeartbeatFrame, writeTimeout); err != nil {
 				return nil
 			}
+			r.sub.touchWith(r.ctx, r.touch)
 		}
 	}
 }
@@ -116,6 +120,7 @@ type receiverSSEStreamResponse struct {
 	connectionID uuid.UUID
 	sub          *StreamSub
 	check        func(context.Context, uuid.UUID) error
+	touch        func(context.Context, uuid.UUID)
 }
 
 func (r receiverSSEStreamResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
@@ -134,6 +139,7 @@ func (r receiverSSEStreamResponse) VisitStreamReceiverResponse(w http.ResponseWr
 	if err := writeSSEFrame(w, flusher, sseOpeningFrame, writeTimeout); err != nil {
 		return nil
 	}
+	r.sub.touchWith(r.ctx, r.touch)
 	active := func() bool {
 		vctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
 		defer cancel()
@@ -162,7 +168,15 @@ func (r receiverSSEStreamResponse) VisitStreamReceiverResponse(w http.ResponseWr
 			if err := writeSSEFrame(w, flusher, sseHeartbeatFrame, writeTimeout); err != nil {
 				return nil
 			}
+			r.sub.touchWith(r.ctx, r.touch)
 		}
+	}
+}
+
+// touchWith records the stream's consumer as seen after a frame reached the client.
+func (sub *StreamSub) touchWith(ctx context.Context, touch func(context.Context, uuid.UUID)) {
+	if touch != nil {
+		touch(ctx, sub.consumerID)
 	}
 }
 
