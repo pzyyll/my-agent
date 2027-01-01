@@ -146,6 +146,27 @@ func TestMCPToolScopeAndAdminRules(t *testing.T) {
 	}
 }
 
+func TestMCPNoStoreResponsesOverridesCacheHeader(t *testing.T) {
+	for name, write := range map[string]func(http.ResponseWriter){
+		"explicit header": func(w http.ResponseWriter) {
+			w.Header().Set("Cache-Control", "no-cache, no-transform")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		},
+		"implicit header": func(w http.ResponseWriter) {
+			w.Header().Set("Cache-Control", "no-cache, no-transform")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		},
+	} {
+		rec := httptest.NewRecorder()
+		handler := mcpNoStoreResponses(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { write(w) }))
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: MCP response = %d Cache-Control %q, want 200 no-store", name, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+}
+
 func TestMCPRouteIsNotSPAOrOpenAPIProblem(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("EventCenterSPA"), 0o600); err != nil {

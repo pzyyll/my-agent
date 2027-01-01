@@ -82,6 +82,7 @@ export function StatusBadge({ status }: { status: string }) {
     archived: { cls: "ec-badge-soft", Icon: Archive },
     disabled: { cls: "ec-badge-soft", Icon: Pause },
     revoked: { cls: "ec-badge-error", Icon: XCircle },
+    expired: { cls: "ec-badge-soft", Icon: Clock },
     acknowledged: { cls: "ec-badge-success", Icon: CheckCircle2 },
     pending: { cls: "ec-badge-warning", Icon: Clock },
     leased: { cls: "ec-badge-info", Icon: Activity },

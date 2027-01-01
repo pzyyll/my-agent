@@ -505,6 +505,7 @@ func TestMCPScopes(t *testing.T) {
 		"list_consumers", "get_consumer", "create_consumer",
 		"list_subscriptions", "get_subscription", "manage_subscription", "preview_subscription", "unsubscribe",
 		"list_events", "get_event", "list_deliveries", "replay_event",
+		"manage_consumer_connection",
 	}
 	expectedReadOnly := map[string]bool{
 		"list_sources": true, "get_source": true,
@@ -513,9 +514,10 @@ func TestMCPScopes(t *testing.T) {
 		"list_events": true, "get_event": true, "list_deliveries": true,
 		"create_webhook": false, "pause_source": false, "resume_source": false, "create_consumer": false,
 		"manage_subscription": false, "unsubscribe": false, "replay_event": false,
+		"manage_consumer_connection": false,
 	}
 
-	// A full management key sees exactly the 17 catalog tools and no other tools.
+	// A full management key sees exactly the 18 catalog tools and no other tools.
 	adminTools := mcpTestToolsList(t, adminToken)
 	if len(adminTools) != len(expectedTools) {
 		t.Fatalf("admin tools/list returned %d tools, want %d: %v", len(adminTools), len(expectedTools), mcpTestToolNames(adminTools))
