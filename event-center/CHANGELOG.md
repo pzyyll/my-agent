@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.4.0...event-center-v1.5.0) (2027-01-01)
+
+
+### Features
+
+* **event-center:** issue and revoke consumer links in MCP and Web Admin ([977b1ff](https://github.com/pzyyll/my-agent/commit/977b1ffd78e177e99203e97b8f443552f344e416))
+* **event-center:** pair Pi sessions and deliver through scoped receiver credentials ([0e6bb50](https://github.com/pzyyll/my-agent/commit/0e6bb50b2a1d7fb574a3d6cb582b74919e8dbca2))
+* **event-center:** pair single-use links with consumer-scoped receivers and SDK ([8b9204c](https://github.com/pzyyll/my-agent/commit/8b9204c3f76767962634ae8438dbf1842e370f38))
+
 ## [1.4.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.3.0...event-center-v1.4.0) (2027-01-01)
 
 
