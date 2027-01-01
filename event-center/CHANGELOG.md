@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.6.0...event-center-v1.7.0) (2027-01-01)
+
+
+### Features
+
+* **event-center:** edit instructions in Web and Pi and inject them per delivery ([6f931b7](https://github.com/pzyyll/my-agent/commit/6f931b7287d89c0b59e6f3cfac9ff85414822d3c))
+* **event-center:** persist versioned instructions and claim subscription snapshots ([f56eef3](https://github.com/pzyyll/my-agent/commit/f56eef375f37522b95f0fc0a5d558fa4f10e9de3))
+
 ## [1.6.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.5.0...event-center-v1.6.0) (2027-01-01)
 
 
