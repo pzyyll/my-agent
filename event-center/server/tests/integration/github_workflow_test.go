@@ -14,7 +14,7 @@ func TestGitHubWorkflowRun(t *testing.T) {
 	consumerID, _ := createConsumer(t, "workflow-consumer-"+suffix)
 	sub := func(name string, types []string) string {
 		t.Helper()
-		resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerID, "source_id": sourceID, "filter": map[string]any{"types": types}}, nil)
+		resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Workflow " + name, "filter": map[string]any{"types": types}}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create %s subscription = %d %s", name, resp.StatusCode, data)
 		}

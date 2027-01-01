@@ -29,7 +29,7 @@ function recordFetch(handler?: (call: RecordedCall) => Response | Promise<Respon
     };
     calls.push(call);
     if (handler) return handler(call);
-    return Response.json({ id: "sub-1", filters: {} }, { status: call.method === "POST" ? 201 : 200 });
+    return Response.json({ id: "sub-1", title: "Alerts", filters: {} }, { status: call.method === "POST" ? 201 : 200 });
   }) as unknown as typeof fetch;
   return { fetchImpl, calls };
 }
@@ -58,16 +58,16 @@ describe("SDK management subscription instructions input", () => {
   test("createSubscription sends valid multiline instructions unchanged, including 16000 astral code points", async () => {
     const { client, calls } = managementClient();
     const instructions = "Follow these rules:\n- keep **Markdown** literal\n- quote `code`";
-    await client.createSubscription({ consumer_id: "c1", source_id: "s1", instructions });
+    await client.createSubscription({ consumer_id: "c1", source_id: "s1", title: "Deploy notes", instructions });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.method).toBe("POST");
     expect(calls[0]!.url).toBe("https://ec.test/api/v1/subscriptions");
-    expect(calls[0]!.body).toEqual({ consumer_id: "c1", source_id: "s1", instructions });
+    expect(calls[0]!.body).toEqual({ consumer_id: "c1", source_id: "s1", title: "Deploy notes", instructions });
 
     const emoji = "😀".repeat(16000);
     expect(Array.from(emoji)).toHaveLength(16000);
     calls.length = 0;
-    await client.createSubscription({ consumer_id: "c1", source_id: "s1", instructions: emoji });
+    await client.createSubscription({ consumer_id: "c1", source_id: "s1", title: "Deploy notes", instructions: emoji });
     expect(calls).toHaveLength(1);
     expect((calls[0]!.body as { instructions: string }).instructions).toBe(emoji);
   });
@@ -85,7 +85,7 @@ describe("SDK management subscription instructions input", () => {
     for (const instructions of invalid) {
       const { client, calls } = managementClient();
       const error = await client
-        .createSubscription({ consumer_id: "c1", source_id: "s1", instructions } as never)
+        .createSubscription({ consumer_id: "c1", source_id: "s1", title: "Deploy notes", instructions } as never)
         .catch((err) => err);
       expect(error).toBeInstanceOf(TypeError);
       expect(calls).toHaveLength(0);
@@ -211,6 +211,7 @@ describe("SDK Receiver patch input validation", () => {
       id: "sub-1",
       consumer_id: "cons-1",
       source_id: "src-1",
+      title: "Receiver alerts",
       enabled: true,
       filter: {},
       scope_mode: "current",
@@ -317,6 +318,7 @@ describe("SDK management tools subscription instructions", () => {
     const result: any = await tools.events_ensure_subscription({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Deploy notes",
       instructions: "line 1\nline 2",
     });
     expect(result.changed).toBe(true);
@@ -325,6 +327,7 @@ describe("SDK management tools subscription instructions", () => {
     expect(created.calls[1]!.body).toEqual({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Deploy notes",
       filter: {},
       instructions: "line 1\nline 2",
     });
@@ -334,7 +337,7 @@ describe("SDK management tools subscription instructions", () => {
       const invalidClient = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: invalid.fetchImpl });
       const invalidTools = createAgentTools({ client: invalidClient, consumerId: "c1" });
       const err = await invalidTools
-        .events_ensure_subscription({ consumer_id: "c1", source_id: "s1", instructions } as never)
+        .events_ensure_subscription({ consumer_id: "c1", source_id: "s1", title: "Deploy notes", instructions } as never)
         .catch((caught) => caught);
       expect(err).toBeInstanceOf(TypeError);
       expect(invalid.calls).toHaveLength(0);
@@ -346,6 +349,7 @@ describe("SDK management tools subscription instructions", () => {
       id: "sub-1",
       consumer_id: "c1",
       source_id: "s1",
+      title: "Stored notes",
       enabled: true,
       filter: {},
       instructions: "stored instructions",
@@ -359,6 +363,7 @@ describe("SDK management tools subscription instructions", () => {
     const sameResult: any = await sameTools.events_ensure_subscription({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Stored notes",
       instructions: "stored instructions",
     });
     expect(sameResult.changed).toBe(false);
@@ -373,6 +378,7 @@ describe("SDK management tools subscription instructions", () => {
     const mismatchResult: any = await mismatchTools.events_ensure_subscription({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Stored notes",
       instructions: "different instructions",
     });
     expect(mismatchResult.changed).toBe(false);
@@ -391,11 +397,11 @@ describe("SDK management tools subscription instructions", () => {
       client: new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: omitted.fetchImpl }),
       consumerId: "c1",
     });
-    const omittedResult: any = await omittedTools.events_ensure_subscription({ consumer_id: "c1", source_id: "s1" });
+    const omittedResult: any = await omittedTools.events_ensure_subscription({ consumer_id: "c1", source_id: "s1", title: "Stored notes" });
     expect(omittedResult.changed).toBe(false);
     expect("pending_repair" in omittedResult).toBe(false);
 
-    const legacy = { id: "sub-old", consumer_id: "c1", source_id: "s1", enabled: true, filter: {} };
+    const legacy = { id: "sub-old", consumer_id: "c1", source_id: "s1", title: "Stored notes", enabled: true, filter: {} };
     const empty = toolFetch([legacy]);
     const emptyTools = createAgentTools({
       client: new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: empty.fetchImpl }),
@@ -404,6 +410,7 @@ describe("SDK management tools subscription instructions", () => {
     const emptyResult: any = await emptyTools.events_ensure_subscription({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Stored notes",
       instructions: "",
     });
     expect(emptyResult.changed).toBe(false);
@@ -419,6 +426,7 @@ describe("SDK management tools subscription instructions", () => {
     const result: any = await tools.events_subscribe({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Issue watch",
       filter: { types: ["github.issue.opened"] },
       instructions: "created via subscribe",
     });
@@ -426,6 +434,7 @@ describe("SDK management tools subscription instructions", () => {
     expect(created.calls[1]!.body).toEqual({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Issue watch",
       filter: { types: ["github.issue.opened"] },
       instructions: "created via subscribe",
     });
@@ -434,6 +443,7 @@ describe("SDK management tools subscription instructions", () => {
       id: "sub-1",
       consumer_id: "c1",
       source_id: "s1",
+      title: "Issue watch",
       enabled: true,
       filter: { types: ["github.issue.opened"] },
       instructions: "stored",
@@ -446,6 +456,7 @@ describe("SDK management tools subscription instructions", () => {
     const mismatchResult: any = await mismatchTools.events_subscribe({
       consumer_id: "c1",
       source_id: "s1",
+      title: "Issue watch",
       filter: { types: ["github.issue.opened"] },
       instructions: "other",
     });

@@ -157,7 +157,9 @@ func TestSubscriptionBodyLimitSmallLimitNullsAndScope(t *testing.T) {
 		name, method, path, body string
 	}{
 		{"management create", http.MethodPost, "/api/v1/subscriptions", `{"instructions":null}`},
+		{"management create title", http.MethodPost, "/api/v1/subscriptions", `{"title":null}`},
 		{"management patch", http.MethodPatch, "/api/v1/subscriptions/sub-1", `{"instructions":null,"expected_revision":1}`},
+		{"management patch title", http.MethodPatch, "/api/v1/subscriptions/sub-1", `{"title":null}`},
 		{"receiver patch", http.MethodPatch, "/api/v1/receiver/subscriptions/sub-1", `{"enabled":null}`},
 	}
 	for _, tc := range nullCases {

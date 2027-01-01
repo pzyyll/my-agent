@@ -346,7 +346,7 @@ func TestMCPSources(t *testing.T) {
 	// Pausing a shared source changes only the source status and leaves subscription switches untouched.
 	consumerID := createConsumerResource(t, "mcp-src-consumer-"+suffix)
 	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": consumerID, "source_id": hmacSourceID,
+		"consumer_id": consumerID, "source_id": hmacSourceID, "title": "MCP pause source subscription",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create subscription for pause test: HTTP %d: %s", resp.StatusCode, data)

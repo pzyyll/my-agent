@@ -202,10 +202,16 @@ export type SubscriptionCondition = {
     values: Array<string | boolean | number>;
 };
 
+/**
+ * Short single-line subscription title, trimmed, 1-120 Unicode code points, without control characters.
+ */
+export type SubscriptionTitle = string;
+
 export type Subscription = {
     id: string;
     consumer_id: string;
     source_id: string;
+    title: SubscriptionTitle;
     enabled: boolean;
     filter: SubscriptionFilter;
     /**
@@ -238,12 +244,14 @@ export type SubscriptionInstructions = string;
 export type CreateSubscriptionRequest = {
     consumer_id: string;
     source_id: string;
+    title: SubscriptionTitle;
     enabled?: boolean;
     filter?: SubscriptionFilter;
     instructions?: SubscriptionInstructions;
 };
 
 export type PatchSubscriptionRequest = unknown & {
+    title?: SubscriptionTitle;
     enabled?: boolean;
     filter?: SubscriptionFilter;
     /**

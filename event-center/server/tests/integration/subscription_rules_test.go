@@ -49,7 +49,7 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 
 	initialFilter := `{"exclude_actors":["dependabot[bot]"],"rules":[{"type":"github.issue.opened"},{"type":"github.pull_request.*"},{"type":"github.workflow_run.completed","conditions":[{"field":"conclusion","operator":"in","values":["failure","startup_failure","timed_out"]}]}]}`
 	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID, "filter": json.RawMessage(initialFilter),
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Rules test subscription", "filter": json.RawMessage(initialFilter),
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create rules subscription = %d %s", resp.StatusCode, data)
@@ -125,7 +125,7 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 		}
 		before := len(decode(t, beforeData)["items"].([]any))
 		resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-			"consumer_id": consumerID, "source_id": sourceID, "filter": tc.filter,
+			"consumer_id": consumerID, "source_id": sourceID, "title": "Rules test subscription", "filter": tc.filter,
 		}, nil)
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("create with %s = %d, want 400: %s", tc.name, resp.StatusCode, data)
@@ -155,7 +155,7 @@ func TestSubscriptionRulesCreateGetPatchAndValidation(t *testing.T) {
 	boundaryConditions = append(boundaryConditions, map[string]any{"field": "Field_16", "operator": "in", "values": []any{strings.Repeat("界", 256), true, false, int64(9007199254740991), int64(-9007199254740991)}})
 	boundaryRules = append(boundaryRules, map[string]any{"type": "github.issue.boundary_conditions", "conditions": boundaryConditions})
 	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Rules boundary subscription",
 		"filter": map[string]any{"rules": boundaryRules},
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {

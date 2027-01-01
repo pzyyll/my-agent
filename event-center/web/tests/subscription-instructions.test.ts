@@ -114,6 +114,7 @@ describe("subscriptions route save and refresh helpers", () => {
         body: {
           consumer_id: "con-1",
           source_id: "src-1",
+          title: "Created alerts",
           enabled: true,
           filter: { types: ["github.issue.opened"] },
           instructions: "created with instructions",

@@ -41,7 +41,7 @@ func TestSubscriptionConditionsCreateGetPatchAndValidation(t *testing.T) {
 
 	initialFilter := `{"types":["github.workflow_run.completed"],"exclude_actors":["dependabot[bot]"],"conditions":[{"field":"conclusion","operator":"in","values":["failure","cancelled"]},{"field":"run_attempt","operator":"in","values":[1,true,"1"]}]}`
 	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Conditions test subscription",
 		"filter": json.RawMessage(initialFilter),
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
@@ -157,7 +157,7 @@ func TestSubscriptionConditionsCreateGetPatchAndValidation(t *testing.T) {
 		}
 		before := len(decode(t, beforeData)["items"].([]any))
 		resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-			"consumer_id": consumerID, "source_id": sourceID,
+			"consumer_id": consumerID, "source_id": sourceID, "title": "Conditions test subscription",
 			"filter": tc.filter,
 		}, nil)
 		if resp.StatusCode != http.StatusBadRequest {
@@ -181,7 +181,7 @@ func TestSubscriptionConditionsCreateGetPatchAndValidation(t *testing.T) {
 		strings.Repeat("界", 256), true, false, int64(9007199254740991), int64(-9007199254740991),
 	}})
 	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID, "filter": map[string]any{"conditions": boundaryConditions},
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Conditions boundary subscription", "filter": map[string]any{"conditions": boundaryConditions},
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create boundary conditions = %d %s", resp.StatusCode, data)
@@ -191,7 +191,7 @@ func TestSubscriptionConditionsCreateGetPatchAndValidation(t *testing.T) {
 		maxValues[i] = i
 	}
 	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Conditions values subscription",
 		"filter": map[string]any{"conditions": []any{map[string]any{"field": "n", "operator": "in", "values": maxValues}}},
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
@@ -216,7 +216,7 @@ func scWaitDeliveries(t *testing.T, subID string, want int) []map[string]any {
 
 func scCreateSub(t *testing.T, consumerID, sourceID string, filter any) string {
 	t.Helper()
-	body := map[string]any{"consumer_id": consumerID, "source_id": sourceID}
+	body := map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Conditions test subscription"}
 	if filter != nil {
 		body["filter"] = filter
 	}

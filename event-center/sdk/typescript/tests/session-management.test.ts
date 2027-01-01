@@ -303,6 +303,7 @@ describe("events_ensure_subscription", () => {
     id: "sub-existing",
     consumer_id: "cons-1",
     source_id: "src-1",
+    title: "Existing alerts",
     enabled: true,
     filter: { types: ["github.issue.opened"] },
   };
@@ -311,18 +312,18 @@ describe("events_ensure_subscription", () => {
     const { client, calls } = fakeSubscriptionClient();
     const tools = createAgentTools({ client, consumerId: "cons-1" });
     const filter = { types: ["github.issue.opened"], exclude_actors: ["dependabot[bot]"] };
-    const result: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter });
+    const result: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Deploy alerts", filter });
     expect(result.changed).toBe(true);
-    expect(result.subscription).toEqual({ id: "sub-new", consumer_id: "cons-1", source_id: "src-1", filter });
+    expect(result.subscription).toEqual({ id: "sub-new", consumer_id: "cons-1", source_id: "src-1", title: "Deploy alerts", filter });
     expect("pending_repair" in result).toBe(false);
     expect(calls.map((call) => call.method)).toEqual(["listSubscriptions", "createSubscription"]);
     expect(calls[0]!.args[0]).toBe("?consumer_id=cons-1&source_id=src-1&limit=50");
-    expect(calls[1]!.args[0]).toEqual({ consumer_id: "cons-1", source_id: "src-1", filter });
+    expect(calls[1]!.args[0]).toEqual({ consumer_id: "cons-1", source_id: "src-1", title: "Deploy alerts", filter });
 
     calls.length = 0;
-    const defaulted: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-2" });
+    const defaulted: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-2", title: "Deploy alerts" });
     expect(defaulted.changed).toBe(true);
-    expect(calls[1]!.args[0]).toEqual({ consumer_id: "cons-1", source_id: "src-2", filter: {} });
+    expect(calls[1]!.args[0]).toEqual({ consumer_id: "cons-1", source_id: "src-2", title: "Deploy alerts", filter: {} });
     expect(calls.some((call) => call.method === "patchSubscription")).toBe(false);
   });
 
@@ -336,7 +337,7 @@ describe("events_ensure_subscription", () => {
       },
     });
     const tools = createAgentTools({ client, consumerId: "cons-1" });
-    const result: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+    const result: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Existing alerts", filter: { types: ["github.issue.opened"] } });
     expect(result.changed).toBe(false);
     expect(result.subscription).toBe(existing);
     expect("pending_repair" in result).toBe(false);
@@ -349,7 +350,7 @@ describe("events_ensure_subscription", () => {
     const disabled = { ...existing, enabled: false };
     const disabledRun = fakeSubscriptionClient({ async listSubscriptions() { return { items: [disabled] }; } });
     const disabledResult: any = await createAgentTools({ client: disabledRun.client, consumerId: "cons-1" })
-      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Existing alerts", filter: { types: ["github.issue.opened"] } });
     expect(disabledResult.changed).toBe(false);
     expect(disabledResult.subscription).toBe(disabled);
     expect(disabledResult.pending_repair).toEqual({
@@ -364,7 +365,7 @@ describe("events_ensure_subscription", () => {
     const mismatched = { ...existing, filter: { types: ["github.issue.opened"], conditions: [{ field: "action", operator: "in", values: ["closed"] }] } };
     const mismatchRun = fakeSubscriptionClient({ async listSubscriptions() { return { items: [mismatched] }; } });
     const mismatchResult: any = await createAgentTools({ client: mismatchRun.client, consumerId: "cons-1" })
-      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Existing alerts", filter: { types: ["github.issue.opened"] } });
     expect(mismatchResult.changed).toBe(false);
     expect(mismatchResult.subscription).toBe(mismatched);
     expect(mismatchResult.subscription.filter).toEqual(mismatched.filter);
@@ -390,7 +391,7 @@ describe("events_ensure_subscription", () => {
       },
     });
     const recovered: any = await createAgentTools({ client: recoveredRun.client, consumerId: "cons-1" })
-      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Existing alerts", filter: { types: ["github.issue.opened"] } });
     expect(recovered.changed).toBe(false);
     expect(recovered.subscription).toBe(existing);
     expect("pending_repair" in recovered).toBe(false);
@@ -407,7 +408,7 @@ describe("events_ensure_subscription", () => {
       },
     });
     const missingError = await createAgentTools({ client: missingRun.client, consumerId: "cons-1" })
-      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: {} }).catch((error) => error);
+      .events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Existing alerts", filter: {} }).catch((error) => error);
     expect(missingError).toBeInstanceOf(EventCenterError);
     expect((missingError as EventCenterError).status).toBe(409);
     expect(stillMissingLists).toBe(2);
@@ -425,7 +426,7 @@ describe("events_ensure_subscription", () => {
         throw new Error("not approved");
       },
     });
-    await expect(deniedTools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1" })).rejects.toBeInstanceOf(AuthorizationError);
+    await expect(deniedTools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Alerts" })).rejects.toBeInstanceOf(AuthorizationError);
     expect(operations).toEqual(["subscribe"]);
     expect(deniedRun.calls).toEqual([]);
 
@@ -436,7 +437,7 @@ describe("events_ensure_subscription", () => {
       consumerId: "cons-1",
       authorize: async (request: any) => { allowedOperations.push(request); },
     });
-    await allowedTools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1" });
+    await allowedTools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Alerts" });
     expect(allowedOperations).toEqual([{ operation: "subscribe", repository: "*" }]);
     expect(allowedRun.calls.map((call) => call.method)).toEqual(["listSubscriptions", "createSubscription"]);
   });
@@ -445,14 +446,14 @@ describe("events_ensure_subscription", () => {
     for (const badFilter of [null, "x", [], 5]) {
       const run = fakeSubscriptionClient();
       const tools = createAgentTools({ client: run.client });
-      await expect(tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: badFilter as any })).rejects.toThrow(/filter/i);
+      await expect(tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Alerts", filter: badFilter as any })).rejects.toThrow(/filter/i);
       expect(run.calls).toEqual([]);
     }
     const missingSource = fakeSubscriptionClient();
-    await expect(createAgentTools({ client: missingSource.client, consumerId: "cons-1" }).events_ensure_subscription({ consumer_id: "cons-1", source_id: "" })).rejects.toThrow(/source_id/i);
+    await expect(createAgentTools({ client: missingSource.client, consumerId: "cons-1" }).events_ensure_subscription({ consumer_id: "cons-1", source_id: "", title: "Alerts" })).rejects.toThrow(/source_id/i);
     expect(missingSource.calls).toEqual([]);
     const missingConsumer = fakeSubscriptionClient();
-    await expect(createAgentTools({ client: missingConsumer.client }).events_ensure_subscription({ source_id: "src-1" } as any)).rejects.toThrow(/consumer/i);
+    await expect(createAgentTools({ client: missingConsumer.client }).events_ensure_subscription({ source_id: "src-1", title: "Alerts" } as any)).rejects.toThrow(/consumer/i);
     expect(missingConsumer.calls).toEqual([]);
   });
 
@@ -461,12 +462,12 @@ describe("events_ensure_subscription", () => {
     const { client, calls } = recordingClient(({ method, url }) => {
       if (url.pathname === "/healthz") return Response.json(health);
       if (url.pathname === "/api/v1/subscriptions" && method === "GET") return Response.json({ items: [] });
-      if (url.pathname === "/api/v1/subscriptions" && method === "POST") return Response.json({ id: "sub-rules", consumer_id: "cons-1", source_id: "src-1", enabled: true, filter: { rules: [{ type: "github.issue.opened" }] } }, { status: 201 });
+      if (url.pathname === "/api/v1/subscriptions" && method === "POST") return Response.json({ id: "sub-rules", consumer_id: "cons-1", source_id: "src-1", title: "Rules alerts", enabled: true, filter: { rules: [{ type: "github.issue.opened" }] } }, { status: 201 });
       return new Response("not found", { status: 404 });
     });
     const tools = createAgentTools({ client, consumerId: "cons-1" });
     const rules = [{ type: "github.issue.opened" }];
-    const result: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: { rules } });
+    const result: any = await tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Rules alerts", filter: { rules } });
     expect(result.changed).toBe(true);
     expect(result.subscription.id).toBe("sub-rules");
     expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
@@ -474,11 +475,11 @@ describe("events_ensure_subscription", () => {
       "GET /healthz",
       "POST /api/v1/subscriptions",
     ]);
-    expect(calls[2]!.body).toEqual({ consumer_id: "cons-1", source_id: "src-1", filter: { rules } });
+    expect(calls[2]!.body).toEqual({ consumer_id: "cons-1", source_id: "src-1", title: "Rules alerts", filter: { rules } });
 
     health = { status: "ok", version: "old" };
     calls.length = 0;
-    await expect(tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", filter: { rules } })).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
+    await expect(tools.events_ensure_subscription({ consumer_id: "cons-1", source_id: "src-1", title: "Rules alerts", filter: { rules } })).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
     expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual(["GET /api/v1/subscriptions", "GET /healthz"]);
   });
 });
@@ -488,6 +489,7 @@ describe("events_subscribe compatibility", () => {
     id: "sub-existing",
     consumer_id: "cons-1",
     source_id: "src-1",
+    title: "Existing alerts",
     enabled: true,
     filter: { types: ["github.issue.opened"] },
   };
@@ -500,21 +502,21 @@ describe("events_subscribe compatibility", () => {
       consumerId: "cons-1",
       authorize: async (request: any) => { operations.push(request.operation); },
     });
-    const created: any = await creatingTools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
-    expect(created).toEqual({ id: "sub-new", consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+    const created: any = await creatingTools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Issue alerts", filter: { types: ["github.issue.opened"] } });
+    expect(created).toEqual({ id: "sub-new", consumer_id: "cons-1", source_id: "src-1", title: "Issue alerts", filter: { types: ["github.issue.opened"] } });
     expect("changed" in created).toBe(false);
     expect(operations).toEqual(["subscribe"]);
 
     const reusedRun = fakeSubscriptionClient({ async listSubscriptions() { return { items: [existing] }; } });
     const reused: any = await createAgentTools({ client: reusedRun.client, consumerId: "cons-1" })
-      .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+      .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Existing alerts", filter: { types: ["github.issue.opened"] } });
     expect(reused).toBe(existing);
     expect(reusedRun.calls.map((call) => call.method)).toEqual(["listSubscriptions"]);
 
     const disabled = { ...existing, enabled: false };
     const disabledRun = fakeSubscriptionClient({ async listSubscriptions() { return { items: [disabled] }; } });
     const pending: any = await createAgentTools({ client: disabledRun.client, consumerId: "cons-1" })
-      .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: { types: ["github.issue.opened"] } });
+      .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Existing alerts", filter: { types: ["github.issue.opened"] } });
     expect(pending).toEqual({
       subscription: disabled,
       pending_repair: { repository: "*", sourceId: "src-1", reason: "subscription_disabled", webhookUrl: "", subscriptionId: "sub-existing" },
@@ -523,15 +525,15 @@ describe("events_subscribe compatibility", () => {
 
     const deniedRun = fakeSubscriptionClient();
     const deniedTools = createAgentTools({ client: deniedRun.client, authorize: async () => { throw new Error("no"); } });
-    await expect(deniedTools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1" })).rejects.toBeInstanceOf(AuthorizationError);
+    await expect(deniedTools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Issue alerts" })).rejects.toBeInstanceOf(AuthorizationError);
     expect(deniedRun.calls).toEqual([]);
   });
 
   test("keeps the legacy pass-through createSubscription path when consumer_id or source_id is not a string", async () => {
     const run = fakeSubscriptionClient();
     const tools = createAgentTools({ client: run.client });
-    const result: any = await tools.events_subscribe({ consumer_id: 5, source_id: "src-1" });
+    const result: any = await tools.events_subscribe({ consumer_id: 5, source_id: "src-1", title: "Legacy alerts" });
     expect(result.id).toBe("sub-new");
-    expect(run.calls).toEqual([{ method: "createSubscription", args: [{ consumer_id: 5, source_id: "src-1" }] }]);
+    expect(run.calls).toEqual([{ method: "createSubscription", args: [{ consumer_id: 5, source_id: "src-1", title: "Legacy alerts" }] }]);
   });
 });

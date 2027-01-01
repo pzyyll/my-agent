@@ -166,7 +166,7 @@ func TestReceiverStrictValidationWhenGlobalValidationDisabled(t *testing.T) {
 	}
 	sourceID := decode(t, data)["source"].(map[string]any)["id"].(string)
 	resp, data = validationHTTP(t, base, http.MethodPost, "/api/v1/subscriptions", admin, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Validation toggle subscription",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create subscription: %d %s", resp.StatusCode, data)

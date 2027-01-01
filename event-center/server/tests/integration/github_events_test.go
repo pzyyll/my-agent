@@ -84,6 +84,14 @@ func ghCall(t *testing.T, base, method, path, token string, body any, headers ma
 
 func ghCreateSub(t *testing.T, base, admin string, body map[string]any) map[string]any {
 	t.Helper()
+	if _, ok := body["title"]; !ok {
+		copied := make(map[string]any, len(body)+1)
+		for k, v := range body {
+			copied[k] = v
+		}
+		copied["title"] = "GitHub test subscription"
+		body = copied
+	}
 	resp, data := ghCall(t, base, http.MethodPost, "/api/v1/subscriptions", admin, body, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create subscription: status %d body %s", resp.StatusCode, data)
@@ -443,7 +451,17 @@ func ghSeedGitHubWebhookSource(t *testing.T, pool *pgxpool.Pool, name, repo, sec
 func ghSeedSubscription(t *testing.T, pool *pgxpool.Pool, consumerID, sourceID uuid.UUID, filter string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	if _, err := pool.Exec(context.Background(), `INSERT INTO subscriptions(id,consumer_id,source_id,enabled,filter) VALUES($1,$2,$3,true,$4::jsonb)`, id, consumerID, sourceID, filter); err != nil {
+	var hasTitle bool
+	if err := pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'subscriptions' AND column_name = 'title')`).Scan(&hasTitle); err != nil {
+		t.Fatalf("check subscription title column: %v", err)
+	}
+	var err error
+	if hasTitle {
+		_, err = pool.Exec(context.Background(), `INSERT INTO subscriptions(id,consumer_id,source_id,title,enabled,filter) VALUES($1,$2,$3,'Seeded subscription',true,$4::jsonb)`, id, consumerID, sourceID, filter)
+	} else {
+		_, err = pool.Exec(context.Background(), `INSERT INTO subscriptions(id,consumer_id,source_id,enabled,filter) VALUES($1,$2,$3,true,$4::jsonb)`, id, consumerID, sourceID, filter)
+	}
+	if err != nil {
 		t.Fatalf("seed subscription: %v", err)
 	}
 	return id
@@ -1096,7 +1114,7 @@ func TestGitHubFilterAPI(t *testing.T) {
 			{"bare wildcard segment mixed", map[string]any{"filter": map[string]any{"types": []string{"github..*"}}}},
 		}
 		for _, tc := range invalidBodies {
-			body := map[string]any{"consumer_id": consumerID, "source_id": srcID}
+			body := map[string]any{"consumer_id": consumerID, "source_id": srcID, "title": "Invalid filter subscription"}
 			for k, v := range tc.extra {
 				body[k] = v
 			}

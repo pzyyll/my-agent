@@ -28,7 +28,7 @@ func (s *Server) mcpSubscriptionTools() []mcpTool {
 		{
 			name: "list_subscriptions",
 			description: "List subscriptions newest first (read-only). Returns {items, next_cursor?}; each item is a " +
-				"subscription resource with id, consumer_id, source_id, enabled, filter, scope_mode, instructions, " +
+				"subscription resource with id, consumer_id, source_id, title, enabled, filter, scope_mode, instructions, " +
 				"instructions_revision, instructions_updated_at, instructions_updated_by, created_at and updated_at. " +
 				"Optional filters: consumer_id and source_id. limit is 1-100 (default 50); pass next_cursor as " +
 				"cursor for the next page. Requires subscriptions:read; never returns secrets.",
@@ -43,7 +43,7 @@ func (s *Server) mcpSubscriptionTools() []mcpTool {
 		},
 		{
 			name: "get_subscription",
-			description: "Read one subscription by subscription_id (read-only): id, consumer_id, source_id, enabled, " +
+			description: "Read one subscription by subscription_id (read-only): id, consumer_id, source_id, title, enabled, " +
 				"filter (types/conditions/rules/exclude_actors), scope_mode (legacy_v1, legacy_v2 or current), " +
 				"instructions, instructions_revision, instructions_updated_at, instructions_updated_by, created_at " +
 				"and updated_at. Requires subscriptions:read; never returns secrets, raw events or delivery payloads. " +
@@ -58,27 +58,32 @@ func (s *Server) mcpSubscriptionTools() []mcpTool {
 			name: "manage_subscription",
 			description: "Create, update, pause or resume one subscription (write). Requires subscriptions:read and " +
 				"subscriptions:write. Returns {subscription, changed, pending_repair?}; changed is true only when this " +
-				"call wrote a change. Subscription responses include instructions (plain text, at most 16000 Unicode " +
+				"call wrote a change. Subscription responses include title (trimmed, 1-120 Unicode code points, no control " +
+				"characters) and instructions (plain text, at most 16000 Unicode " +
 				"code points, NUL rejected), instructions_revision, instructions_updated_at and instructions_updated_by. " +
-				"action=create requires consumer_id and source_id and accepts an optional filter object (default {} " +
+				"action=create requires consumer_id, source_id and title (trimmed, 1-120 Unicode code points, no control " +
+				"characters) and accepts an optional filter object (default {} " +
 				"matches all events) and optional instructions (saved with revision 1 and source mcp when non-empty); " +
-				"an enabled equivalent subscription is reused with changed=false, while an existing disabled " +
+				"an enabled equivalent subscription is reused with changed=false (a different requested title is ignored " +
+				"and the stored title is returned), while an existing disabled " +
 				"subscription, a different filter, a legacy scope or, when instructions is explicitly supplied, " +
 				"different stored instructions is returned unchanged with changed=false and pending_repair {reason: " +
 				"subscription_disabled|subscription_filter_mismatch|subscription_scope_mismatch|" +
 				"subscription_instructions_mismatch, subscription_id}; omitted instructions are not compared or " +
 				"overwritten; existing subscriptions are never overwritten and expected_revision is rejected. " +
-				"action=update requires subscription_id and either a filter patch, an instruction update, or both. An " +
-				"instruction update must send instructions together with expected_revision (non-negative integer): " +
+				"action=update requires subscription_id and at least one of title, a filter patch, or an instruction " +
+				"update; title may be sent alone or with filter/instructions, and omitting title preserves the stored title. " +
+				"An instruction update must send instructions together with expected_revision (non-negative integer): " +
 				"empty string clears, null is rejected, the revision is checked before equality, a stale " +
-				"expected_revision returns conflict with instructions_conflict and writes nothing (filter included), " +
+				"expected_revision returns conflict with instructions_conflict and writes nothing (title and filter included), " +
 				"equal text does not increase the revision, and instructions_updated_by becomes mcp; filter-only " +
 				"updates leave instructions and revision unchanged. filter is a patch with rules (1-64 single-type " +
 				"rules) or conditions ([] clears) and/or exclude_actors, or exclude_actors alone; omitted fields, the " +
 				"stored filter form and scope_mode are preserved, semantic no-ops return changed=false without writing, " +
 				"and patches with types, empty rules, rules mixed with types/conditions, conditions on a rules " +
 				"subscription, or an unreadable stored filter are rejected. Instructions are persistent subscription " +
-				"rules, never event content. action=pause and action=resume require only subscription_id and " +
+				"rules, never event content. action=pause and action=resume require only subscription_id (title, " +
+				"instructions and expected_revision are rejected) and " +
 				"idempotently set enabled for that subscription; they do not cancel queued deliveries, pause the shared " +
 				"source or affect other subscriptions, instructions or revision. Filters use the shared validation and " +
 				"matcher; GitHub webhook subscriptions also enforce wildcard syntax.",
@@ -98,6 +103,13 @@ func (s *Server) mcpSubscriptionTools() []mcpTool {
 				"source_id":   mcpResourceIDProperty("Source id; required for create and rejected for other actions."),
 				"subscription_id": mcpResourceIDProperty("Subscription id; required for update, pause and resume, " +
 					"rejected for create."),
+				"title": map[string]any{
+					"type":        "string",
+					"minLength":   1,
+					"maxLength":   120,
+					"pattern":     `^[^\x00-\x1f\x7f]*$`,
+					"description": "Subscription title. Required for action create; optional for action update (send alone or with filter/instructions; omitted keeps the stored title); rejected for pause and resume. Trimmed on write; 1-120 Unicode code points; control characters and NUL are rejected.",
+				},
 				"filter": mcpSubscriptionFilterSchema("Filter for create (default {} matches all events) or the explicit " +
 					"update patch (rules, conditions and/or exclude_actors, or exclude_actors alone)."),
 				"instructions": map[string]any{
@@ -373,6 +385,7 @@ type mcpSubscriptionManageArgs struct {
 	SourceID         *string         `json:"source_id"`
 	SubscriptionID   *string         `json:"subscription_id"`
 	Filter           json.RawMessage `json:"filter"`
+	Title            json.RawMessage `json:"title"`
 	Instructions     json.RawMessage `json:"instructions"`
 	ExpectedRevision json.RawMessage `json:"expected_revision"`
 }
@@ -424,6 +437,10 @@ func (s *Server) mcpCallManageSubscription(ctx context.Context, raw json.RawMess
 	if err := mcpResourceDecode(raw, &args); err != nil {
 		return nil, err
 	}
+	title, err := mcpSubscriptionParseOptionalString(args.Title, "title")
+	if err != nil {
+		return nil, err
+	}
 	instructions, err := mcpSubscriptionParseOptionalString(args.Instructions, "instructions")
 	if err != nil {
 		return nil, err
@@ -437,20 +454,27 @@ func (s *Server) mcpCallManageSubscription(ctx context.Context, raw json.RawMess
 		if expectedRevision != nil {
 			return nil, mcpError("invalid_request", "expected_revision is not allowed with action create")
 		}
-		return s.mcpManageSubscriptionCreate(ctx, args.ConsumerID, args.SourceID, args.SubscriptionID, args.Filter, instructions)
+		if title == nil {
+			return nil, mcpError("invalid_request", "title is required for action create")
+		}
+		normalizedTitle, err := store.NormalizeTitle(*title)
+		if err != nil {
+			return nil, mcpSubscriptionStoreError(err)
+		}
+		return s.mcpManageSubscriptionCreate(ctx, args.ConsumerID, args.SourceID, args.SubscriptionID, args.Filter, normalizedTitle, instructions)
 	case "update":
 		if (instructions == nil) != (expectedRevision == nil) {
 			return nil, mcpError("invalid_request", "instructions and expected_revision must be provided together for action update")
 		}
-		return s.mcpManageSubscriptionUpdate(ctx, args.SubscriptionID, args.ConsumerID, args.SourceID, args.Filter, instructions, expectedRevision)
+		return s.mcpManageSubscriptionUpdate(ctx, args.SubscriptionID, args.ConsumerID, args.SourceID, args.Filter, title, instructions, expectedRevision)
 	case "pause":
-		if instructions != nil || expectedRevision != nil {
-			return nil, mcpError("invalid_request", "instructions and expected_revision are not allowed with action pause")
+		if title != nil || instructions != nil || expectedRevision != nil {
+			return nil, mcpError("invalid_request", "title, instructions and expected_revision are not allowed with action pause")
 		}
 		return s.mcpManageSubscriptionSetEnabled(ctx, args, false)
 	case "resume":
-		if instructions != nil || expectedRevision != nil {
-			return nil, mcpError("invalid_request", "instructions and expected_revision are not allowed with action resume")
+		if title != nil || instructions != nil || expectedRevision != nil {
+			return nil, mcpError("invalid_request", "title, instructions and expected_revision are not allowed with action resume")
 		}
 		return s.mcpManageSubscriptionSetEnabled(ctx, args, true)
 	default:
@@ -458,7 +482,7 @@ func (s *Server) mcpCallManageSubscription(ctx context.Context, raw json.RawMess
 	}
 }
 
-func (s *Server) mcpManageSubscriptionCreate(ctx context.Context, consumerRaw, sourceRaw, subscriptionRaw *string, rawFilter json.RawMessage, instructions *string) (any, error) {
+func (s *Server) mcpManageSubscriptionCreate(ctx context.Context, consumerRaw, sourceRaw, subscriptionRaw *string, rawFilter json.RawMessage, title string, instructions *string) (any, error) {
 	if subscriptionRaw != nil {
 		return nil, mcpError("invalid_request", "subscription_id is not allowed with action create")
 	}
@@ -523,29 +547,37 @@ func (s *Server) mcpManageSubscriptionCreate(ctx context.Context, consumerRaw, s
 	if instructions != nil {
 		instructionsText = *instructions
 	}
-	row, err := s.store.CreateSubscriptionWithInstructions(ctx, consumerID, sourceID, true, rawFilter, instructionsText, "mcp")
+	row, err := s.store.CreateSubscriptionWithTitle(ctx, consumerID, sourceID, title, true, rawFilter, instructionsText, "mcp")
 	if err != nil {
 		return nil, mcpSubscriptionStoreError(err)
 	}
 	return mcpSubscriptionManageResult{Subscription: subscriptionAPI(row), Changed: true}, nil
 }
 
-func (s *Server) mcpManageSubscriptionUpdate(ctx context.Context, subscriptionRaw, consumerRaw, sourceRaw *string, rawFilter json.RawMessage, instructions *string, expectedRevision *int64) (any, error) {
+func (s *Server) mcpManageSubscriptionUpdate(ctx context.Context, subscriptionRaw, consumerRaw, sourceRaw *string, rawFilter json.RawMessage, title, instructions *string, expectedRevision *int64) (any, error) {
 	if consumerRaw != nil || sourceRaw != nil {
 		return nil, mcpError("invalid_request", "consumer_id and source_id are not allowed with action update")
 	}
 	if subscriptionRaw == nil || strings.TrimSpace(*subscriptionRaw) == "" {
 		return nil, mcpError("invalid_request", "subscription_id is required for action update")
 	}
+	hasTitle := title != nil
 	hasFilter := len(bytes.TrimSpace(rawFilter)) > 0
-	if !hasFilter && instructions == nil {
-		return nil, mcpError("invalid_request", "filter or instructions with expected_revision is required for action update")
+	if !hasTitle && !hasFilter && instructions == nil {
+		return nil, mcpError("invalid_request", "title, filter or instructions with expected_revision is required for action update")
 	}
 	if instructions != nil && expectedRevision == nil {
 		return nil, mcpError("invalid_request", "instructions and expected_revision must be provided together for action update")
 	}
 	if expectedRevision != nil && instructions == nil {
 		return nil, mcpError("invalid_request", "instructions and expected_revision must be provided together for action update")
+	}
+	if title != nil {
+		normalizedTitle, err := store.NormalizeTitle(*title)
+		if err != nil {
+			return nil, mcpSubscriptionStoreError(err)
+		}
+		title = &normalizedTitle
 	}
 	if instructions != nil {
 		if err := store.ValidateInstructions(*instructions); err != nil {
@@ -579,6 +611,15 @@ func (s *Server) mcpManageSubscriptionUpdate(ctx context.Context, subscriptionRa
 			}
 			didChange = instructionsChanged
 		}
+		if title != nil {
+			titleChanged, err := store.ApplyTitle(&next, *title)
+			if err != nil {
+				return locked, false, err
+			}
+			if titleChanged {
+				didChange = true
+			}
+		}
 		if hasFilter {
 			merged, filterChanged, err := mergeSubscriptionFilterPatch(locked.Filter, patch)
 			if err != nil {
@@ -610,9 +651,9 @@ func (s *Server) mcpManageSubscriptionSetEnabled(ctx context.Context, args mcpSu
 	if enabled {
 		action = "resume"
 	}
-	if args.ConsumerID != nil || args.SourceID != nil || len(bytes.TrimSpace(args.Filter)) > 0 ||
+	if args.ConsumerID != nil || args.SourceID != nil || len(bytes.TrimSpace(args.Title)) > 0 || len(bytes.TrimSpace(args.Filter)) > 0 ||
 		len(bytes.TrimSpace(args.Instructions)) > 0 || len(bytes.TrimSpace(args.ExpectedRevision)) > 0 {
-		return nil, mcpError("invalid_request", "consumer_id, source_id, filter, instructions and expected_revision are not allowed with action "+action)
+		return nil, mcpError("invalid_request", "consumer_id, source_id, title, filter, instructions and expected_revision are not allowed with action "+action)
 	}
 	if args.SubscriptionID == nil || strings.TrimSpace(*args.SubscriptionID) == "" {
 		return nil, mcpError("invalid_request", "subscription_id is required for action "+action)

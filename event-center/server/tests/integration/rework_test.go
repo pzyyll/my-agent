@@ -88,7 +88,7 @@ func TestReworkIdempotencyIsolationAndSecretSafety(t *testing.T) {
 	srcSecret := src["webhook_secret"].(string)
 	path := strings.TrimPrefix(src["webhook"].(map[string]any)["url"].(string), "https://events.test")
 	consumerA, keyA := createConsumer(t, "rework-claim-consumer")
-	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerA, "source_id": srcID}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerA, "source_id": srcID, "title": "Rework claim subscription"}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("sub: %d %s", resp.StatusCode, data)
 	}
@@ -133,7 +133,7 @@ func TestReworkAckNackValidLeaseAtomic(t *testing.T) {
 	srcSecret := src["webhook_secret"].(string)
 	path := strings.TrimPrefix(src["webhook"].(map[string]any)["url"].(string), "https://events.test")
 	consumerID, key := createConsumer(t, "rework-lease-consumer")
-	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerID, "source_id": srcID}, nil)
+	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerID, "source_id": srcID, "title": "Rework lease subscription"}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("sub: %d %s", resp.StatusCode, data)
 	}

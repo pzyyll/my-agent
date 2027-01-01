@@ -316,6 +316,7 @@ export function SourceDetailPage() {
                   subsQuery.data.items.map((sub) => (
                     <div key={sub.id} className="flex flex-wrap items-center justify-between gap-3 p-3 ec-card-soft text-xs">
                       <div>
+                        <div className="font-bold" data-testid="subscription-list-title">{sub.title}</div>
                         <div className="font-mono-code font-bold">consumer: {sub.consumer_id}</div>
                         <div className="mt-1">
                           <SubscriptionFilterSummary filter={sub.filter} scopeMode={sub.scope_mode} />

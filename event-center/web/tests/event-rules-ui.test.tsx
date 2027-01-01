@@ -90,6 +90,7 @@ function rulesSubscription(overrides: Record<string, unknown> = {}) {
     id: "sub-rules",
     consumer_id: "con-1",
     source_id: "src-gh",
+    title: "Rules alerts",
     enabled: true,
     scope_mode: "current" as const,
     filter: { rules: storedRules, exclude_actors: ["blocked"] },

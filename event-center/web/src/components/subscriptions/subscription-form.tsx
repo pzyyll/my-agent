@@ -32,6 +32,7 @@ import {
   readSubscriptionInstructions,
   validateInstructionsDraft,
 } from "../../lib/subscription-instructions.ts";
+import { normalizeSubscriptionTitleDraft } from "../../lib/subscription-title.ts";
 import { ProblemAlert, Select } from "../ui/primitives.tsx";
 import { ConditionEditor } from "./condition-editor.tsx";
 import { GenericRulesEditor } from "./generic-rules-editor.tsx";
@@ -84,6 +85,7 @@ export type SaveSubscriptionPayload =
       body: {
         consumer_id: string;
         source_id: string;
+        title: string;
         enabled: boolean;
         filter: SubscriptionFilterBody;
         instructions?: string;
@@ -93,6 +95,7 @@ export type SaveSubscriptionPayload =
       kind: "patch";
       id: string;
       body: {
+        title?: string;
         filter?: SubscriptionFilterBody;
         upgrade_scope?: true;
         instructions?: string;
@@ -195,6 +198,9 @@ export function SubscriptionForm({
   const initialInstructions = readSubscriptionInstructions(subscription);
   const [serverInstructions, setServerInstructions] = useState(initialInstructions);
   const [instructionsDraft, setInstructionsDraft] = useState(initialInstructions.instructions);
+  const initialTitle = typeof subscription?.title === "string" ? subscription.title : "";
+  const [titleDraft, setTitleDraft] = useState(initialTitle);
+  const [serverTitle, setServerTitle] = useState(initialTitle);
   const [conflictNotice, setConflictNotice] = useState<
     | { kind: "refreshing" }
     | { kind: "refreshed"; revision: number }
@@ -363,6 +369,7 @@ export function SubscriptionForm({
       const fresh = await onRefreshSubscription(id);
       const freshInstructions = readSubscriptionInstructions(fresh);
       setServerInstructions(freshInstructions);
+      if (typeof fresh?.title === "string") setServerTitle(fresh.title);
       setConflictNotice({ kind: "refreshed", revision: freshInstructions.instructions_revision });
     } catch (refreshError) {
       const detail = refreshError instanceof Error ? refreshError.message : "未知错误";
@@ -374,6 +381,14 @@ export function SubscriptionForm({
     e.preventDefault();
     setFormError(null);
     setConflictNotice(null);
+    const normalizedTitle = normalizeSubscriptionTitleDraft(titleDraft);
+    if (!normalizedTitle.ok) {
+      setFormError(new Error(normalizedTitle.error));
+      return;
+    }
+    const title = normalizedTitle.title;
+    const titleChanged = editing ? title !== serverTitle : true;
+    const titleWrite: { title?: string } = titleChanged ? { title } : {};
     const instructionsChanged = editing
       ? instructionsDraft !== serverInstructions.instructions
       : instructionsDraft !== "";
@@ -405,13 +420,14 @@ export function SubscriptionForm({
     try {
       if (isGitHubWebhook) {
         if (editing) {
-          const sendFilter = !instructionsChanged || filterDirty;
+          const sendFilter = filterDirty || (!titleChanged && !instructionsChanged);
           let body: {
+            title?: string;
             filter?: SubscriptionFilterBody;
             upgrade_scope?: true;
             instructions?: string;
             expected_revision?: number;
-          } = { ...instructionWrite };
+          } = { ...titleWrite, ...instructionWrite };
           if (sendFilter) {
             const built = buildGitHubPatchBody({
               draft: githubDraft,
@@ -424,7 +440,7 @@ export function SubscriptionForm({
               setFormError(new Error(built.error));
               return;
             }
-            body = { ...built.body, ...instructionWrite };
+            body = { ...titleWrite, ...built.body, ...instructionWrite };
           }
           await saveWithConflictHandling({ kind: "patch", id: subscription.id, body });
         } else {
@@ -442,6 +458,7 @@ export function SubscriptionForm({
             body: {
               consumer_id: activeConsumerId,
               source_id: activeSourceId,
+              title,
               enabled: true,
               filter: built.filter,
               ...(instructionsChanged ? { instructions: instructionsDraft } : {}),
@@ -452,10 +469,13 @@ export function SubscriptionForm({
       }
 
       if (editing) {
-        const sendFilter = !instructionsChanged || filterDirty;
-        let body: { filter?: SubscriptionFilterBody; instructions?: string; expected_revision?: number } = {
-          ...instructionWrite,
-        };
+        const sendFilter = filterDirty || (!titleChanged && !instructionsChanged);
+        let body: {
+          title?: string;
+          filter?: SubscriptionFilterBody;
+          instructions?: string;
+          expected_revision?: number;
+        } = { ...titleWrite, ...instructionWrite };
         if (sendFilter) {
           const built = buildSubscriptionFilterFromForm({
             types: splitCSV(genericTypesRaw),
@@ -467,7 +487,7 @@ export function SubscriptionForm({
             setFormError(new Error(built.error));
             return;
           }
-          body = { filter: built.filter, ...instructionWrite };
+          body = { ...titleWrite, filter: built.filter, ...instructionWrite };
         }
         await saveWithConflictHandling({ kind: "patch", id: subscription.id, body });
         return;
@@ -492,6 +512,7 @@ export function SubscriptionForm({
         body: {
           consumer_id: activeConsumerId,
           source_id: activeSourceId,
+          title,
           enabled: true,
           filter: built.filter,
           ...(instructionsChanged ? { instructions: instructionsDraft } : {}),
@@ -507,6 +528,28 @@ export function SubscriptionForm({
   return (
     <form className="flex flex-col flex-1 min-h-0" onSubmit={(e) => void handleSubmit(e)}>
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+        <div>
+          <label className="text-xs font-bold block mb-1" htmlFor="sub-title">
+            标题
+          </label>
+          <input
+            id="sub-title"
+            data-testid="subscription-title"
+            className="ec-input"
+            type="text"
+            value={titleDraft}
+            required
+            autoComplete="off"
+            aria-describedby="sub-title-help"
+            onChange={(e) => {
+              setTitleDraft(e.target.value);
+              setFormError(null);
+            }}
+          />
+          <p id="sub-title-help" className="text-[11px] text-[var(--color-muted)] mt-1 mb-0">
+            列表显示的短标题，1-120 个字符，单行纯文本；保存时自动去除首尾空白。
+          </p>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="text-xs font-bold block mb-1" htmlFor="sub-con">

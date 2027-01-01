@@ -478,6 +478,7 @@ describe("GitHub subscription editor UI", () => {
           id: "sub-1",
           consumer_id: "con-1",
           source_id: "src-gh",
+          title: "Legacy GitHub alerts",
           enabled: true,
           scope_mode: "legacy_v1",
           filter: {
@@ -550,6 +551,7 @@ describe("edit source resolution safeguards", () => {
     id: "sub-gh",
     consumer_id: "con-1",
     source_id: "src-gh-not-in-list",
+    title: "GitHub alerts",
     enabled: true,
     scope_mode: "current" as const,
     filter: {
@@ -986,6 +988,7 @@ describe("subscription condition editor form", () => {
     id: "sub-cond",
     consumer_id: "con-1",
     source_id: "src-gh",
+    title: "Condition alerts",
     enabled: true,
     scope_mode: "current" as const,
     filter: {

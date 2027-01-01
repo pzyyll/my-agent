@@ -208,6 +208,7 @@ type Subscription struct {
 	InstructionsRevision  int64
 	InstructionsUpdatedAt time.Time
 	InstructionsUpdatedBy string
+	Title                 string
 }
 
 type SubscriptionInstructionRevision struct {

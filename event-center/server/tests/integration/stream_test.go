@@ -129,7 +129,7 @@ func seedStreamDelivery(t *testing.T, consumerID uuid.UUID, status string, attem
 		t.Fatalf("insert source: %v", err)
 	}
 	_, err = testApp.Pool().Exec(t.Context(),
-		`INSERT INTO subscriptions(id, consumer_id, source_id, enabled, filter) VALUES($1, $2, $3, true, '{}'::jsonb)`,
+		`INSERT INTO subscriptions(id, consumer_id, source_id, title, enabled, filter) VALUES($1, $2, $3, 'Stream subscription', true, '{}'::jsonb)`,
 		subID, consumerID, sourceID,
 	)
 	if err != nil {
@@ -374,7 +374,7 @@ func TestStreamCommit(t *testing.T) {
 	hookURL := src["webhook"].(map[string]any)["url"].(string)
 	hookPath := strings.TrimPrefix(hookURL, "https://events.test")
 	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": c1IDStr, "source_id": srcID,
+		"consumer_id": c1IDStr, "source_id": srcID, "title": "Stream subscription",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create sub: %d %s", resp.StatusCode, data)
@@ -422,7 +422,7 @@ func TestStreamCommit(t *testing.T) {
 	}
 	subID := uuid.New()
 	evID := uuid.New()
-	_, _ = testApp.Pool().Exec(t.Context(), `INSERT INTO subscriptions(id, consumer_id, source_id, enabled, filter) VALUES($1,$2,$3,true,'{}'::jsonb)`, subID, c1ID, uuid.MustParse(srcID))
+	_, _ = testApp.Pool().Exec(t.Context(), `INSERT INTO subscriptions(id, consumer_id, source_id, title, enabled, filter) VALUES($1,$2,$3,'Stream subscription',true,'{}'::jsonb)`, subID, c1ID, uuid.MustParse(srcID))
 	_, _ = testApp.Pool().Exec(t.Context(), `INSERT INTO events(id, source_id, external_id, type, subject, payload, source_uri, occurred_at) VALUES($1,$2,$3,'custom.rb','','{}'::jsonb,'urn:rb',now())`, evID, uuid.MustParse(srcID), "rb-"+suffix)
 	if _, err := tx.Exec(t.Context(),
 		`INSERT INTO deliveries(id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at) VALUES($1,$2,$3,$4,'pending',0,3,now())`,

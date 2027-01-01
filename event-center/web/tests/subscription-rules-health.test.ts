@@ -43,6 +43,7 @@ const createPayload = {
   body: {
     consumer_id: "con-1",
     source_id: "src-1",
+    title: "Rules alerts",
     enabled: true,
     filter: singleTypeFilter,
   },

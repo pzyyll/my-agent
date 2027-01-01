@@ -998,7 +998,7 @@ paths:
     patch:
       operationId: patchSubscription
       tags: [subscriptions]
-      description: Updates enabled state, filter, scope compatibility or persisted instructions. instructions and expected_revision must be submitted together; a stale expected_revision returns 409 with problem type about:blank#instructions_conflict. Other updates leave instructions and instructions_revision unchanged.
+      description: Updates title, enabled state, filter, scope compatibility or persisted instructions. title is trimmed and must be non-empty when provided. instructions and expected_revision must be submitted together; a stale expected_revision returns 409 with problem type about:blank#instructions_conflict. Other updates leave instructions and instructions_revision unchanged.
       requestBody:
         required: true
         content:
@@ -2220,9 +2220,15 @@ components:
               - type: integer
                 minimum: -9007199254740991
                 maximum: 9007199254740991
+    SubscriptionTitle:
+      type: string
+      minLength: 1
+      maxLength: 120
+      pattern: '^[^\x00-\x1f\x7f]*$'
+      description: Short single-line subscription title, trimmed, 1-120 Unicode code points, without control characters.
     Subscription:
       type: object
-      required: [id, consumer_id, source_id, enabled, filter, scope_mode, created_at, updated_at]
+      required: [id, consumer_id, source_id, title, enabled, filter, scope_mode, created_at, updated_at]
       properties:
         id:
           type: string
@@ -2233,6 +2239,8 @@ components:
         source_id:
           type: string
           format: uuid
+        title:
+          $ref: "#/components/schemas/SubscriptionTitle"
         enabled:
           type: boolean
         filter:
@@ -2270,7 +2278,7 @@ components:
       description: Persisted subscription instructions as plain text. Markdown is allowed. At most 16000 Unicode code points; NUL is rejected. The body is never written to logs, errors or traces and must not contain credentials.
     CreateSubscriptionRequest:
       type: object
-      required: [consumer_id, source_id]
+      required: [consumer_id, source_id, title]
       properties:
         consumer_id:
           type: string
@@ -2278,6 +2286,8 @@ components:
         source_id:
           type: string
           format: uuid
+        title:
+          $ref: "#/components/schemas/SubscriptionTitle"
         enabled:
           type: boolean
         filter:
@@ -2287,6 +2297,8 @@ components:
     PatchSubscriptionRequest:
       type: object
       properties:
+        title:
+          $ref: "#/components/schemas/SubscriptionTitle"
         enabled:
           type: boolean
         filter:

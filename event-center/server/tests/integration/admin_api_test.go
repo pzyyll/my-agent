@@ -91,7 +91,7 @@ func TestAdminManagementAPIs(t *testing.T) {
 	token := src["webhook_secret"].(string)
 	path := strings.TrimPrefix(src["webhook"].(map[string]any)["url"].(string), "https://events.test")
 	conID, _ := createConsumer(t, "admin-filter-con")
-	_, _ = call(t, http.MethodPost, "/api/v1/subscriptions", "", map[string]any{"consumer_id": conID, "source_id": srcID}, webHeaders(cookies, nil))
+	_, _ = call(t, http.MethodPost, "/api/v1/subscriptions", "", map[string]any{"consumer_id": conID, "source_id": srcID, "title": "Admin filter subscription"}, webHeaders(cookies, nil))
 	resp, data = call(t, http.MethodPost, path, "", []byte(`{"id":"f1","type":"test.event"}`), map[string]string{"Authorization": "Bearer " + token})
 	ev1 := decode(t, data)["event_id"].(string)
 	resp, data = call(t, http.MethodPost, path, "", []byte(`{"id":"f2","type":"test.event"}`), map[string]string{"Authorization": "Bearer " + token})

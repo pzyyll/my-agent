@@ -12,8 +12,8 @@ import (
 // request bodies use optional pointers, so without this guard a null value would look identical to an omitted field
 // when the global OpenAPI validator is disabled (or before the handler runs).
 var subscriptionGuardFieldsByRoute = map[string][]string{
-	"POST /api/v1/subscriptions":               {"consumer_id", "source_id", "enabled", "filter", "instructions"},
-	"PATCH /api/v1/subscriptions/:id":          {"enabled", "filter", "upgrade_scope", "instructions", "expected_revision"},
+	"POST /api/v1/subscriptions":               {"consumer_id", "source_id", "title", "enabled", "filter", "instructions"},
+	"PATCH /api/v1/subscriptions/:id":          {"title", "enabled", "filter", "upgrade_scope", "instructions", "expected_revision"},
 	"PATCH /api/v1/receiver/subscriptions/:id": {"enabled", "instructions", "expected_revision"},
 }
 

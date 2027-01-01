@@ -60,6 +60,7 @@ import {
 import { EventCenterError, MissingConsumerIdError, SubscriptionRulesUnsupportedError, type EventCenterProblem } from "./errors.ts";
 import { assertValidInstructions, assertValidInstructionsPatch, hasOwn } from "./instructions.ts";
 import { openAvailabilityStream, type AvailabilityEvent, type StreamOptions } from "./stream.ts";
+import { normalizeSubscriptionTitle } from "./title.ts";
 
 export type * from "./generated/index.ts";
 export { EventCenterError, MissingConsumerIdError, SubscriptionRulesUnsupportedError, type EventCenterProblem };
@@ -288,12 +289,16 @@ export class EventCenterClient {
     if (input === null || typeof input !== "object" || Array.isArray(input)) {
       throw new TypeError("event-center: createSubscription requires an input object");
     }
-    if (hasOwn(input, "instructions")) assertValidInstructions(input.instructions, "createSubscription");
-    await this.requireSubscriptionRulesSupport("createSubscription", input);
+    const body: Record<string, unknown> = {
+      ...input,
+      title: normalizeSubscriptionTitle(input.title, "createSubscription"),
+    };
+    if (hasOwn(body, "instructions")) assertValidInstructions(body.instructions, "createSubscription");
+    await this.requireSubscriptionRulesSupport("createSubscription", body);
     return this.finish<Subscription>(
       createSubscriptionOperation({
         client: this.api,
-        body: input as CreateSubscriptionRequest,
+        body: body as CreateSubscriptionRequest,
       }),
     );
   }
@@ -306,13 +311,16 @@ export class EventCenterClient {
     if (input === null || typeof input !== "object" || Array.isArray(input)) {
       throw new TypeError("event-center: patchSubscription requires an input object");
     }
-    assertValidInstructionsPatch(input, "patchSubscription");
-    await this.requireSubscriptionRulesSupport("patchSubscription", input);
+    const body: Record<string, unknown> = hasOwn(input, "title")
+      ? { ...input, title: normalizeSubscriptionTitle(input.title, "patchSubscription") }
+      : input;
+    assertValidInstructionsPatch(body, "patchSubscription");
+    await this.requireSubscriptionRulesSupport("patchSubscription", body);
     return this.finish<Subscription>(
       patchSubscriptionOperation({
         client: this.api,
         path: { id },
-        body: input as PatchSubscriptionRequest,
+        body: body as PatchSubscriptionRequest,
       }),
     );
   }

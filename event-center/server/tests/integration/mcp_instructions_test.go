@@ -104,7 +104,7 @@ func TestMCPSubscriptionInstructionsCreate(t *testing.T) {
 	// REST create with instructions records the management source and is visible through MCP.
 	restText := "REST-created instructions"
 	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID, "instructions": restText,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "MCP instructions REST subscription", "instructions": restText,
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("REST create with instructions: HTTP %d: %s", resp.StatusCode, data)
@@ -325,10 +325,10 @@ func TestMCPSubscriptionInstructionsConflictAndValidation(t *testing.T) {
 		{"nul instructions", map[string]any{"action": "update", "subscription_id": subID, "instructions": "SECRET_NUL\u0000TEXT", "expected_revision": 1}},
 		{"valid instructions invalid filter", map[string]any{"action": "update", "subscription_id": subID, "instructions": "SECRET_ATOMIC_TEXT", "expected_revision": 1, "filter": map[string]any{}}},
 		{"valid instructions unknown filter", map[string]any{"action": "update", "subscription_id": subID, "instructions": "SECRET_ATOMIC_TEXT", "expected_revision": 1, "filter": map[string]any{"types": []any{"mcp.instr.keep"}}}},
-		{"create expected_revision", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "expected_revision": 0}},
-		{"create null instructions", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "instructions": nil}},
-		{"create nul instructions", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "instructions": "SECRET_CREATE_NUL\u0000"}},
-		{"create non-string instructions", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "instructions": 7}},
+		{"create expected_revision", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "title": "MCP test subscription", "expected_revision": 0}},
+		{"create null instructions", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "title": "MCP test subscription", "instructions": nil}},
+		{"create nul instructions", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "title": "MCP test subscription", "instructions": "SECRET_CREATE_NUL\u0000"}},
+		{"create non-string instructions", map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "title": "MCP test subscription", "instructions": 7}},
 		{"pause with instructions", map[string]any{"action": "pause", "subscription_id": subID, "instructions": "x", "expected_revision": 1}},
 		{"resume with revision", map[string]any{"action": "resume", "subscription_id": subID, "expected_revision": 1}},
 	}
@@ -504,7 +504,7 @@ func TestMCPSubscriptionInstructionsCreatePendingRepair(t *testing.T) {
 
 	// Filter mismatch takes priority over instructions mismatch.
 	args := map[string]any{
-		"action": "create", "consumer_id": consumerID, "source_id": sourceID,
+		"action": "create", "consumer_id": consumerID, "source_id": sourceID, "title": "MCP test subscription",
 		"filter": map[string]any{"types": []any{"github.pull_request.*"}}, "instructions": "rule B",
 	}
 	beforeFilter := mcpInstrSnapshot(t, subID)

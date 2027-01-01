@@ -141,7 +141,7 @@ func mcpSubCreateGitHubSource(t *testing.T, label, repo string) string {
 }
 
 func mcpSubCreateArgs(consumerID, sourceID string, filter any) map[string]any {
-	args := map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID}
+	args := map[string]any{"action": "create", "consumer_id": consumerID, "source_id": sourceID, "title": "MCP test subscription"}
 	if filter != nil {
 		args["filter"] = filter
 	}
@@ -259,7 +259,7 @@ func TestMCPSubscriptions(t *testing.T) {
 
 		// list_subscriptions filters by consumer_id and source_id and paginates without duplicates.
 		resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-			"consumer_id": consumerID, "source_id": sourceID, "filter": map[string]any{"types": []any{"mcp.sub.other"}},
+			"consumer_id": consumerID, "source_id": sourceID, "title": "MCP test subscription", "filter": map[string]any{"types": []any{"mcp.sub.other"}},
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("REST create second subscription: HTTP %d: %s", resp.StatusCode, data)
@@ -505,7 +505,7 @@ func TestMCPSubscriptions(t *testing.T) {
 			{"array filter", []any{}},
 		}
 		for _, tc := range invalidFilters {
-			args := map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": ruleSource}
+			args := map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": ruleSource, "title": "MCP test subscription"}
 			if tc.name != "null filter" {
 				args["filter"] = tc.filter
 			} else {
@@ -516,13 +516,13 @@ func TestMCPSubscriptions(t *testing.T) {
 		if n := mcpSubRESTCountPair(t, ruleConsumer, ruleSource); n != 1 {
 			t.Fatalf("invalid creates changed subscription count: %d", n)
 		}
-		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "source_id": ruleSource}, "invalid_request")
-		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer}, "invalid_request")
-		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": ruleSource, "subscription_id": rulesSubID}, "invalid_request")
-		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": ruleSource, "enabled": false}, "invalid_request")
-		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": "bad", "source_id": ruleSource}, "invalid_request")
-		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": uuid.NewString(), "source_id": ruleSource}, "not_found")
-		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": uuid.NewString()}, "not_found")
+		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "source_id": ruleSource, "title": "MCP test subscription"}, "invalid_request")
+		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer, "title": "MCP test subscription"}, "invalid_request")
+		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": ruleSource, "subscription_id": rulesSubID, "title": "MCP test subscription"}, "invalid_request")
+		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": ruleSource, "enabled": false, "title": "MCP test subscription"}, "invalid_request")
+		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": "bad", "source_id": ruleSource, "title": "MCP test subscription"}, "invalid_request")
+		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": uuid.NewString(), "source_id": ruleSource, "title": "MCP test subscription"}, "not_found")
+		mcpSubExpectError(t, adminToken, "manage_subscription", map[string]any{"action": "create", "consumer_id": ruleConsumer, "source_id": uuid.NewString(), "title": "MCP test subscription"}, "not_found")
 	})
 
 	t.Run("update merge preserve and reject", func(t *testing.T) {

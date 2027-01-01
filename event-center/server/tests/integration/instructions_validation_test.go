@@ -116,7 +116,7 @@ func TestInstructionsValidationDisabledStrictness(t *testing.T) {
 	// Management create without the OpenAPI validator still stores valid instructions and rejects explicit null and
 	// invalid bodies without echoing content.
 	createResp, createData := ghCall(t, srv.URL, http.MethodPost, "/api/v1/subscriptions", admin, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID, "instructions": "first instructions",
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": "first instructions",
 		"filter": map[string]any{"types": []string{"deploy.finished"}},
 	}, nil)
 	if createResp.StatusCode != http.StatusCreated {
@@ -130,10 +130,10 @@ func TestInstructionsValidationDisabledStrictness(t *testing.T) {
 		name string
 		body any
 	}{
-		{"create null instructions", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "instructions": nil}},
-		{"create NUL instructions", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "instructions": "secret-create\x00"}},
-		{"create over-limit instructions", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "instructions": "secret-create" + strings.Repeat("a", 16001)}},
-		{"create wrong type", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "instructions": 12345}},
+		{"create null instructions", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": nil}},
+		{"create NUL instructions", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": "secret-create\x00"}},
+		{"create over-limit instructions", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": "secret-create" + strings.Repeat("a", 16001)}},
+		{"create wrong type", map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": 12345}},
 	} {
 		resp, data := ghCall(t, srv.URL, http.MethodPost, "/api/v1/subscriptions", admin, tc.body, nil)
 		if resp.StatusCode != http.StatusBadRequest {
@@ -332,7 +332,7 @@ func TestInstructionsSmallBodyLimitAndUnknownLength(t *testing.T) {
 	_, receiverToken := siBindTemp(t, srv.URL, admin, consumerID)
 
 	createResp, createData := ghCall(t, srv.URL, http.MethodPost, "/api/v1/subscriptions", admin, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID, "instructions": "ok",
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": "ok",
 	}, nil)
 	if createResp.StatusCode != http.StatusCreated {
 		t.Fatalf("small-limit create subscription: %d %s", createResp.StatusCode, createData)
@@ -488,7 +488,7 @@ func TestInstructionsLargeBodyRouteBoundaryAndRedaction(t *testing.T) {
 		t.Fatalf("emoji fixture bytes = %d, want 64000", len(maxEmoji))
 	}
 	createResp, createData := ghCall(t, srv.URL, http.MethodPost, "/api/v1/subscriptions", admin, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID, "instructions": maxEmoji,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": maxEmoji,
 	}, nil)
 	if createResp.StatusCode != http.StatusCreated {
 		t.Fatalf("large-limit create with 16000 emoji: %d %.300s", createResp.StatusCode, createData)
@@ -498,7 +498,7 @@ func TestInstructionsLargeBodyRouteBoundaryAndRedaction(t *testing.T) {
 
 	overEmoji := strings.Repeat("😀", 16001)
 	overResp, overData := ghCall(t, srv.URL, http.MethodPost, "/api/v1/subscriptions", admin, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID, "instructions": overEmoji,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation subscription", "instructions": overEmoji,
 	}, nil)
 	if overResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("large-limit create with 16001 emoji: status %d, want 400: %.300s", overResp.StatusCode, overData)
@@ -510,7 +510,7 @@ func TestInstructionsLargeBodyRouteBoundaryAndRedaction(t *testing.T) {
 
 	// Patch boundary on a fresh subscription: 16000 accepted, over-limit marker rejected without echo or write.
 	plainResp, plainData := ghCall(t, srv.URL, http.MethodPost, "/api/v1/subscriptions", admin, map[string]any{
-		"consumer_id": consumerID, "source_id": sourceID,
+		"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions validation plain",
 	}, nil)
 	if plainResp.StatusCode != http.StatusCreated {
 		t.Fatalf("large-limit create plain: %d %s", plainResp.StatusCode, plainData)
@@ -570,8 +570,8 @@ func TestInstructionsErrorsNeverEchoBody(t *testing.T) {
 		body   any
 		status int
 	}{
-		{"create NUL", http.MethodPost, "/api/v1/subscriptions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "instructions": "mgmt-create-secret\x00"}, http.StatusBadRequest},
-		{"create over limit", http.MethodPost, "/api/v1/subscriptions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "instructions": "mgmt-create-secret" + strings.Repeat("a", 16000)}, http.StatusBadRequest},
+		{"create NUL", http.MethodPost, "/api/v1/subscriptions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "title": "Instructions validation subscription", "instructions": "mgmt-create-secret\x00"}, http.StatusBadRequest},
+		{"create over limit", http.MethodPost, "/api/v1/subscriptions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "title": "Instructions validation subscription", "instructions": "mgmt-create-secret" + strings.Repeat("a", 16000)}, http.StatusBadRequest},
 		{"patch NUL", http.MethodPatch, "/api/v1/subscriptions/" + id, map[string]any{"instructions": "mgmt-patch-secret\x00", "expected_revision": 1}, http.StatusBadRequest},
 		{"patch over limit", http.MethodPatch, "/api/v1/subscriptions/" + id, map[string]any{"instructions": "mgmt-patch-secret" + strings.Repeat("a", 16000), "expected_revision": 1}, http.StatusBadRequest},
 		{"patch stale", http.MethodPatch, "/api/v1/subscriptions/" + id, map[string]any{"instructions": "mgmt-stale-secret", "expected_revision": 0}, http.StatusConflict},

@@ -112,7 +112,7 @@ func rxBind(t *testing.T, consumerID string) (connID, token string) {
 
 func rxCreateSub(t *testing.T, consumerID, sourceID string, filter map[string]any) string {
 	t.Helper()
-	body := map[string]any{"consumer_id": consumerID, "source_id": sourceID}
+	body := map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Receiver test subscription"}
 	if filter != nil {
 		body["filter"] = filter
 	}

@@ -69,7 +69,7 @@ describe("Event Center rework", () => {
         if (req.method === "POST" && url.pathname === "/repos/acme/repo/hooks") return Response.json({ id: 4242 }, { status: 201 });
         if (req.method === "GET" && url.pathname === "/api/v1/subscriptions") return Response.json({ items: [] }, { status: 200 });
         if (req.method === "POST" && url.pathname === "/api/v1/subscriptions") {
-          return Response.json({ id: "sub-9", consumer_id: body.consumer_id, source_id: body.source_id, enabled: true }, { status: 201 });
+          return Response.json({ id: "sub-9", consumer_id: body.consumer_id, source_id: body.source_id, title: body.title, enabled: true }, { status: 201 });
         }
         return new Response("not found", { status: 404 });
       },
@@ -91,7 +91,7 @@ describe("Event Center rework", () => {
       const patch = seen.find((r) => r.method === "PATCH" && r.path === "/api/v1/sources/src-9")!;
       expect(patch.body.metadata.github_hook_id).toBe(4242);
       const sub = seen.find((r) => r.method === "POST" && r.path === "/api/v1/subscriptions")!;
-      expect(sub.body).toMatchObject({ consumer_id: "cons-9", source_id: "src-9" });
+      expect(sub.body).toMatchObject({ consumer_id: "cons-9", source_id: "src-9", title: "GitHub acme/repo" });
       expect(sub.body.filter.types).toEqual(["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"]);
       expect(tools.pendingRepairs()).toHaveLength(0);
     } finally {
@@ -120,7 +120,7 @@ describe("Event Center rework", () => {
       if (method === "GET" && u.pathname === "/api/v1/subscriptions") {
         const consumer = u.searchParams.get("consumer_id"); const sourceId = u.searchParams.get("source_id");
         const matches = subscriptions.filter((s) => (!consumer || s.consumer_id === consumer) && (!sourceId || s.source_id === sourceId));
-        if (!u.searchParams.get("cursor")) return Response.json({ items: [{ id: "sub-unrelated", consumer_id: "other", source_id: "other" }], next_cursor: "sub-page-2" });
+        if (!u.searchParams.get("cursor")) return Response.json({ items: [{ id: "sub-unrelated", consumer_id: "other", source_id: "other", title: "Unrelated" }], next_cursor: "sub-page-2" });
         return Response.json({ items: matches });
       }
       if (method === "POST" && u.pathname === "/api/v1/subscriptions") {
@@ -208,7 +208,7 @@ describe("Event Center rework", () => {
         return Response.json({ items: sources });
       }
       if (method === "GET" && u.pathname === "/api/v1/subscriptions") {
-        if (!u.searchParams.get("cursor")) return Response.json({ items: [{ id: "sub-other", consumer_id: "x", source_id: "y" }], next_cursor: "sub-rel-2" });
+        if (!u.searchParams.get("cursor")) return Response.json({ items: [{ id: "sub-other", consumer_id: "x", source_id: "y", title: "Other" }], next_cursor: "sub-rel-2" });
         return Response.json({ items: subscriptions });
       }
       if (method === "POST" && u.pathname === "/api/v1/subscriptions") {
@@ -295,7 +295,7 @@ describe("Event Center rework", () => {
       async createSource() { createCalls++; if (reuseSource) throw new (await import("../src/client.ts")).EventCenterError(409, { title: "Conflict" }); return { source: { id: "src-x", metadata: {} }, webhook: { url: "https://events.test/hooks/wh_x" }, webhook_secret: "s" }; },
       async listSources() { listCalls++; return { items: [{ source: { id: "src-x", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: {} }, webhook: { url: "https://events.test/hooks/wh_x" } }] }; },
       async listSubscriptions() { subListCalls++; return { items: [] }; },
-      async createSubscription() { subListCalls++; return { id: "sub-x" }; },
+      async createSubscription() { subListCalls++; return { id: "sub-x", title: "Alerts" }; },
       async rotateWebhookSecret() { rotateCalls++; return { secret: "rotated", url: "https://events.test/hooks/wh_x" }; },
       async patchSource() { throw new Error("must not patch"); },
     };
@@ -318,7 +318,7 @@ describe("Event Center rework", () => {
     const source = { id: "src-sub", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: {} };
     const webhook = { source_id: "src-sub", url: "https://events.test/hooks/wh_sub" };
     let createSubCalls = 0, patchSubCalls = 0, patchSourceCalls = 0;
-    let subscription: any = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", enabled: false, filter: { types: ["github.issue.opened", "github.pull_request.opened", "github.pull_request.ready_for_review", "github.pull_request.review_requested"] } };
+    let subscription: any = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", title: "Existing alerts", enabled: false, filter: { types: ["github.issue.opened", "github.pull_request.opened", "github.pull_request.ready_for_review", "github.pull_request.review_requested"] } };
     const client: any = {
       async createSource(body: any) { if (body.kind === "watcher") return { source: { ...source, id: "src-sub", kind: "watcher" } }; return { source, webhook }; },
       async listSubscriptions() { return { items: [subscription] }; },
@@ -339,7 +339,7 @@ describe("Event Center rework", () => {
     expect(createSubCalls).toBe(0);
     expect(patchSubCalls).toBe(0);
 
-    subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", enabled: true, filter: { types: ["github.issue.opened"] } };
+    subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", title: "Existing alerts", enabled: true, filter: { types: ["github.issue.opened"] } };
     const mismatch: any = await tools.events_watch_github_repository({ repository: "acme/repo" });
     expect(mismatch.pending_repair.reason).toContain("subscription_filter_mismatch");
     expect(mismatch.subscription.filter.types).toEqual(["github.issue.opened"]);
@@ -353,7 +353,7 @@ describe("Event Center rework", () => {
 
     // Subscriptions created by the old enumerated PR action default keep their narrower scope until the owner opts in.
     const legacyTypes = ["github.issue.opened", "github.pull_request.opened", "github.pull_request.edited", "github.pull_request.synchronize", "github.pull_request.ready_for_review", "github.pull_request.review_requested"];
-    subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", enabled: true, filter: { types: legacyTypes } };
+    subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-sub", title: "Existing alerts", enabled: true, filter: { types: legacyTypes } };
     const legacy: any = await tools.events_watch_github_repository({ repository: "acme/repo" });
     expect(legacy.pending_repair.reason).toContain("subscription_filter_mismatch");
     expect(legacy.subscription.filter.types).toEqual(legacyTypes);
@@ -366,7 +366,7 @@ describe("Event Center rework", () => {
     let createSubCalls = 0, patchSubCalls = 0, patchSourceCalls = 0;
     const source = { id: "src-reuse", provider: "github", kind: "webhook", external_id: "acme/repo", status: "active", metadata: {} };
     const webhook = { source_id: "src-reuse", url: "https://events.test/hooks/wh_reuse" };
-    const existing = { id: "sub-reuse", consumer_id: "cons-1", source_id: "src-reuse", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] } };
+    const existing = { id: "sub-reuse", consumer_id: "cons-1", source_id: "src-reuse", title: "Existing watch", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] } };
     const client: any = {
       async createSource() { return { source, webhook }; },
       async listSubscriptions() { return { items: [existing] }; },
@@ -395,10 +395,10 @@ describe("Event Center rework", () => {
       async patchSource() { patchCalls++; throw new Error("must not patch source"); },
     };
     const tools = createAgentTools({ client, consumerId: "cons-1" });
-    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-1", filter: { types: ["github.pull_request.opened"], exclude_actors: ["dependabot[bot]"] } });
-    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-2", filter: {} });
-    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-3", filter: { types: [] } });
-    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-4" });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-1", title: "Explicit watch", filter: { types: ["github.pull_request.opened"], exclude_actors: ["dependabot[bot]"] } });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-2", title: "Explicit watch", filter: {} });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-3", title: "Explicit watch", filter: { types: [] } });
+    await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-explicit-4", title: "Explicit watch" });
     expect(created.map((body) => body.filter)).toEqual([
       { types: ["github.pull_request.opened"], exclude_actors: ["dependabot[bot]"] },
       {},
@@ -425,7 +425,7 @@ describe("Event Center rework", () => {
       { existing: { types, conditions: [] }, requested: { types }, reuse: true },
     ];
     for (const { existing, requested, reuse } of cases) {
-      const subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-1", enabled: true, filter: existing };
+      const subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-1", title: "Stored alerts", enabled: true, filter: existing };
       let createCalls = 0, patchCalls = 0;
       const client: any = {
         async listSubscriptions() { return { items: [subscription] }; },
@@ -433,7 +433,7 @@ describe("Event Center rework", () => {
         async patchSubscription() { patchCalls++; throw new Error("must not patch"); },
       };
       const tools = createAgentTools({ client, consumerId: "cons-1" });
-      const result: any = await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: requested });
+      const result: any = await tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Watch alerts", filter: requested });
       expect(createCalls).toBe(0);
       expect(patchCalls).toBe(0);
       if (reuse) {
@@ -458,7 +458,7 @@ describe("Event Center rework", () => {
       conditions: [failure[0], { field: "attempt", operator: "in", values: [1, "1", true, "true"] }],
     };
     const createdResult: any = await createAgentTools({ client: creatingClient, consumerId: "cons-1" })
-      .events_subscribe({ consumer_id: "cons-1", source_id: "src-new", filter });
+      .events_subscribe({ consumer_id: "cons-1", source_id: "src-new", title: "New alerts", filter });
     expect(created).toHaveLength(1);
     expect(created[0].filter).toEqual(filter);
     expect(createdResult.id).toBe("sub-new");
@@ -481,7 +481,7 @@ describe("Event Center rework", () => {
       async createSource() { return { source, webhook, webhook_secret: "whsec_rules" }; },
       async listSources() { return { items: [{ source, webhook }] }; },
       async listSubscriptions() { return { items: subscription ? [subscription] : [] }; },
-      async createSubscription(body: any) { created.push(body.filter); subscription = { id: "sub-rules", consumer_id: body.consumer_id, source_id: body.source_id, enabled: true, filter: body.filter }; return subscription; },
+      async createSubscription(body: any) { created.push(body.filter); subscription = { id: "sub-rules", consumer_id: body.consumer_id, source_id: body.source_id, title: body.title, enabled: true, filter: body.filter }; return subscription; },
       async patchSource(_id: string, body: any) { return { source: { ...source, metadata: body.metadata } }; },
       async patchSubscription() { patchCalls++; throw new Error("must not rewrite subscription"); },
       async getSource() { return { source, webhook }; },
@@ -500,7 +500,7 @@ describe("Event Center rework", () => {
     expect(reused.pending_repair).toBeUndefined();
     expect(created).toHaveLength(1);
 
-    const existingDefault = { id: "sub-default", consumer_id: "cons-1", source_id: "src-rules", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] } };
+    const existingDefault = { id: "sub-default", consumer_id: "cons-1", source_id: "src-rules", title: "Default alerts", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] } };
     subscription = existingDefault;
     const conflictClient = makeClient();
     conflictClient.createSource = async () => { throw new EventCenterError(409, { title: "Conflict" }); };
@@ -534,7 +534,7 @@ describe("Event Center rework", () => {
       async patchSubscription() { throw new Error("must not patch"); },
     };
     const result: any = await createAgentTools({ client: creatingClient, consumerId: "cons-1" })
-      .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter });
+      .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Rules alerts", filter });
     expect(created).toHaveLength(1);
     expect(created[0].filter).toEqual(filter);
     expect(result.id).toBe("sub-rules");
@@ -576,7 +576,7 @@ describe("Event Center rework", () => {
       { existing: { rules: [{ type: "github.issue.opened" }] }, requested: { rules: [{ type: "github.issue.opened", conditions: [] }] }, reuse: true },
     ];
     for (const { existing, requested, reuse } of reuseCases) {
-      const subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-1", enabled: true, filter: existing };
+      const subscription = { id: "sub-existing", consumer_id: "cons-1", source_id: "src-1", title: "Stored alerts", enabled: true, filter: existing };
       let createCalls = 0, patchCalls = 0;
       const client: any = {
         async listSubscriptions() { return { items: [subscription] }; },
@@ -584,7 +584,7 @@ describe("Event Center rework", () => {
         async patchSubscription() { patchCalls++; throw new Error("must not patch"); },
       };
       const result: any = await createAgentTools({ client, consumerId: "cons-1" })
-        .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: requested });
+        .events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Rules alerts", filter: requested });
       expect(createCalls).toBe(0);
       expect(patchCalls).toBe(0);
       if (reuse) {
@@ -603,13 +603,13 @@ describe("Event Center rework", () => {
       async createSource() { calls.push("createSource"); return { source: { id: "src-1" }, webhook: { url: "https://events.test/hooks/wh_1" } }; },
       async listSources() { calls.push("listSources"); return { items: [] }; },
       async listSubscriptions() { calls.push("listSubscriptions"); return { items: [] }; },
-      async createSubscription() { calls.push("createSubscription"); return { id: "sub-1" }; },
+      async createSubscription() { calls.push("createSubscription"); return { id: "sub-1", title: "Alerts" }; },
       async patchSubscription() { calls.push("patchSubscription"); return {}; },
     };
     const tools = createAgentTools({ client, consumerId: "cons-1" });
     for (const bad of [[], ["github.issue.opened"], "github.issue.opened", 1, true, null]) {
       await expect(tools.events_watch_github_repository({ repository: "acme/repo", filter: bad as any })).rejects.toThrow(/filter/i);
-      await expect(tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", filter: bad as any })).rejects.toThrow(/filter/i);
+      await expect(tools.events_subscribe({ consumer_id: "cons-1", source_id: "src-1", title: "Alerts", filter: bad as any })).rejects.toThrow(/filter/i);
     }
     expect(calls).toEqual([]);
     const created: any[] = [];
@@ -620,7 +620,7 @@ describe("Event Center rework", () => {
       async createSource() { return { source: { id: "src-2" }, webhook: { url: "https://events.test/hooks/wh_2" } }; },
     };
     const okTools = createAgentTools({ client: creatingClient, consumerId: "cons-1" });
-    await okTools.events_subscribe({ consumer_id: "cons-1", source_id: "src-2" });
+    await okTools.events_subscribe({ consumer_id: "cons-1", source_id: "src-2", title: "Alerts" });
     await okTools.events_watch_github_repository({ repository: "acme/ok" });
     expect(created).toEqual([{}, { types: ["github.issue.opened", "github.pull_request.*", "github.workflow_run.completed"] }]);
   });
@@ -631,7 +631,7 @@ describe("Event Center rework", () => {
       async createSource() { calls.push("createSource"); return { source: { id: "src-1" }, webhook: { url: "https://events.test/hooks/wh_1" }, webhook_secret: "s" }; },
       async listSources() { calls.push("listSources"); return { items: [] }; },
       async listSubscriptions() { calls.push("listSubscriptions"); return { items: [] }; },
-      async createSubscription() { calls.push("createSubscription"); return { id: "sub-1" }; },
+      async createSubscription() { calls.push("createSubscription"); return { id: "sub-1", title: "Alerts" }; },
       async rotateWebhookSecret() { calls.push("rotateWebhookSecret"); return { secret: "r", url: "https://events.test/hooks/wh_1" }; },
       async patchSource() { calls.push("patchSource"); return {}; },
     };

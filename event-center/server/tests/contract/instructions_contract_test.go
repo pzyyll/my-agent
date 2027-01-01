@@ -182,8 +182,8 @@ func TestSubscriptionInstructionsContract(t *testing.T) {
 	create := contractOperation(t, swagger, http.MethodPost, "/api/v1/subscriptions")
 	createSchema := requestSchema(t, create)
 	assertFields(t, "CreateSubscriptionRequest", createSchema,
-		"consumer_id", "source_id", "enabled", "filter", "instructions")
-	assertRequired(t, "CreateSubscriptionRequest", createSchema, "consumer_id", "source_id")
+		"consumer_id", "source_id", "title", "enabled", "filter", "instructions")
+	assertRequired(t, "CreateSubscriptionRequest", createSchema, "consumer_id", "source_id", "title")
 	instructionsSchema(t, "CreateSubscriptionRequest.instructions", createSchema.Properties["instructions"])
 	if _, ok := createSchema.Properties["expected_revision"]; ok {
 		t.Error("CreateSubscriptionRequest must not take expected_revision")
@@ -200,7 +200,7 @@ func TestPatchSubscriptionInstructionsContract(t *testing.T) {
 
 	s := requestSchema(t, op)
 	assertFields(t, "PatchSubscriptionRequest", s,
-		"enabled", "filter", "upgrade_scope", "instructions", "expected_revision")
+		"title", "enabled", "filter", "upgrade_scope", "instructions", "expected_revision")
 	assertRequired(t, "PatchSubscriptionRequest", s)
 	instructionsSchema(t, "PatchSubscriptionRequest.instructions", s.Properties["instructions"])
 	instructionsRevisionSchema(t, "PatchSubscriptionRequest.expected_revision", s.Properties["expected_revision"])
@@ -295,12 +295,12 @@ func TestInstructionsRequestValidation(t *testing.T) {
 		{"receiver NUL in instructions", http.MethodPatch, contractReceiverPath, `{"instructions":"a\u0000b","expected_revision":0}`, true},
 
 		// Create subscription accepts optional instructions within the same content bounds.
-		{"create without instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `"}`, false},
-		{"create with instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","instructions":"rules"}`, false},
-		{"create instructions null", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","instructions":null}`, true},
-		{"create over max code points", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","instructions":"` + overText + `"}`, true},
-		{"create NUL in instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","instructions":"a\u0000b"}`, true},
-		{"create numeric instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","instructions":42}`, true},
+		{"create without instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","title":"Contract title"}`, false},
+		{"create with instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","title":"Contract title","instructions":"rules"}`, false},
+		{"create instructions null", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","title":"Contract title","instructions":null}`, true},
+		{"create over max code points", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","title":"Contract title","instructions":"` + overText + `"}`, true},
+		{"create NUL in instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","title":"Contract title","instructions":"a\u0000b"}`, true},
+		{"create numeric instructions", http.MethodPost, "/api/v1/subscriptions", `{"consumer_id":"` + contractConsumerID + `","source_id":"` + contractSourceID + `","title":"Contract title","instructions":42}`, true},
 
 		// Management PATCH keeps existing operations and pairs instructions with expected_revision.
 		{"management no-op", http.MethodPatch, contractSubscriptionPath, `{}`, false},
@@ -440,13 +440,14 @@ func TestGeneratedInstructionsModelsAreDirectlyUsable(t *testing.T) {
 	}
 
 	patch := generated.PatchSubscriptionRequest{Instructions: &text, ExpectedRevision: &revision}
-	create := generated.CreateSubscriptionRequest{Instructions: &text}
+	create := generated.CreateSubscriptionRequest{Title: "Contract title", Instructions: &text}
 	claimed := generated.ClaimedDelivery{
 		SubscriptionId:       &subscriptionID,
 		Instructions:         &text,
 		InstructionsRevision: &revision,
 	}
 	subscription := generated.Subscription{
+		Title:                 "Contract title",
 		Instructions:          &text,
 		InstructionsRevision:  &revision,
 		InstructionsUpdatedAt: &updatedAt,

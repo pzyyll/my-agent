@@ -362,8 +362,8 @@ func TestM3SubscriptionsAndDeliveries(t *testing.T) {
 		}
 		return decode(t, data)["id"].(string)
 	}
-	mkSub(map[string]any{"consumer_id": consumerA, "source_id": srcID, "filter": map[string]any{"exclude_actors": []string{"dependabot[bot]"}}})
-	subB := mkSub(map[string]any{"consumer_id": consumerB, "source_id": srcID, "filter": map[string]any{"types": []string{"deploy.finished"}}})
+	mkSub(map[string]any{"consumer_id": consumerA, "source_id": srcID, "title": "M3 subscription A", "filter": map[string]any{"exclude_actors": []string{"dependabot[bot]"}}})
+	subB := mkSub(map[string]any{"consumer_id": consumerB, "source_id": srcID, "title": "M3 subscription B", "filter": map[string]any{"types": []string{"deploy.finished"}}})
 	// Send an event from an excluded actor; only B's type filter matches.
 	post := func(id, typ, actor string) {
 		body := []byte(fmt.Sprintf(`{"id":%q,"type":%q,"actor":%q,"message":"hi"}`, id, typ, actor))
@@ -510,7 +510,7 @@ func TestScopeOnlyKeyClaimsMultipleConsumers(t *testing.T) {
 	consumerB := createConsumerResource(t, "shared-key-b-"+suffix)
 	mkSub := func(consumerID string) string {
 		resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
-			"consumer_id": consumerID, "source_id": srcID,
+			"consumer_id": consumerID, "source_id": srcID, "title": "Shared key subscription",
 		}, nil)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create subscription: %d %s", resp.StatusCode, data)
@@ -698,7 +698,7 @@ func TestM4GitHubReleaseWatcher(t *testing.T) {
 	}
 	// Subscribe consumer to release source; dispatch produces deliveries.
 	consumerID, _ := createConsumer(t, "release-watcher-consumer")
-	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerID, "source_id": srcID, "filter": map[string]any{"types": []string{"github.release.published"}}}, nil)
+	resp, data = call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{"consumer_id": consumerID, "source_id": srcID, "title": "Release watcher subscription", "filter": map[string]any{"types": []string{"github.release.published"}}}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("release subscription: %d %s", resp.StatusCode, data)
 	}

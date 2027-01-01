@@ -13,17 +13,18 @@ import (
 )
 
 const createSubscription = `-- name: CreateSubscription :one
-INSERT INTO subscriptions(id, consumer_id, source_id, enabled, filter, scope_mode,
+INSERT INTO subscriptions(id, consumer_id, source_id, title, enabled, filter, scope_mode,
                           instructions, instructions_revision, instructions_updated_at, instructions_updated_by)
-VALUES($1, $2, $3, $4, $5, $6,
-       $7, $8, now(), $9)
-RETURNING scope_mode, created_at, updated_at, instructions_updated_at
+VALUES($1, $2, $3, $4, $5, $6, $7,
+       $8, $9, now(), $10)
+RETURNING title, scope_mode, created_at, updated_at, instructions_updated_at
 `
 
 type CreateSubscriptionParams struct {
 	ID                    uuid.UUID
 	ConsumerID            uuid.UUID
 	SourceID              uuid.UUID
+	Title                 string
 	Enabled               bool
 	Filter                []byte
 	ScopeMode             string
@@ -33,6 +34,7 @@ type CreateSubscriptionParams struct {
 }
 
 type CreateSubscriptionRow struct {
+	Title                 string
 	ScopeMode             string
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
@@ -44,6 +46,7 @@ func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscription
 		arg.ID,
 		arg.ConsumerID,
 		arg.SourceID,
+		arg.Title,
 		arg.Enabled,
 		arg.Filter,
 		arg.ScopeMode,
@@ -53,6 +56,7 @@ func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscription
 	)
 	var i CreateSubscriptionRow
 	err := row.Scan(
+		&i.Title,
 		&i.ScopeMode,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -75,7 +79,7 @@ func (q *Queries) DeleteSubscription(ctx context.Context, id uuid.UUID) (int64, 
 
 const getReceiverSubscriptionForUpdate = `-- name: GetReceiverSubscriptionForUpdate :one
 SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
-       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
+       instructions, instructions_revision, instructions_updated_at, instructions_updated_by, title
 FROM subscriptions
 WHERE id = $1 AND consumer_id = $2
 FOR UPDATE
@@ -102,13 +106,14 @@ func (q *Queries) GetReceiverSubscriptionForUpdate(ctx context.Context, arg GetR
 		&i.InstructionsRevision,
 		&i.InstructionsUpdatedAt,
 		&i.InstructionsUpdatedBy,
+		&i.Title,
 	)
 	return i, err
 }
 
 const getSubscription = `-- name: GetSubscription :one
 SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
-       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
+       instructions, instructions_revision, instructions_updated_at, instructions_updated_by, title
 FROM subscriptions
 WHERE id = $1
 `
@@ -129,13 +134,14 @@ func (q *Queries) GetSubscription(ctx context.Context, id uuid.UUID) (Subscripti
 		&i.InstructionsRevision,
 		&i.InstructionsUpdatedAt,
 		&i.InstructionsUpdatedBy,
+		&i.Title,
 	)
 	return i, err
 }
 
 const getSubscriptionForUpdate = `-- name: GetSubscriptionForUpdate :one
 SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
-       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
+       instructions, instructions_revision, instructions_updated_at, instructions_updated_by, title
 FROM subscriptions
 WHERE id = $1
 FOR UPDATE
@@ -157,6 +163,7 @@ func (q *Queries) GetSubscriptionForUpdate(ctx context.Context, id uuid.UUID) (S
 		&i.InstructionsRevision,
 		&i.InstructionsUpdatedAt,
 		&i.InstructionsUpdatedBy,
+		&i.Title,
 	)
 	return i, err
 }
@@ -230,7 +237,7 @@ func (q *Queries) ListEnabledSubscriptionsBySource(ctx context.Context, sourceID
 
 const listSubscriptions = `-- name: ListSubscriptions :many
 SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
-       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
+       instructions, instructions_revision, instructions_updated_at, instructions_updated_by, title
 FROM subscriptions
 WHERE ($1::uuid IS NULL OR consumer_id = $1::uuid)
   AND ($2::uuid IS NULL OR source_id = $2::uuid)
@@ -276,6 +283,7 @@ func (q *Queries) ListSubscriptions(ctx context.Context, arg ListSubscriptionsPa
 			&i.InstructionsRevision,
 			&i.InstructionsUpdatedAt,
 			&i.InstructionsUpdatedBy,
+			&i.Title,
 		); err != nil {
 			return nil, err
 		}
@@ -289,22 +297,24 @@ func (q *Queries) ListSubscriptions(ctx context.Context, arg ListSubscriptionsPa
 
 const patchSubscription = `-- name: PatchSubscription :one
 UPDATE subscriptions
-SET enabled = $1,
-    filter = $2,
-    scope_mode = $3,
-    instructions = $4,
-    instructions_updated_by = $5,
-    instructions_revision = $6,
+SET title = $1,
+    enabled = $2,
+    filter = $3,
+    scope_mode = $4,
+    instructions = $5,
+    instructions_updated_by = $6,
+    instructions_revision = $7,
     instructions_updated_at = CASE
-        WHEN $6::bigint <> instructions_revision THEN now()
+        WHEN $7::bigint <> instructions_revision THEN now()
         ELSE instructions_updated_at
     END,
     updated_at = now()
-WHERE id = $7
-RETURNING scope_mode, updated_at, instructions_updated_at
+WHERE id = $8
+RETURNING title, scope_mode, updated_at, instructions_updated_at
 `
 
 type PatchSubscriptionParams struct {
+	Title                 string
 	Enabled               bool
 	Filter                []byte
 	ScopeMode             string
@@ -315,6 +325,7 @@ type PatchSubscriptionParams struct {
 }
 
 type PatchSubscriptionRow struct {
+	Title                 string
 	ScopeMode             string
 	UpdatedAt             time.Time
 	InstructionsUpdatedAt time.Time
@@ -322,6 +333,7 @@ type PatchSubscriptionRow struct {
 
 func (q *Queries) PatchSubscription(ctx context.Context, arg PatchSubscriptionParams) (PatchSubscriptionRow, error) {
 	row := q.db.QueryRow(ctx, patchSubscription,
+		arg.Title,
 		arg.Enabled,
 		arg.Filter,
 		arg.ScopeMode,
@@ -331,6 +343,11 @@ func (q *Queries) PatchSubscription(ctx context.Context, arg PatchSubscriptionPa
 		arg.ID,
 	)
 	var i PatchSubscriptionRow
-	err := row.Scan(&i.ScopeMode, &i.UpdatedAt, &i.InstructionsUpdatedAt)
+	err := row.Scan(
+		&i.Title,
+		&i.ScopeMode,
+		&i.UpdatedAt,
+		&i.InstructionsUpdatedAt,
+	)
 	return i, err
 }

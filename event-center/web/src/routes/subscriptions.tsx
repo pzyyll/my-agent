@@ -241,6 +241,7 @@ export function SubscriptionsPage() {
           <table className="ec-table ec-stack">
             <thead>
               <tr>
+                <th>标题</th>
                 <th>Consumer</th>
                 <th>Source</th>
                 <th>筛选规则</th>
@@ -254,6 +255,9 @@ export function SubscriptionsPage() {
               {subsQuery.data?.items.length ? (
                 subsQuery.data.items.map((sub) => (
                   <tr key={sub.id}>
+                    <td data-label="标题" className="font-semibold text-xs" data-testid="subscription-title-cell">
+                      {sub.title}
+                    </td>
                     <td data-label="Consumer" className="font-mono-code font-bold text-xs">
                       {consumerMap.get(sub.consumer_id) ?? sub.consumer_id}
                     </td>
@@ -331,7 +335,7 @@ export function SubscriptionsPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={7} className="text-center py-8 text-xs text-[var(--color-muted)]">
+                  <td colSpan={8} className="text-center py-8 text-xs text-[var(--color-muted)]">
                     {subsQuery.isLoading ? "加载中…" : "暂无订阅"}
                   </td>
                 </tr>
@@ -347,7 +351,7 @@ export function SubscriptionsPage() {
         title={formTarget?.mode === "edit" ? "编辑订阅" : "新建订阅"}
         description={
           formTarget?.mode === "edit"
-            ? "保存会更新筛选规则与订阅指令；指令修改采用版本校验，旧作用域升级需要显式确认，且不会自动回放历史事件。"
+            ? "保存会更新筛选规则与订阅指令；也可单独修改标题；指令修改采用版本校验，旧作用域升级需要显式确认，且不会自动回放历史事件。"
             : "绑定 Consumer 与 Source，并按事件类型与动作过滤投递规则"
         }
         wide

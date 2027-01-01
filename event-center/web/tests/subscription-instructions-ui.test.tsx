@@ -51,6 +51,7 @@ function subscriptionFixture(overrides: Record<string, unknown> = {}) {
     id: "sub-1",
     consumer_id: "con-1",
     source_id: "src-1",
+    title: "Ops alerts",
     enabled: true,
     scope_mode: "current" as const,
     filter: { types: ["github.issue.opened"] },
@@ -198,6 +199,7 @@ describe("subscription instructions form rendering", () => {
           id: "sub-old",
           consumer_id: "con-1",
           source_id: "src-1",
+          title: "Legacy alerts",
           enabled: true,
           scope_mode: "current",
           filter: { types: ["github.issue.opened"] },
@@ -230,6 +232,11 @@ describe("subscription instructions form interaction", () => {
         },
       }),
     );
+    const titleInput = await waitFor(
+      () => container.querySelector<HTMLInputElement>('[data-testid="subscription-title"]'),
+      "create title input",
+    );
+    await setTextInput(titleInput, "New alerts");
     const textarea = await waitFor(
       () => container.querySelector<HTMLTextAreaElement>('[data-testid="subscription-instructions"]'),
       "create textarea",
@@ -240,6 +247,7 @@ describe("subscription instructions form interaction", () => {
     await waitFor(() => saves.length === 1, "create save");
     expect(saves[0]!.kind).toBe("create");
     if (saves[0]!.kind === "create") {
+      expect(saves[0]!.body.title).toBe("New alerts");
       expect(saves[0]!.body.instructions).toBe("first line\n- keep **raw**");
       expect(saves[0]!.body.consumer_id).toBe("con-1");
       expect(saves[0]!.body.source_id).toBe("src-gh");
@@ -671,6 +679,12 @@ describe("subscriptions route conflict refresh UI", () => {
       );
       expect(document.body.textContent).toContain("server route initial");
       expect(document.body.textContent).toContain("management");
+      expect(document.body.textContent).toContain("Ops alerts");
+      expect(document.body.textContent).toContain("Generic Source");
+      expect(document.body.querySelector('[data-testid="subscription-title-cell"]')?.textContent).toBe("Ops alerts");
+      const headers = Array.from(document.body.querySelectorAll("thead th")).map((th) => th.textContent);
+      expect(headers).toContain("标题");
+      expect(headers).toContain("Source");
       await click(editButton);
       const textarea = await waitFor(
         () => document.body.querySelector<HTMLTextAreaElement>('[data-testid="subscription-instructions"]'),

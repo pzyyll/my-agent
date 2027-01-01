@@ -20,6 +20,7 @@ func TestDeleteSourceRemovesRowAndCascadesSubscriptionsEventsAndDeliveries(t *te
 	resp, data := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
 		"consumer_id": consumerID,
 		"source_id":   srcID,
+		"title":       "Source delete subscription",
 		"filter":      map[string]any{"types": []string{"deploy.finished"}},
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {

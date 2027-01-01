@@ -646,6 +646,7 @@ func mcphCreateSubscription(t *testing.T, client *mcpHarnessClient, consumerID, 
 		"action":      "create",
 		"consumer_id": consumerID,
 		"source_id":   sourceID,
+		"title":       "Harness subscription",
 		"filter":      filter,
 	})
 	sub, ok := result["subscription"].(map[string]any)
@@ -680,6 +681,7 @@ func mcphAssertEquivalentSubscription(t *testing.T, client *mcpHarnessClient, co
 		"action":      "create",
 		"consumer_id": consumerID,
 		"source_id":   sourceID,
+		"title":       "Harness subscription",
 		"filter":      filter,
 	})
 	sub, ok := result["subscription"].(map[string]any)

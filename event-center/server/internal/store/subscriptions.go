@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -18,11 +19,18 @@ import (
 // MaxInstructionsRunes is the maximum persisted instructions length in Unicode code points.
 const MaxInstructionsRunes = 16000
 
+// MaxTitleRunes is the maximum persisted title length in Unicode code points.
+const MaxTitleRunes = 120
+
+// DefaultSubscriptionTitle is used by legacy store creation helpers that predate required titles.
+const DefaultSubscriptionTitle = "Subscription"
+
 // SubscriptionRow is a stored subscription.
 type SubscriptionRow struct {
 	ID                    uuid.UUID
 	ConsumerID            uuid.UUID
 	SourceID              uuid.UUID
+	Title                 string
 	Enabled               bool
 	Filter                json.RawMessage
 	ScopeMode             string
@@ -39,6 +47,7 @@ func subscriptionFromGenerated(r generated.Subscription) SubscriptionRow {
 		ID:                    r.ID,
 		ConsumerID:            r.ConsumerID,
 		SourceID:              r.SourceID,
+		Title:                 r.Title,
 		Enabled:               r.Enabled,
 		Filter:                json.RawMessage(r.Filter),
 		ScopeMode:             r.ScopeMode,
@@ -71,6 +80,52 @@ func ValidateInstructions(text string) error {
 		return fmt.Errorf("%w: instructions exceed %d code points", ErrInvalid, MaxInstructionsRunes)
 	}
 	return nil
+}
+
+// NormalizeTitle trims and validates a subscription title: valid UTF-8, non-empty, at most 120 Unicode code
+// points and no control characters (including NUL). Invalid input wraps ErrInvalid and never includes the title.
+func NormalizeTitle(title string) (string, error) {
+	if !utf8.ValidString(title) {
+		return "", fmt.Errorf("%w: title must be valid UTF-8", ErrInvalid)
+	}
+	if strings.ContainsRune(title, '\x00') {
+		return "", fmt.Errorf("%w: title must not contain NUL", ErrInvalid)
+	}
+	for _, r := range title {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("%w: title must not contain control characters", ErrInvalid)
+		}
+	}
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return "", fmt.Errorf("%w: title is required", ErrInvalid)
+	}
+	if utf8.RuneCountInString(trimmed) > MaxTitleRunes {
+		return "", fmt.Errorf("%w: title exceeds %d code points", ErrInvalid, MaxTitleRunes)
+	}
+	return trimmed, nil
+}
+
+// ValidateTitle reports whether title is valid after trimming.
+func ValidateTitle(title string) error {
+	_, err := NormalizeTitle(title)
+	return err
+}
+
+// ApplyTitle validates and trims title, then updates row in place only when the stored value changes.
+func ApplyTitle(row *SubscriptionRow, title string) (bool, error) {
+	if row == nil {
+		return false, fmt.Errorf("%w: subscription row is missing", ErrInvalid)
+	}
+	normalized, err := NormalizeTitle(title)
+	if err != nil {
+		return false, err
+	}
+	if row.Title == normalized {
+		return false, nil
+	}
+	row.Title = normalized
+	return true, nil
 }
 
 func validCreateInstructionSource(by string) bool {
@@ -111,9 +166,14 @@ func ApplyInstructions(row *SubscriptionRow, text string, expected int64, by str
 	return true, nil
 }
 
-// CreateSubscriptionWithInstructions inserts a subscription and, for non-empty instructions, its revision 1 history
-// row in one transaction. New rows use source management or mcp; legacy is reserved for migrated rows.
-func (s *Store) CreateSubscriptionWithInstructions(ctx context.Context, consumerID, sourceID uuid.UUID, enabled bool, filter json.RawMessage, instructions, updatedBy string) (SubscriptionRow, error) {
+// CreateSubscriptionWithTitle inserts a subscription with an explicit title and, for non-empty instructions, its
+// revision 1 history row in one transaction. New rows use source management or mcp; legacy is reserved for migrated
+// rows. The title is trimmed and validated before any database work.
+func (s *Store) CreateSubscriptionWithTitle(ctx context.Context, consumerID, sourceID uuid.UUID, title string, enabled bool, filter json.RawMessage, instructions, updatedBy string) (SubscriptionRow, error) {
+	normalizedTitle, err := NormalizeTitle(title)
+	if err != nil {
+		return SubscriptionRow{}, err
+	}
 	if err := ValidateInstructions(instructions); err != nil {
 		return SubscriptionRow{}, err
 	}
@@ -121,7 +181,7 @@ func (s *Store) CreateSubscriptionWithInstructions(ctx context.Context, consumer
 		return SubscriptionRow{}, fmt.Errorf("%w: invalid instructions source", ErrInvalid)
 	}
 	row := SubscriptionRow{
-		ID: uuid.New(), ConsumerID: consumerID, SourceID: sourceID, Enabled: enabled,
+		ID: uuid.New(), ConsumerID: consumerID, SourceID: sourceID, Title: normalizedTitle, Enabled: enabled,
 		Filter: filter, ScopeMode: "current", Instructions: instructions, InstructionsUpdatedBy: updatedBy,
 	}
 	if len(row.Filter) == 0 {
@@ -130,12 +190,13 @@ func (s *Store) CreateSubscriptionWithInstructions(ctx context.Context, consumer
 	if instructions != "" {
 		row.InstructionsRevision = 1
 	}
-	err := s.InTx(ctx, func(tx pgx.Tx) error {
+	err = s.InTx(ctx, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		created, err := q.CreateSubscription(ctx, generated.CreateSubscriptionParams{
 			ID:                    row.ID,
 			ConsumerID:            row.ConsumerID,
 			SourceID:              row.SourceID,
+			Title:                 row.Title,
 			Enabled:               row.Enabled,
 			Filter:                []byte(row.Filter),
 			ScopeMode:             row.ScopeMode,
@@ -149,6 +210,7 @@ func (s *Store) CreateSubscriptionWithInstructions(ctx context.Context, consumer
 		if err != nil {
 			return err
 		}
+		row.Title = created.Title
 		row.ScopeMode = created.ScopeMode
 		row.CreatedAt = created.CreatedAt
 		row.UpdatedAt = created.UpdatedAt
@@ -170,6 +232,11 @@ func (s *Store) CreateSubscriptionWithInstructions(ctx context.Context, consumer
 		return SubscriptionRow{}, err
 	}
 	return row, nil
+}
+
+// CreateSubscriptionWithInstructions inserts a subscription with the default title for legacy callers.
+func (s *Store) CreateSubscriptionWithInstructions(ctx context.Context, consumerID, sourceID uuid.UUID, enabled bool, filter json.RawMessage, instructions, updatedBy string) (SubscriptionRow, error) {
+	return s.CreateSubscriptionWithTitle(ctx, consumerID, sourceID, DefaultSubscriptionTitle, enabled, filter, instructions, updatedBy)
 }
 
 // CreateSubscription inserts a subscription without instructions for legacy callers.
@@ -274,6 +341,11 @@ func (s *Store) persistSubscriptionUpdate(ctx context.Context, q *generated.Quer
 	if next.ScopeMode == "" {
 		next.ScopeMode = cur.ScopeMode
 	}
+	normalizedTitle, err := NormalizeTitle(next.Title)
+	if err != nil {
+		return SubscriptionRow{}, err
+	}
+	next.Title = normalizedTitle
 	instructionsChanged := next.InstructionsRevision != cur.InstructionsRevision ||
 		next.Instructions != cur.Instructions ||
 		next.InstructionsUpdatedBy != cur.InstructionsUpdatedBy
@@ -295,6 +367,7 @@ func (s *Store) persistSubscriptionUpdate(ctx context.Context, q *generated.Quer
 	}
 	updated, err := q.PatchSubscription(ctx, generated.PatchSubscriptionParams{
 		ID:                    next.ID,
+		Title:                 next.Title,
 		Enabled:               next.Enabled,
 		Filter:                []byte(next.Filter),
 		ScopeMode:             next.ScopeMode,
@@ -305,6 +378,7 @@ func (s *Store) persistSubscriptionUpdate(ctx context.Context, q *generated.Quer
 	if err != nil {
 		return SubscriptionRow{}, err
 	}
+	next.Title = updated.Title
 	next.ScopeMode = updated.ScopeMode
 	next.UpdatedAt = updated.UpdatedAt
 	next.InstructionsUpdatedAt = updated.InstructionsUpdatedAt

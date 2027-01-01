@@ -160,9 +160,13 @@ func validateSubscriptionFilterForSource(src store.SourceRow, rawFilter json.Raw
 	return nil
 }
 
-// createSubscriptionRecord validates the source and filter and inserts one subscription. Consumer and source
+// createSubscriptionRecord validates the title, source and filter and inserts one subscription. Consumer and source
 // existence is also enforced by the foreign keys in the store (ErrNotFound maps to 404 / not_found).
-func (s *Server) createSubscriptionRecord(ctx context.Context, consumerID, sourceID uuid.UUID, enabled bool, rawFilter json.RawMessage, instructions, updatedBy string) (store.SubscriptionRow, error) {
+func (s *Server) createSubscriptionRecord(ctx context.Context, consumerID, sourceID uuid.UUID, title string, enabled bool, rawFilter json.RawMessage, instructions, updatedBy string) (store.SubscriptionRow, error) {
+	normalizedTitle, err := store.NormalizeTitle(title)
+	if err != nil {
+		return store.SubscriptionRow{}, err
+	}
 	src, err := s.store.GetSource(ctx, sourceID)
 	if err != nil {
 		return store.SubscriptionRow{}, err
@@ -170,12 +174,12 @@ func (s *Server) createSubscriptionRecord(ctx context.Context, consumerID, sourc
 	if err := validateSubscriptionFilterForSource(src, rawFilter); err != nil {
 		return store.SubscriptionRow{}, err
 	}
-	return s.store.CreateSubscriptionWithInstructions(ctx, consumerID, sourceID, enabled, rawFilter, instructions, updatedBy)
+	return s.store.CreateSubscriptionWithTitle(ctx, consumerID, sourceID, normalizedTitle, enabled, rawFilter, instructions, updatedBy)
 }
 
 // patchSubscriptionRecord validates and applies a REST-style subscription patch atomically. Validation against
 // the locked row happens inside the store transaction, so concurrent patches cannot overwrite each other.
-func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enabled *bool, rawFilter json.RawMessage, upgradeScope bool, instructions *string, expectedRevision *int64, updatedBy string) (store.SubscriptionRow, error) {
+func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, title *string, enabled *bool, rawFilter json.RawMessage, upgradeScope bool, instructions *string, expectedRevision *int64, updatedBy string) (store.SubscriptionRow, error) {
 	cur, err := s.store.GetSubscription(ctx, id)
 	if err != nil {
 		return store.SubscriptionRow{}, err
@@ -205,6 +209,14 @@ func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enab
 			}
 			instructionsChanged = changed
 		}
+		titleChanged := false
+		if title != nil {
+			changed, err := store.ApplyTitle(&next, *title)
+			if err != nil {
+				return locked, false, err
+			}
+			titleChanged = changed
+		}
 		if enabled != nil {
 			next.Enabled = *enabled
 		}
@@ -223,7 +235,7 @@ func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enab
 				return locked, false, invalidSubscriptionRequest(err.Error())
 			}
 		}
-		otherRequested := enabled != nil || rawFilter != nil || upgradeScope
+		otherRequested := titleChanged || enabled != nil || rawFilter != nil || upgradeScope
 		if !instructionsChanged && !otherRequested {
 			return locked, false, nil
 		}
@@ -249,7 +261,7 @@ func (s *Server) CreateSubscription(ctx context.Context, req gen.CreateSubscript
 	if req.Body.Instructions != nil {
 		instructions = string(*req.Body.Instructions)
 	}
-	row, err := s.createSubscriptionRecord(ctx, uuid.UUID(req.Body.ConsumerId), uuid.UUID(req.Body.SourceId), enabled, rawFilter, instructions, "management")
+	row, err := s.createSubscriptionRecord(ctx, uuid.UUID(req.Body.ConsumerId), uuid.UUID(req.Body.SourceId), string(req.Body.Title), enabled, rawFilter, instructions, "management")
 	if err != nil {
 		var reqErr *subscriptionRequestError
 		if errors.As(err, &reqErr) {
@@ -331,6 +343,14 @@ func (s *Server) PatchSubscription(ctx context.Context, req gen.PatchSubscriptio
 		}
 	}
 	upgrade := req.Body.UpgradeScope != nil && *req.Body.UpgradeScope
+	var title *string
+	if req.Body.Title != nil {
+		normalized, err := store.NormalizeTitle(string(*req.Body.Title))
+		if err != nil {
+			return patchSubscription400(err.Error()), nil
+		}
+		title = &normalized
+	}
 	var instructions *string
 	if req.Body.Instructions != nil {
 		value := string(*req.Body.Instructions)
@@ -348,7 +368,7 @@ func (s *Server) PatchSubscription(ctx context.Context, req gen.PatchSubscriptio
 			return patchSubscription400(err.Error()), nil
 		}
 	}
-	row, err := s.patchSubscriptionRecord(ctx, id, req.Body.Enabled, rawFilter, upgrade, instructions, expectedRevision, "management")
+	row, err := s.patchSubscriptionRecord(ctx, id, title, req.Body.Enabled, rawFilter, upgrade, instructions, expectedRevision, "management")
 	if err != nil {
 		var reqErr *subscriptionRequestError
 		if errors.As(err, &reqErr) {

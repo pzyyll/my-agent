@@ -27,7 +27,7 @@ func (s *Store) ListReceiverSubscriptions(ctx context.Context, consumerID uuid.U
 		cursorAt, cursorID = &t, &id
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
+		SELECT id, consumer_id, source_id, title, enabled, filter, created_at, updated_at, scope_mode,
 		       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
 		FROM subscriptions
 		WHERE consumer_id = $1
@@ -60,7 +60,7 @@ type rowScanner interface {
 func scanReceiverSubscription(row rowScanner) (SubscriptionRow, error) {
 	var r SubscriptionRow
 	var filter []byte
-	if err := row.Scan(&r.ID, &r.ConsumerID, &r.SourceID, &r.Enabled, &filter, &r.CreatedAt, &r.UpdatedAt, &r.ScopeMode,
+	if err := row.Scan(&r.ID, &r.ConsumerID, &r.SourceID, &r.Title, &r.Enabled, &filter, &r.CreatedAt, &r.UpdatedAt, &r.ScopeMode,
 		&r.Instructions, &r.InstructionsRevision, &r.InstructionsUpdatedAt, &r.InstructionsUpdatedBy); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SubscriptionRow{}, fmt.Errorf("%w: subscription", ErrNotFound)
@@ -74,7 +74,7 @@ func scanReceiverSubscription(row rowScanner) (SubscriptionRow, error) {
 // GetReceiverSubscription reads one subscription only when it belongs to consumerID.
 func (s *Store) GetReceiverSubscription(ctx context.Context, consumerID, id uuid.UUID) (SubscriptionRow, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
+		SELECT id, consumer_id, source_id, title, enabled, filter, created_at, updated_at, scope_mode,
 		       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
 		FROM subscriptions
 		WHERE id = $1 AND consumer_id = $2`, id, consumerID)
@@ -88,7 +88,7 @@ func (s *Store) PatchReceiverSubscriptionEnabled(ctx context.Context, consumerID
 		UPDATE subscriptions
 		SET enabled = $3, updated_at = now()
 		WHERE id = $1 AND consumer_id = $2
-		RETURNING id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
+		RETURNING id, consumer_id, source_id, title, enabled, filter, created_at, updated_at, scope_mode,
 		          instructions, instructions_revision, instructions_updated_at, instructions_updated_by`, id, consumerID, enabled)
 	return scanReceiverSubscription(row)
 }

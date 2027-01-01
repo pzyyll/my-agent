@@ -144,8 +144,8 @@ describe("Event Center SDK", () => {
       const method = init.method ?? "GET";
       calls.push({ method, url: u, body: init.body ? JSON.parse(init.body) : undefined });
       if (u.endsWith("/healthz")) return healthStatus === 200 ? Response.json(health) : Response.json({ title: "Unavailable" }, { status: healthStatus });
-      if (method === "POST") return Response.json({ id: "sub-1", filter: {} }, { status: 201 });
-      return Response.json({ id: "sub-1", enabled: false, filter: {} });
+      if (method === "POST") return Response.json({ id: "sub-1", title: "Rules alerts", filter: {} }, { status: 201 });
+      return Response.json({ id: "sub-1", title: "Rules alerts", enabled: false, filter: {} });
     }) as any;
     const client = new EventCenterClient({ baseUrl: "https://ec.test", apiKey: "tok", fetch: fetchMock });
     const rules = [
@@ -155,7 +155,7 @@ describe("Event Center SDK", () => {
       { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["startup_failure"] }] },
     ];
     const filter = { rules, exclude_actors: ["blocked"] };
-    await client.createSubscription({ consumer_id: "c1", source_id: "s1", filter });
+    await client.createSubscription({ consumer_id: "c1", source_id: "s1", title: "Rules alerts", filter });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz", "POST https://ec.test/api/v1/subscriptions"]);
     expect(calls[1]!.body.filter).toEqual(filter);
     calls.length = 0;
@@ -174,7 +174,7 @@ describe("Event Center SDK", () => {
     for (const oldHealth of rejected) {
       health = oldHealth;
       calls.length = 0;
-      await expect(client.createSubscription({ consumer_id: "c1", source_id: "s1", filter })).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
+      await expect(client.createSubscription({ consumer_id: "c1", source_id: "s1", title: "Rules alerts", filter })).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
       expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz"]);
       calls.length = 0;
       await expect(client.patchSubscription("sub-1", { filter })).rejects.toBeInstanceOf(SubscriptionRulesUnsupportedError);
@@ -182,14 +182,14 @@ describe("Event Center SDK", () => {
     }
     healthStatus = 503;
     calls.length = 0;
-    await expect(client.createSubscription({ consumer_id: "c1", source_id: "s1", filter })).rejects.toThrow();
+    await expect(client.createSubscription({ consumer_id: "c1", source_id: "s1", title: "Rules alerts", filter })).rejects.toThrow();
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://ec.test/healthz"]);
     healthStatus = 200;
     health = { status: "ok", version: "test", subscription_rules: true, subscription_rule_format: "single_type_v1" };
     expect((await client.getHealthz() as any).subscription_rule_format).toBe("single_type_v1");
     health = { status: "ok", version: "old" };
     calls.length = 0;
-    await client.createSubscription({ consumer_id: "c1", source_id: "s1", filter: { types: ["github.issue.opened"] } });
+    await client.createSubscription({ consumer_id: "c1", source_id: "s1", title: "Rules alerts", filter: { types: ["github.issue.opened"] } });
     await client.patchSubscription("sub-1", { filter: { types: ["github.pull_request.*"] } });
     await client.patchSubscription("sub-1", { filter: { types: ["github.issue.opened"], conditions: [{ field: "conclusion", operator: "in", values: ["failure"] }] } });
     await client.patchSubscription("sub-1", { enabled: false });

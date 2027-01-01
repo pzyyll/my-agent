@@ -62,7 +62,7 @@ func siTimeField(t *testing.T, sub map[string]any, key string) time.Time {
 
 func siCreateSub(t *testing.T, consumerID, sourceID string, extra map[string]any) map[string]any {
 	t.Helper()
-	body := map[string]any{"consumer_id": consumerID, "source_id": sourceID}
+	body := map[string]any{"consumer_id": consumerID, "source_id": sourceID, "title": "Instructions test subscription"}
 	for k, v := range extra {
 		body[k] = v
 	}
@@ -356,9 +356,9 @@ func TestInstructionsManagementRESTLifecycle(t *testing.T) {
 		name string
 		body map[string]any
 	}{
-		{"null instructions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "instructions": nil}},
-		{"nul instructions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "instructions": "a\x00b"}},
-		{"too long instructions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "instructions": tooLong}},
+		{"null instructions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "title": "Instructions test subscription", "instructions": nil}},
+		{"nul instructions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "title": "Instructions test subscription", "instructions": "a\x00b"}},
+		{"too long instructions", map[string]any{"consumer_id": consumer, "source_id": src.sourceID, "title": "Instructions test subscription", "instructions": tooLong}},
 	} {
 		rxExpectProblem(t, http.MethodPost, "/api/v1/subscriptions", adminToken, tc.body, http.StatusBadRequest)
 	}

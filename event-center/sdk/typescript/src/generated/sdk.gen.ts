@@ -610,7 +610,7 @@ export const getSubscription = <ThrowOnError extends boolean = false>(options: O
 });
 
 /**
- * Updates enabled state, filter, scope compatibility or persisted instructions. instructions and expected_revision must be submitted together; a stale expected_revision returns 409 with problem type about:blank#instructions_conflict. Other updates leave instructions and instructions_revision unchanged.
+ * Updates title, enabled state, filter, scope compatibility or persisted instructions. title is trimmed and must be non-empty when provided. instructions and expected_revision must be submitted together; a stale expected_revision returns 409 with problem type about:blank#instructions_conflict. Other updates leave instructions and instructions_revision unchanged.
  */
 export const patchSubscription = <ThrowOnError extends boolean = false>(options: Options<PatchSubscriptionData, ThrowOnError>): RequestResult<PatchSubscriptionResponses, PatchSubscriptionErrors, ThrowOnError> => (options.client ?? client).patch<PatchSubscriptionResponses, PatchSubscriptionErrors, ThrowOnError>({
     security: [{

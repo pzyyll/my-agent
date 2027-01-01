@@ -256,7 +256,7 @@ describe("ReceiverClient request contract", () => {
     const { fetchImpl, calls } = recordFetch((call) => {
       if (call.method === "DELETE") return new Response(null, { status: 204 });
       if (call.url.endsWith("/ack") || call.url.endsWith("/nack")) return Response.json({ id: "del-1", status: "acknowledged" });
-      if (call.url.includes("/receiver/subscriptions/")) return Response.json({ id: "sub/1", enabled: true });
+      if (call.url.includes("/receiver/subscriptions/")) return Response.json({ id: "sub/1", title: "Receiver alerts", enabled: true });
       if (call.url.includes("/receiver/subscriptions?")) return Response.json({ items: [] });
       if (call.url.includes("/receiver/sources/")) return Response.json({ source: { id: "src-1", provider: "github" } });
       if (call.url.includes("/receiver/deliveries?")) return Response.json({ items: [] });
@@ -268,8 +268,8 @@ describe("ReceiverClient request contract", () => {
 
     expect(await client.getReceiver()).toEqual({ connection_id: "conn-1", consumer_id: "cons-1", name: "pi session", status: "active" });
     expect(await client.listSubscriptions({ limit: 20, cursor: "cur/=+" })).toEqual({ items: [] });
-    expect(await client.getSubscription("sub/1")).toEqual({ id: "sub/1", enabled: true });
-    expect(await client.patchSubscription("sub/1", { enabled: false })).toEqual({ id: "sub/1", enabled: true });
+    expect(await client.getSubscription("sub/1")).toEqual({ id: "sub/1", title: "Receiver alerts", enabled: true });
+    expect(await client.patchSubscription("sub/1", { enabled: false })).toEqual({ id: "sub/1", title: "Receiver alerts", enabled: true });
     expect(await client.deleteSubscription("sub/1")).toBeUndefined();
     expect(await client.getSource("src-1")).toEqual({ source: { id: "src-1", provider: "github" } });
     expect(await client.listDeliveries({ subscription_id: "sub/1", limit: 5, cursor: "c1", status: "retry", event_id: "evt-1" })).toEqual({ items: [] });

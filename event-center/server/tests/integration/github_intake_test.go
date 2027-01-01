@@ -181,6 +181,7 @@ func TestGitHubDurableReceipt(t *testing.T) {
 	subResp, subData := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
 		"consumer_id": consumerID,
 		"source_id":   sourceID,
+		"title":       "GitHub intake subscription",
 		"filter": map[string]any{
 			"types": []string{"github.pull_request.edited", "github.pull_request.synchronize"},
 		},
@@ -628,6 +629,7 @@ func TestGitHubRawExpiry(t *testing.T) {
 	subResp, subData := call(t, http.MethodPost, "/api/v1/subscriptions", adminToken, map[string]any{
 		"consumer_id": consumerID,
 		"source_id":   sourceID,
+		"title":       "GitHub raw expiry subscription",
 		"filter":      map[string]any{"types": []string{"github.pull_request.edited"}},
 	}, nil)
 	if subResp.StatusCode != http.StatusCreated {

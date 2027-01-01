@@ -4,6 +4,7 @@
 // closing the Event Center metadata. One-time secrets and raw upstream error bodies never leave these tools.
 import { EventCenterClient, EventCenterError, MissingConsumerIdError } from "./client.ts";
 import { assertValidInstructions, hasOwn } from "./instructions.ts";
+import { MAX_SUBSCRIPTION_TITLE_CODE_POINTS, normalizeSubscriptionTitle, subscriptionTitleCodePointLength } from "./title.ts";
 
 export type GitHubHookInfo = { id: string | number; url?: string; events?: string[]; active?: boolean };
 export type GitHubRegistrar = {
@@ -285,10 +286,30 @@ function optionalInstructions(input: Record<string, unknown>, operation: string)
   return input.instructions;
 }
 
+function automaticSubscriptionTitle(candidates: Array<string | undefined>, fallback: string): string {
+  for (const candidate of [...candidates, fallback]) {
+    if (typeof candidate !== "string") continue;
+    const singleLine = candidate.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    if (!singleLine) continue;
+    if (subscriptionTitleCodePointLength(singleLine) <= MAX_SUBSCRIPTION_TITLE_CODE_POINTS) return singleLine;
+    let truncated = "";
+    let count = 0;
+    for (const codePoint of singleLine) {
+      if (count >= MAX_SUBSCRIPTION_TITLE_CODE_POINTS) break;
+      truncated += codePoint;
+      count += 1;
+    }
+    const trimmed = truncated.trim();
+    if (trimmed) return trimmed;
+  }
+  return "Subscription";
+}
+
 async function ensureSubscription(
   client: EventCenterClient,
   consumerId: string,
   sourceId: string,
+  title: string,
   filter: Record<string, unknown>,
   instructions?: string,
 ): Promise<EnsureSubscriptionResult> {
@@ -306,7 +327,7 @@ async function ensureSubscription(
   const existing = await findSubscription(client, consumerId, sourceId);
   if (existing) return check(existing);
   try {
-    const body = { consumer_id: consumerId, source_id: sourceId, filter, ...(instructions !== undefined ? { instructions } : {}) };
+    const body = { consumer_id: consumerId, source_id: sourceId, title, filter, ...(instructions !== undefined ? { instructions } : {}) };
     return { subscription: await client.createSubscription(body), changed: true };
   } catch (error) {
     if (error instanceof EventCenterError && error.status === 409) {
@@ -467,7 +488,8 @@ export function createAgentTools(options: AgentToolsOptions) {
       let subscription: any;
       if (consumerId) {
         const requestedFilter = explicitFilter ?? { types: REPO_SUBSCRIPTION_TYPES };
-        const ensured = await ensureSubscription(client, consumerId, source.id, requestedFilter);
+        const subscriptionTitle = automaticSubscriptionTitle([source?.name, input.name], `GitHub ${input.repository}`);
+        const ensured = await ensureSubscription(client, consumerId, source.id, subscriptionTitle, requestedFilter);
         subscription = ensured.subscription;
         if (ensured.pendingReason) reasons.push(ensured.pendingReason);
       }
@@ -507,7 +529,8 @@ export function createAgentTools(options: AgentToolsOptions) {
       let subscription: any;
       let pendingReason: string | undefined;
       if (consumerId) {
-        const ensured = await ensureSubscription(client, consumerId, source.id, { types: RELEASE_SUBSCRIPTION_TYPES });
+        const subscriptionTitle = automaticSubscriptionTitle([source?.name, input.name], `Release ${input.repository}`);
+        const ensured = await ensureSubscription(client, consumerId, source.id, subscriptionTitle, { types: RELEASE_SUBSCRIPTION_TYPES });
         subscription = ensured.subscription;
         pendingReason = ensured.pendingReason;
       }
@@ -525,24 +548,26 @@ export function createAgentTools(options: AgentToolsOptions) {
     events_list_subscriptions: listTool("list_subscriptions", (query) => client.listSubscriptions(query)),
     async events_subscribe(input: Record<string, unknown>) {
       await authorize({ operation: "subscribe", repository: "*" });
+      const title = normalizeSubscriptionTitle(input?.title, "events_subscribe");
       const explicitFilter = input.filter === undefined ? undefined : explicitFilterObject(input.filter);
       if (typeof input.consumer_id === "string" && typeof input.source_id === "string") {
         const filter = explicitFilter ?? {};
         const instructions = optionalInstructions(input, "events_subscribe");
-        const ensured = await ensureSubscription(client, input.consumer_id, input.source_id, filter, instructions);
+        const ensured = await ensureSubscription(client, input.consumer_id, input.source_id, title, filter, instructions);
         if (ensured.pendingReason) return { subscription: ensured.subscription, pending_repair: subscriptionPendingRepair(input.source_id, ensured.pendingReason, ensured.subscription) };
         return ensured.subscription;
       }
-      return client.createSubscription(input);
+      return client.createSubscription({ ...input, title });
     },
-    async events_ensure_subscription(input: { consumer_id: string; source_id: string; filter?: Record<string, unknown>; instructions?: string }) {
+    async events_ensure_subscription(input: { consumer_id: string; source_id: string; title: string; filter?: Record<string, unknown>; instructions?: string }) {
       await authorize({ operation: "subscribe", repository: "*" });
       const consumerId = typeof input?.consumer_id === "string" && input.consumer_id.trim() !== "" ? input.consumer_id : options.consumerId;
       if (!consumerId) throw new MissingConsumerIdError("events_ensure_subscription");
       if (typeof input?.source_id !== "string" || input.source_id.trim() === "") throw new ToolStateError("source_id_invalid");
+      const title = normalizeSubscriptionTitle((input ?? {}).title, "events_ensure_subscription");
       const instructions = optionalInstructions((input ?? {}) as Record<string, unknown>, "events_ensure_subscription");
       const explicitFilter = input.filter === undefined ? undefined : explicitFilterObject(input.filter);
-      const ensured = await ensureSubscription(client, consumerId, input.source_id, explicitFilter ?? {}, instructions);
+      const ensured = await ensureSubscription(client, consumerId, input.source_id, title, explicitFilter ?? {}, instructions);
       const pendingRepair = ensured.pendingReason ? subscriptionPendingRepair(input.source_id, ensured.pendingReason, ensured.subscription) : undefined;
       return {
         changed: ensured.changed,

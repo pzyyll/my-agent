@@ -158,7 +158,7 @@ func subscriptionAPI(r store.SubscriptionRow) gen.Subscription {
 		updatedBy = gen.SubscriptionInstructionsUpdatedByLegacy
 	}
 	return gen.Subscription{
-		Id: uid(r.ID), ConsumerId: uid(r.ConsumerID), SourceId: uid(r.SourceID), Enabled: r.Enabled, Filter: filter,
+		Id: uid(r.ID), ConsumerId: uid(r.ConsumerID), SourceId: uid(r.SourceID), Title: r.Title, Enabled: r.Enabled, Filter: filter,
 		ScopeMode: gen.SubscriptionScopeMode(scopeMode), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Instructions: &instructions, InstructionsRevision: &revision, InstructionsUpdatedAt: &updatedAt, InstructionsUpdatedBy: &updatedBy,
 	}

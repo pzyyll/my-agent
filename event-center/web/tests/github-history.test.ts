@@ -249,12 +249,13 @@ const activeSub = {
   id: "sub-1",
   source_id: "src-gh",
   consumer_id: "con-1",
+  title: "PR watch",
   enabled: true,
   filter: { types: ["github.pull_request.*"], exclude_actors: ["dependabot[bot]"] },
 };
 const disabledSub = { ...activeSub, id: "sub-disabled", enabled: false };
 const otherSourceSub = { ...activeSub, id: "sub-other", source_id: "src-other" };
-const secondActiveSub = { id: "sub-2", source_id: "src-gh", consumer_id: "con-2", enabled: true, filter: {} };
+const secondActiveSub = { id: "sub-2", source_id: "src-gh", consumer_id: "con-2", title: "All events", enabled: true, filter: {} };
 
 function buttonTagFor(html: string, text: string): string | undefined {
   const tags = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
