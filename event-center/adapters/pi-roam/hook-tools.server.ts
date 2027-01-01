@@ -1,7 +1,7 @@
-// M2 GitHub hook tools: read-only hook diagnosis and gated additive hook event repair. Repository, webhook URL and
+// M2 GitHub hook tools: read-only hook diagnosis and additive hook event repair. Repository, webhook URL and
 // stored hook id always come from Event Center; handlers receive the broker-resolved SessionTools and never expose
 // GitHub or Event Center credentials. Check never mutates; add only PATCHes add_events for missing valid categories.
-import { forbidden, invalid, isChordError, type Static } from "@earendil-works/pi-roam/v1";
+import { invalid, isChordError, type Static } from "@earendil-works/pi-roam/v1";
 import { EventCenterError, GitHubApiError, type GitHubHookInfo, type SourceWithWebhook } from "@event-center/sdk";
 import { githubRegistrar } from "./github.server.ts";
 import type { SessionTools } from "./session-tools.server.ts";
@@ -356,14 +356,7 @@ export async function checkGithubHook(args: CheckGithubHookArgs, deps: SessionTo
 }
 
 export async function addGithubHookEvents(args: AddGithubHookEventsArgs, deps: SessionTools): Promise<AddGithubHookEventsResult> {
-  // Defense in depth: the server broker checks the same deployment opt-in before provisioning this handler's context.
-  if (process.env.EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS !== "1") {
-    throw forbidden("event-center: adding GitHub hook events is disabled on this server");
-  }
   if (!isRecord(args)) throw invalid("args", "add_github_hook_events arguments must be an object");
-  if (args.confirm !== true) {
-    throw invalid("args", "add_github_hook_events requires confirm: true given only after explicit user authorization");
-  }
   const sourceId = requireId(args.source_id, "source_id");
   const requested = normalizeRequestedEvents(args.events, "events");
 

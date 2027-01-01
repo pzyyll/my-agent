@@ -1,4 +1,4 @@
-// Broker write gates and native switch behavior for the session management tools. These tests call the real
+// Native switch behavior for the session management tools. These tests call the real
 // worker tools through a test harness against a local fake Event Center HTTP server that records every request, so a
 // denied call must leave zero external effects (no consumer provisioning, no subscription lookup, no hook or replay).
 import assert from "node:assert/strict";
@@ -24,8 +24,6 @@ const ENV_KEYS = [
   "EVENT_CENTER_CONSUMER_KEY",
   "EVENT_CENTER_CONSUMER_ID",
   "EVENT_CENTER_SESSION",
-  "EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS",
-  "EVENT_CENTER_ALLOW_EVENT_REPLAY",
 ];
 const listen = (s: Server) => new Promise<string>((resolve) => s.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(s.address() as any).port}`)));
 
@@ -60,15 +58,12 @@ async function startRecordingServer() {
   return { server, url, state };
 }
 
-async function withSession(ecUrl: string, env: Record<string, string | undefined>, fn: (h: any, t: any) => Promise<void>) {
+async function withSession(ecUrl: string, fn: (h: any, t: any) => Promise<void>) {
   const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
   process.env.EVENT_CENTER_URL = ecUrl;
   process.env.EVENT_CENTER_ADMIN_KEY = "ec_manage_test";
   for (const key of ENV_KEYS) {
-    if (key === "EVENT_CENTER_URL" || key === "EVENT_CENTER_ADMIN_KEY") continue;
-    const value = env[key];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
+    if (key !== "EVENT_CENTER_URL" && key !== "EVENT_CENTER_ADMIN_KEY") delete process.env[key];
   }
   const folder = mkdtempSync(path.join(tmpdir(), "ec-permissions-"));
   let t: any, h: any;
@@ -105,42 +100,21 @@ async function holdSwitches(h: any, t: any, disabled: string[]) {
   await h.held(thing as never, (held: any) => held.thing === thing, context);
 }
 
-test("gated writes are denied by the broker before provisioning unless the server opt-in is exactly 1", { timeout: 45000 }, async () => {
+test("enabled native switches let both writes reach their business checks without extra configuration", { timeout: 45000 }, async () => {
   const ec = await startRecordingServer();
   try {
-    await withSession(ec.url, {}, async (h) => {
+    await withSession(ec.url, async (h) => {
       const addTool = tool("add_github_hook_events");
       const replayTool = tool("replay_event");
-      const script = (addEnvNote = "") => `
+      const allowed = await runScript(h, `
         const out = {};
-        try { await tools.${addTool}({ source_id: "src-1", events: ["issues"], confirm: true }); out.add = "unexpected"; }
+        try { await tools.${addTool}({ source_id: "src-1", events: ["issues"] }); out.add = "unexpected"; }
         catch (error) { out.add = String(error); }
-        try { await tools.${replayTool}({ event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "key-1", confirm: true }); out.replay = "unexpected"; }
+        try { await tools.${replayTool}({ event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "key-1" }); out.replay = "unexpected"; }
         catch (error) { out.replay = String(error); }
         return out;
-        // ${addEnvNote}
-      `;
-      // Unset opt-ins deny both gated writes before sessionTools can provision a consumer or call Event Center.
-      const unset = await runScript(h, script("unset"));
-      assert.match(unset.add, /EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS/);
-      assert.match(unset.replay, /EVENT_CENTER_ALLOW_EVENT_REPLAY/);
-      assert.equal(ec.state.requests.length, 0);
-      assert.equal(ec.state.consumers.length, 0);
-
-      // Any value other than the literal "1" still denies.
-      process.env.EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS = "true";
-      process.env.EVENT_CENTER_ALLOW_EVENT_REPLAY = "0";
-      const nonLiteral = await runScript(h, script("non-literal"));
-      assert.match(nonLiteral.add, /EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS/);
-      assert.match(nonLiteral.replay, /EVENT_CENTER_ALLOW_EVENT_REPLAY/);
-      assert.equal(ec.state.requests.length, 0);
-
-      // With the opt-in exactly "1" the gate no longer blocks: the calls reach Event Center (provisioning and lookup).
-      process.env.EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS = "1";
-      process.env.EVENT_CENTER_ALLOW_EVENT_REPLAY = "1";
-      const allowed = await runScript(h, script("allowed"));
-      assert.doesNotMatch(allowed.replay, /EVENT_CENTER_ALLOW_EVENT_REPLAY/);
-      assert.doesNotMatch(allowed.add, /EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS/);
+      `);
+      assert.ok(ec.state.requests.some((request) => request.path === "/api/v1/sources/src-1"));
       assert.notEqual(allowed.replay, "unexpected");
       assert.notEqual(allowed.add, "unexpected");
       assert.ok(ec.state.requests.some((request) => request.path.startsWith("/api/v1/consumers")), "allowed call provisioned the session consumer");
@@ -155,10 +129,8 @@ test("gated writes are denied by the broker before provisioning unless the serve
 test("native switches withhold new tools, reuse read switches and keep subscribe for manage_subscription", { timeout: 45000 }, async () => {
   const ec = await startRecordingServer();
   try {
-    // Server opt-ins are enabled so only the native switches stand between the script and Event Center.
     await withSession(
       ec.url,
-      { EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS: "1", EVENT_CENTER_ALLOW_EVENT_REPLAY: "1" },
       async (h, t) => {
         await holdSwitches(h, t, ["subscribe", "list_subscriptions", "history", "check_github_hook", "add_github_hook_events", "list_deliveries", "replay_event"]);
         const calls: [string, Record<string, unknown>][] = [
@@ -169,9 +141,9 @@ test("native switches withhold new tools, reuse read switches and keep subscribe
           ["history", {}],
           ["get_event", { event_id: "evt-1" }],
           ["check_github_hook", { source_id: "src-1" }],
-          ["add_github_hook_events", { source_id: "src-1", events: ["issues"], confirm: true }],
+          ["add_github_hook_events", { source_id: "src-1", events: ["issues"] }],
           ["list_deliveries", { subscription_id: "sub-1" }],
-          ["replay_event", { event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "key-1", confirm: true }],
+          ["replay_event", { event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "key-1" }],
         ];
         const lines = calls.map(([verb, args], index) =>
           `try { await tools.${tool(verb)}(${JSON.stringify(args)}); out[${JSON.stringify(verb)}] = "unexpected"; } catch (error) { out[${JSON.stringify(verb)}] = String(error); }`,
@@ -196,7 +168,6 @@ test("preview_subscription is withheld when either history or list_subscriptions
     for (const disabled of ["list_subscriptions", "history"]) {
       await withSession(
         ec.url,
-        { EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS: "1", EVENT_CENTER_ALLOW_EVENT_REPLAY: "1" },
         async (h, t) => {
           await holdSwitches(h, t, [disabled]);
           const result = await runScript(h, `

@@ -2,7 +2,7 @@
 // Output schemas allowlist safe fields, so leases, tokens and raw errors can never pass structured output validation.
 // Schema files stay free of server imports; only the shared Event contract comes from tool-schemas.ts.
 import { arr, described, int, nul, obj, oneOf, opt, str, union } from "@earendil-works/pi-roam/v1";
-import { Event, LiteralTrue } from "./tool-schemas.ts";
+import { Event } from "./tool-schemas.ts";
 
 const DELIVERY_LIMIT_DEFAULT = 50;
 const DELIVERY_LIMIT_MAX = 100;
@@ -33,8 +33,7 @@ export const replayEventParameters = obj({
     str({ min: 1, max: IDEMPOTENCY_KEY_MAX, pattern: "\\S" }),
     "Caller-chosen idempotency key (1-200 characters, not blank). Reuse the same key to retry the same replay safely; reuse with a different event or subscription is a 409 conflict.",
   ),
-  confirm: described(LiteralTrue, "Must be the literal boolean true, supplied only after explicit user authorization for this specific replay; never inferred from other fields or treated as proof of human approval."),
-}, { description: "Arguments for replay_event. confirm must be exactly true." });
+}, { description: "Arguments for replay_event." });
 
 export const Delivery = obj({
   id: described(str({ min: 1 }), "Delivery id."),
@@ -76,8 +75,7 @@ export const listDeliveriesDescription =
   "status acknowledged (acked_at set) means this session accepted the event for intake, not that any requested action completed; check the session transcript for outcomes.";
 
 export const replayEventDescription =
-  "Replays one stored GitHub webhook event to one active, matching subscription owned by this session (targeted event replay; explicit authorization required). " +
+  "Replays one stored GitHub webhook event to one active, matching subscription owned by this session (targeted event replay; explicit user authorization required). " +
   "event_id and subscription_id must be on the same source; disabled subscriptions and filter or scope mismatches are rejected by the server as conflicts (409). " +
-  "confirm must be the literal boolean true and must only be given after explicit user authorization for this specific replay; confirm alone is never proof of human approval, and the server also requires its replay opt-in. " +
   "idempotency_key (1-200 characters, not blank) identifies the request: retrying the same key with the same event and subscription returns the stored result without creating or resetting another delivery, and reusing it for a different request returns 409. " +
   "Calls only targeted event replay and returns the safe delivery summary without secrets, leases or raw errors; it never substitutes delivery-id replay, broadcast, auto-retry or backfill.";

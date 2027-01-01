@@ -150,19 +150,6 @@ function decode(parameters: any, name: string, args: unknown): any {
   return validateToolArguments({ name, parameters } as any, { type: "toolCall", id: "test-call", name, arguments: args as any });
 }
 
-async function withHookAdditions<T>(enabled: boolean, run: () => Promise<T>): Promise<T> {
-  const key = "EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS";
-  const saved = process.env[key];
-  if (enabled) process.env[key] = "1";
-  else delete process.env[key];
-  try {
-    return await run();
-  } finally {
-    if (saved === undefined) delete process.env[key];
-    else process.env[key] = saved;
-  }
-}
-
 function rejects(parameters: any, name: string, args: unknown) {
   assert.throws(() => decode(parameters, name, args), /Validation failed|Invalid arguments/);
 }
@@ -440,49 +427,29 @@ test("check_github_hook rejects invalid inputs, foreign subscriptions and non-Gi
   }
 });
 
-test("add_github_hook_events rejects disabled server gate and unconfirmed or invalid requests before any lookup", async () => {
+test("add_github_hook_events rejects invalid categories before any lookup", async () => {
   const fixture = await startFixture();
   try {
     fixture.ec.sources["src-gh"] = githubSource();
     fixture.gh.hooks = [hook(9001, WEBHOOK_URL, true, ["issues"])];
     const deps = sessionDeps(fixture);
-    const valid = { source_id: "src-gh", events: ["pull_request"], confirm: true as const };
-    await withHookAdditions(false, async () => {
-      await assert.rejects(
-        () => addGithubHookEvents(valid as any, deps),
-        (error: any) => error?.code === "forbidden" && /disabled/i.test(String(error?.message)),
-      );
-    });
-    await withHookAdditions(true, async () => {
-      for (const bad of [
-        { ...valid, confirm: false },
-        { ...valid, confirm: "true" },
-        { ...valid, confirm: 1 },
-        { ...valid, confirm: null },
-        { source_id: "src-gh", events: ["pull_request"] },
-        { ...valid, events: ["*"] },
-        { ...valid, events: ["Bad-Event"] },
-        { ...valid, events: ["issues", "bad name"] },
-        { ...valid, events: [] },
-        { ...valid, events: "issues" },
-        { ...valid, source_id: "" },
-      ]) {
-        await assert.rejects(() => addGithubHookEvents(bad as any, deps), (error: any) => error?.code === "invalid");
-      }
-    });
+    const valid = { source_id: "src-gh", events: ["pull_request"] };
+    for (const bad of [
+      { ...valid, events: ["*"] },
+      { ...valid, events: ["Bad-Event"] },
+      { ...valid, events: ["issues", "bad name"] },
+      { ...valid, events: [] },
+      { ...valid, events: "issues" },
+      { ...valid, source_id: "" },
+    ]) {
+      await assert.rejects(() => addGithubHookEvents(bad as any, deps), (error: any) => error?.code === "invalid");
+    }
     assert.equal(fixture.ec.requests.length, 0, "denied calls never look up Event Center");
     assert.equal(fixture.gh.requests.length, 0, "denied calls never call GitHub");
-    // Schema: confirm must be literal true, not coerced from "true", 1 or "1".
     assert.deepEqual(decode(addGithubHookEventsParameters, "add_github_hook_events", valid), valid);
-    const future = decode(addGithubHookEventsParameters, "add_github_hook_events", { source_id: "src-gh", events: ["future_event"], confirm: true });
+    const future = decode(addGithubHookEventsParameters, "add_github_hook_events", { source_id: "src-gh", events: ["future_event"] });
     assert.deepEqual(future.events, ["future_event"]);
     for (const bad of [
-      { source_id: "src-gh", events: ["pull_request"] },
-      { ...valid, confirm: false },
-      { ...valid, confirm: "true" },
-      { ...valid, confirm: 1 },
-      { ...valid, confirm: "1" },
-      { ...valid, confirm: null },
       { ...valid, events: ["*"] },
       { ...valid, events: ["Bad-Event"] },
       { ...valid, events: [] },
@@ -500,10 +467,7 @@ test("add_github_hook_events PATCHes only missing deduplicated categories and ve
     fixture.ec.sources["src-gh"] = githubSource();
     fixture.gh.hooks = [hook(9001, WEBHOOK_URL, true, ["issues", "release"])];
     const deps = sessionDeps(fixture);
-    const result = await withHookAdditions(true, () =>
-      // future_event is syntactically valid but not in any hardcoded list: GitHub decides whether it exists.
-      addGithubHookEvents({ source_id: "src-gh", events: ["issues", "pull_request", "issues", "workflow_run", "future_event"], confirm: true }, deps),
-    );
+    const result = await addGithubHookEvents({ source_id: "src-gh", events: ["issues", "pull_request", "issues", "workflow_run", "future_event"] }, deps);
     const issue = checkValue(addGithubHookEventsResult, result);
     assert.equal(issue, undefined, `result rejected: ${issue}`);
     assert.ok(addGithubHookEventsDescription.length > 0);
@@ -542,9 +506,7 @@ test("add_github_hook_events is a no-op when all requested categories are regist
     fixture.ec.sources["src-gh"] = githubSource();
     fixture.gh.hooks = [hook(9001, WEBHOOK_URL, true, ["issues", "pull_request", "release"])];
     const deps = sessionDeps(fixture);
-    const result = await withHookAdditions(true, () =>
-      addGithubHookEvents({ source_id: "src-gh", events: ["issues", "pull_request"], confirm: true }, deps),
-    );
+    const result = await addGithubHookEvents({ source_id: "src-gh", events: ["issues", "pull_request"] }, deps);
     assert.equal(checkValue(addGithubHookEventsResult, result), undefined, `result rejected: ${checkValue(addGithubHookEventsResult, result)}`);
     assert.equal(result.changed, false);
     assert.deepEqual(result.added, []);
@@ -573,9 +535,7 @@ test("check and add treat registered events [\"*\"] as full coverage and refuse 
     assert.deepEqual(check.missing, []);
     assert.deepEqual(check.reasons, []);
 
-    const add = await withHookAdditions(true, () =>
-      addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"], confirm: true }, deps),
-    );
+    const add = await addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"] }, deps);
     assert.equal(checkValue(addGithubHookEventsResult, add), undefined, `result rejected: ${checkValue(addGithubHookEventsResult, add)}`);
     assert.equal(add.changed, false);
     assert.deepEqual(add.added, []);
@@ -592,7 +552,7 @@ test("check and add treat registered events [\"*\"] as full coverage and refuse 
     assert.deepEqual(unknown.reasons, ["github_hook_events_unknown"]);
     const beforePatches = fixture.gh.requests.filter((request) => request.method === "PATCH").length;
     await assert.rejects(
-      () => withHookAdditions(true, () => addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"], confirm: true }, deps)),
+      () => addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"] }, deps),
       (error: any) => /github_hook_events_unknown/.test(String(error?.message)),
     );
     assert.equal(fixture.gh.requests.filter((request) => request.method === "PATCH").length, beforePatches);
@@ -610,7 +570,7 @@ test("add_github_hook_events fails safely when post-write verification still mis
     fixture.gh.applyAddEvents = false;
     const deps = sessionDeps(fixture);
     await assert.rejects(
-      () => withHookAdditions(true, () => addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"], confirm: true }, deps)),
+      () => addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"] }, deps),
       (error: any) => {
         assert.match(String(error?.message), /github_hook_verification_failed/);
         assert.ok(!String(error?.message).includes(TOKEN));
@@ -636,7 +596,7 @@ test("add_github_hook_events rejects inactive, mismatched, ambiguous, missing or
     const deps = sessionDeps(fixture);
     const run = async (pattern: RegExp) => {
       await assert.rejects(
-        () => withHookAdditions(true, () => addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"], confirm: true }, deps)),
+        () => addGithubHookEvents({ source_id: "src-gh", events: ["pull_request"] }, deps),
         (error: any) => {
           const message = String(error?.message ?? error);
           assert.match(message, pattern);
@@ -681,7 +641,7 @@ test("add_github_hook_events rejects inactive, mismatched, ambiguous, missing or
     };
     const beforeGeneric = fixture.gh.requests.length;
     await assert.rejects(
-      () => withHookAdditions(true, () => addGithubHookEvents({ source_id: "src-generic", events: ["pull_request"], confirm: true }, deps)),
+      () => addGithubHookEvents({ source_id: "src-generic", events: ["pull_request"] }, deps),
       (error: any) => error?.code === "invalid",
     );
     assert.equal(fixture.gh.requests.length, beforeGeneric, "non-GitHub sources never reach GitHub");

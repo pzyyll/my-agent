@@ -6,7 +6,7 @@ import { eventCenterPlugin } from "./plugin.ts";
 import { messages } from "./messages.ts";
 
 // Broker parameter schemas stay on the simple builders the Go/Pi host builds contracts from. The session tool
-// handlers validate the exact action shapes, filters, literal confirm and path-like arguments on the server.
+// handlers validate the exact action shapes, filters and path-like arguments on the server.
 
 /** Event Center tool switches in Settings order: the original ten keep their names so stored disabled choices stay valid. */
 export const EVENT_CENTER_SWITCHES = [
@@ -75,7 +75,7 @@ export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
       subscription_id: opt(unknown()),
       events: opt(unknown()),
     }), unknown()),
-    addGithubHookEvents: method(obj({ source_id: str({ min: 1 }), events: unknown(), confirm: unknown() }), unknown()),
+    addGithubHookEvents: method(obj({ source_id: str({ min: 1 }), events: unknown() }), unknown()),
     getEvent: method(obj({ event_id: str({ min: 1 }) }), unknown()),
     listDeliveries: method(obj({
       subscription_id: str({ min: 1 }),
@@ -88,7 +88,6 @@ export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
       event_id: str({ min: 1 }),
       subscription_id: str({ min: 1 }),
       idempotency_key: unknown(),
-      confirm: unknown(),
     }), unknown()),
     unsubscribe: method(obj({ subscription_id: str() }), unknown()),
     pause: method(obj({ source_id: str() }), unknown()),

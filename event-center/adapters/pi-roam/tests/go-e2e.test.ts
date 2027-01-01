@@ -272,8 +272,6 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
       try { const r = await fetch(goUrl + "/readyz"); if (r.status === 200) return true; } catch {}
       return undefined;
     }, "Go server /readyz", 45000);
-    process.env.EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS = "1";
-    process.env.EVENT_CENTER_ALLOW_EVENT_REPLAY = "1";
     process.env.EVENT_CENTER_URL = baseUrl;
     process.env.EVENT_CENTER_ADMIN_KEY = adminKey;
     process.env.EVENT_CENTER_GITHUB_API_URL = ghUrl;
@@ -345,10 +343,10 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.ok(!diagnosis.error, diagnosis.error);
     assert.deepEqual(diagnosis.missing, ["push"]);
     assert.equal(gh.patches.length, 0);
-    const repair = await callTool("add_github_hook_events", { ...hookArgs, confirm: true });
+    const repair = await callTool("add_github_hook_events", { ...hookArgs });
     assert.ok(!repair.error, repair.error);
     assert.deepEqual(repair.added, ["push"]);
-    assert.equal((await callTool("add_github_hook_events", { ...hookArgs, confirm: true })).changed, false);
+    assert.equal((await callTool("add_github_hook_events", { ...hookArgs })).changed, false);
     assert.deepEqual(gh.patches, [{ add_events: ["push"] }]);
     const manageTool = agentTool(EventCenterToolsKind.name, "manage_subscription");
     const getTool = agentTool(EventCenterToolsKind.name, "get_subscription");
@@ -727,7 +725,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     assert.deepEqual(deliveries.items.map((row: { id: string }) => row.id), [acked2.id]);
     assert.equal(deliveries.items[0].status, "acknowledged");
     assert.ok(!("last_error" in deliveries.items[0]) && !("lease_token" in deliveries.items[0]));
-    const replayArgs = { ...target, idempotency_key: randomUUID(), confirm: true };
+    const replayArgs = { ...target, idempotency_key: randomUUID() };
     const replayed = await callTool("replay_event", replayArgs);
     assert.ok(!replayed.error, replayed.error);
     assert.equal(replayed.id, acked2.id);
@@ -770,7 +768,7 @@ test("real Go Event Center -> Pi test host: instruction creates subscription and
     await new Promise<void>((resolve) => ghServer.close(() => resolve()));
     for (const sock of [...proxyStats.sockets]) sock.destroy();
     await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
-    for (const key of ["EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS", "EVENT_CENTER_ALLOW_EVENT_REPLAY", "EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_WAIT_SECONDS", "EVENT_CENTER_POLL_INTERVAL_MS", "EVENT_CENTER_LIMIT", "EVENT_CENTER_SESSION"]) {
+    for (const key of ["EVENT_CENTER_URL", "EVENT_CENTER_ADMIN_KEY", "EVENT_CENTER_CONSUMER_ID", "EVENT_CENTER_CONSUMER_KEY", "EVENT_CENTER_GITHUB_API_URL", "EVENT_CENTER_GITHUB_TOKEN", "EVENT_CENTER_WAIT_SECONDS", "EVENT_CENTER_POLL_INTERVAL_MS", "EVENT_CENTER_LIMIT", "EVENT_CENTER_SESSION"]) {
       if (savedEnv[key] === undefined) delete process.env[key]; else process.env[key] = savedEnv[key];
     }
     try { rmSync(tempRoot, { recursive: true, force: true }); } catch {}

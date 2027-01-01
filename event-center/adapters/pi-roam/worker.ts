@@ -66,9 +66,7 @@ const INSTRUCTIONS =
   "against stored events without writing or creating deliveries; history and get_event read stored events; " +
   "list_deliveries reads safe delivery records for one owned subscription. " +
   "check_github_hook reads GitHub hook state without changing it; add_github_hook_events adds only missing hook " +
-  "categories after explicit user authorization, literal confirm: true and the server opt-in " +
-  "EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS=1; replay_event replays one event to one owned subscription after explicit " +
-  "user authorization, literal confirm: true and the server opt-in EVENT_CENTER_ALLOW_EVENT_REPLAY=1. " +
+  "categories. replay_event replays one event to one owned subscription. Both writes require explicit user authorization. " +
   "unsubscribe deletes only this session's subscription; pause and resume affect the shared source. " +
   "list_sources, list_subscriptions and history return arrays by default; pass page: true for { items, next_cursor? } and follow next_cursor as cursor in query. " +
   "The Event Center consumer is provisioned automatically for this session; deliveries reuse the server's single " +

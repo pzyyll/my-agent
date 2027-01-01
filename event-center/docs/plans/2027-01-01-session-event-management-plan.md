@@ -6,7 +6,7 @@
 
 **Assumptions:** Keep SDK and provider callers compatible. Retire three agent verbs, not the `subscribe` switch. Do not alter existing user switches. Scope this iteration to the adapter and SDK. No production changes.
 
-**Architecture:** The worker publishes closed, typed inputs and structured results. The worker-only broker derives the consumer, verifies subscription ownership, and uses generated SDK operations. Native switches control visibility and execution. Two independent server opt-ins keep shared hook edits and replay off even for existing installations.
+**Architecture:** The worker publishes closed, typed inputs and structured results. The worker-only broker derives the consumer, verifies subscription ownership, and uses generated SDK operations. Native switches control visibility and execution.
 
 **Tech Stack:** TypeScript, Pi Roam, Node tests, Bun, generated OpenAPI client, GitHub REST and gh.
 
@@ -22,7 +22,7 @@ Paths are relative to `event-center/adapters/pi-roam/` unless specified. Each ow
 
 ### Shared interfaces
 
-For every new snake_case verb export `<lowerCamelVerb>Parameters`, `<lowerCamelVerb>Result`, `<lowerCamelVerb>Description` from the corresponding schema file. Use Pi Roam v1 schemas, reuse the exported `SubscriptionFilter`, `Subscription`, `PendingRepair`, `SubscriptionRule`, `SubscriptionCondition` and `Event` from `tool-schemas.ts`. Use no server imports in schema files. Export async handlers named `<lowerCamelVerb>(args, deps)` from the corresponding server module. Integrator creates `session-tools.server.ts` exporting type `SessionTools` = `{ client: EventCenterClient; tools: ReturnType<typeof createAgentTools>; consumerId: string; ownedSubscription(id: string): Promise<Subscription>; github?: {github?: string; githubUrl?: string} }`. Import that type only. The integrator resolves a single context per call, passes GitHub config only to M2, checks write gates before provisioning, and validates broker inputs. Do not return credentials. Test command `T` below means `node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit` in the adapter. Use TDD: run each named test before the change, verify the specified failure, then rerun until green. Use only local HTTP fixtures and disposable test databases.
+For every new snake_case verb export `<lowerCamelVerb>Parameters`, `<lowerCamelVerb>Result`, `<lowerCamelVerb>Description` from the corresponding schema file. Use Pi Roam v1 schemas, reuse the exported `SubscriptionFilter`, `Subscription`, `PendingRepair`, `SubscriptionRule`, `SubscriptionCondition` and `Event` from `tool-schemas.ts`. Use no server imports in schema files. Export async handlers named `<lowerCamelVerb>(args, deps)` from the corresponding server module. Integrator creates `session-tools.server.ts` exporting type `SessionTools` = `{ client: EventCenterClient; tools: ReturnType<typeof createAgentTools>; consumerId: string; ownedSubscription(id: string): Promise<Subscription>; github?: {github?: string; githubUrl?: string} }`. Import that type only. The integrator resolves a single context per call, passes GitHub config only to M2, and validates broker inputs. Do not return credentials. Test command `T` below means `node --import @earendil-works/pi-roam/v1/testing/register --test --test-force-exit` in the adapter. Use TDD: run each named test before the change, verify the specified failure, then rerun until green. Use only local HTTP fixtures and disposable test databases.
 
 ## Tasks
 
@@ -38,7 +38,7 @@ For every new snake_case verb export `<lowerCamelVerb>Parameters`, `<lowerCamelV
 ### M2 — GitHub hook diagnosis and additive repair
 
 - [x] `T tests/hook-tools.test.ts`: fail on missing `check_github_hook({source_id,subscription_id?,events?})`. Resolve GitHub webhook from Event Center, never take arbitrary repository, URL or hook ID. Check stored ID and exact URL, active state, registered/missing categories. Optional owned subscription must use the source. Infer categories conservatively (issue → issues); report indeterminate wildcards. Avoid duplicate or ambiguous matches. Never mutate on check.
-- [x] Same command: first reject disabled/unconfirmed `add_github_hook_events({source_id,events,confirm:true})`. Require explicit user authorization. Only PATCH `add_events` with missing, deduplicated, valid categories. Reject `*`, inactive, mismatched or ambiguous hooks. Verify again after writing. Do not change secret, URL, other categories or subscriptions. Respect configured token/gh routes, avoid blind retries or credential leakage. Test no-op and verification failure.
+- [x] Same command: first reject disabled `add_github_hook_events({source_id,events})`. Require explicit user authorization. Only PATCH `add_events` with missing, deduplicated, valid categories. Reject `*`, inactive, mismatched or ambiguous hooks. Verify again after writing. Do not change secret, URL, other categories or subscriptions. Respect configured token/gh routes, avoid blind retries or credential leakage. Test no-op and verification failure.
 
 ### M3 — Event and delivery diagnosis
 
@@ -47,11 +47,11 @@ For every new snake_case verb export `<lowerCamelVerb>Parameters`, `<lowerCamelV
 
 ### M4 — Targeted replay
 
-- [x] `T tests/delivery-tools.test.ts`: fail missing `replay_event({event_id,subscription_id,idempotency_key,confirm:true})`. Require explicit authorization, owned subscription and matching source. Delegate enabled/filter and idempotency/conflict rules to the existing targeted API. Never substitute delivery replay, broadcast, auto-retry or backfill. No secret or lease fields. Test denial, success, stable retry and 409.
+- [x] `T tests/delivery-tools.test.ts`: fail missing `replay_event({event_id,subscription_id,idempotency_key})`. Require explicit authorization, owned subscription and matching source. Delegate enabled/filter and idempotency/conflict rules to the existing targeted API. Never substitute delivery replay, broadcast, auto-retry or backfill. No secret or lease fields. Test denial, success, stable retry and 409.
 
 ### Surface and permissions
 
-- [x] `T tests/tool-schemas.test.ts`: fail missing verbs then expose 17 total tools. Retire `subscribe`, `set_subscription_conditions`, `set_subscription_rules` from discovery. Keep `subscribe` as switch for `manage_subscription`. Reuse read switches for corresponding reads; `check_github_hook` and `list_deliveries` have independent switches. Preserve old disabled choices. Keep deletion separate. Use native independent switches for the two gated writes, plus server checks for `EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS=1` and `EVENT_CENTER_ALLOW_EVENT_REPLAY=1` respectively (unset means denied). Require literal `confirm:true` in addition, never treat it as proof of human approval. Test denied calls without external effects. Keep read-only replay annotations off mutations.
+- [x] `T tests/tool-schemas.test.ts`: fail missing verbs then expose 17 total tools. Retire `subscribe`, `set_subscription_conditions`, `set_subscription_rules` from discovery. Keep `subscribe` as switch for `manage_subscription`. Reuse read switches for corresponding reads; `check_github_hook` and `list_deliveries` have independent switches. Preserve old disabled choices. Keep deletion separate. Use independent native switches for hook additions and replay. Test denied calls without external effects. Keep read-only replay annotations off mutations.
 - [x] `npm run test:plugin`: verify switch labels, disabled guards, declaration and broker calls. Update README with migration mapping, examples for all actions and new verbs, limitations and safe authorization procedure.
 
 ## Final Validation
@@ -60,7 +60,7 @@ Run `bun test` and `./node_modules/.bin/tsc --noEmit -p tsconfig.json` from the 
 
 ## Failure Behavior, Security and Rollout
 
-Do not grant a model access to credentials or raw event bodies. Unknown or invalid fields must not silently broaden filters. New gated writes require both deployment opt-in and explicit per-call authorization. No switches, hooks or settings are changed by installation of this source patch. Upgrade SDK, broker and worker together. Existing automation calling old session verbs must migrate. SDK and provider method names remain supported.
+Do not grant a model access to credentials or raw event bodies. Unknown or invalid fields must not silently broaden filters. Use native switches only for tool access. Obtain user authorization before either write. No switches, hooks or settings are changed by installation of this source patch. Upgrade SDK, broker and worker together. Existing automation calling old session verbs must migrate. SDK and provider method names remain supported.
 
 ## Risks and Mitigations
 
@@ -71,4 +71,4 @@ Read/merge/write is not a server-side compare-and-swap. Preserve omitted fields 
 - The SDK passed 57 tests. The adapter passed 80 server and worker tests plus 30 UI tests. Both TypeScript checks and the Pi Roam plugin check passed.
 - `adapters/pi-roam/tests/go-e2e.test.ts` verified the session tools against an isolated Go server and PostgreSQL. A loopback GitHub endpoint recorded exactly one additive PATCH. The test verified ownership, previews, delivery diagnosis, targeted replay, a repeat with the same idempotency key, and a second ACK. It increases the API burst only in the test process.
 - The broker accepts a smaller schema vocabulary than the worker. Keep action-specific validation in the worker and server handlers. Never substitute an empty filter for a missing stored filter. Preview requires both history and subscription-list permissions.
-- No live GitHub write or deployment was performed. Migrate callers using `adapters/pi-roam/README.md`. The two server opt-ins are independent. A literal confirmation flag does not authenticate a person's approval. Concurrent subscription edits still require coordination.
+- No live GitHub write or deployment was performed. Migrate callers using `adapters/pi-roam/README.md`. Follow-up decision: remove both server gates and confirmation arguments. Native switches default to on; review permissions before rollout. Concurrent subscription edits still require coordination.

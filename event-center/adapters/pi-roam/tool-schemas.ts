@@ -3,10 +3,6 @@
 // real bounds and defaults, and keep explicit nulls in scope-affecting fields from being dropped into wider matches.
 import { arr, bool, described, int, nul, obj, oneOf, opt, str, union, unsafe, type Static } from "@earendil-works/pi-roam/v1";
 
-// A double not() around { const: true } validates only the literal boolean true. It has no top-level type, const,
-// enum or anyOf keyword, so pi-schema's coerce pass cannot turn "true", "1" or 1 into true before validation.
-export const LiteralTrue = unsafe<true>({ not: { not: { const: true } } });
-
 const MAX_CONDITIONS = 16;
 const MAX_RULES = 64;
 const MAX_CONDITION_VALUES = 32;

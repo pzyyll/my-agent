@@ -1,6 +1,6 @@
 // M3/M4 delivery tool tests: get_event, list_deliveries and replay_event. The handlers call a real EventCenterClient
 // against a local HTTP fixture, so URL, headers and JSON boundaries are exercised without a real Event Center or
-// GitHub. Ownership and confirmation checks run before any lookup or write.
+// GitHub. Ownership checks run before any lookup or write.
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { test } from "node:test";
@@ -417,57 +417,25 @@ test("list_deliveries rejects mismatched rows and malformed pages instead of ret
   }
 });
 
-test("replay_event requires literal confirm true and rejects missing or coerced confirm before any lookup", async () => {
-  const fixture = await startFixture();
-  try {
-    fixture.state.events.set(EVENT_ID, rawEvent());
-    const { deps, ownedCalls } = makeDeps(fixture.url, new Map([["sub-1", SUBSCRIPTION]]));
-    const valid = { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-1", confirm: true };
-    for (const bad of [
-      { ...valid, confirm: undefined },
-      { ...valid, confirm: false },
-      { ...valid, confirm: "true" },
-      { ...valid, confirm: 1 },
-      { ...valid, confirm: null },
-      { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-1" },
-    ]) {
-      await assert.rejects(
-        replayEvent(bad as any, deps),
-        (error: any) => error?.code === "invalid" && /confirm: true/.test(error.message),
-      );
-    }
-    assert.deepEqual(ownedCalls, []);
-    assert.equal(fixture.state.requests.length, 0, "denied replay never looks up an event or calls replay");
-    assert.equal(fixture.state.idempotency.size, 0);
-
-    const decoded = decode(replayEventParameters, "replay_event", valid);
-    assert.deepEqual(decoded, valid);
-    for (const bad of [
-      { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-1" },
-      { ...valid, confirm: false },
-      { ...valid, confirm: "true" },
-      { ...valid, confirm: 1 },
-      { ...valid, confirm: "1" },
-      { ...valid, confirm: null },
-      { ...valid, confirm: true, extra: "unknown" },
-      { ...valid, idempotency_key: "" },
-      { ...valid, idempotency_key: "   " },
-      { ...valid, idempotency_key: "x".repeat(201) },
-      { ...valid, event_id: "" },
-      { ...valid, subscription_id: "" },
-    ]) {
-      rejects(replayEventParameters, "replay_event", bad);
-    }
-    assert.deepEqual(
-      { ...decode(replayEventParameters, "replay_event", { ...valid, idempotency_key: "x".repeat(200) }), confirm: true },
-      { ...valid, idempotency_key: "x".repeat(200) },
-    );
-    assert.match(replayEventDescription, /literal boolean true/i);
-    assert.match(replayEventDescription, /explicit user authorization/i);
-    assert.match(replayEventDescription, /proof of human approval/i);
-  } finally {
-    await fixture.close();
+test("replay_event validates the target and idempotency key", () => {
+  const valid = { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-1" };
+  const decoded = decode(replayEventParameters, "replay_event", valid);
+  assert.deepEqual(decoded, valid);
+  for (const bad of [
+    { ...valid, extra: "unknown" },
+    { ...valid, idempotency_key: "" },
+    { ...valid, idempotency_key: "   " },
+    { ...valid, idempotency_key: "x".repeat(201) },
+    { ...valid, event_id: "" },
+    { ...valid, subscription_id: "" },
+  ]) {
+    rejects(replayEventParameters, "replay_event", bad);
   }
+  assert.deepEqual(
+    decode(replayEventParameters, "replay_event", { ...valid, idempotency_key: "x".repeat(200) }),
+    { ...valid, idempotency_key: "x".repeat(200) },
+  );
+  assert.match(replayEventDescription, /explicit user authorization/i);
 });
 
 test("replay_event rejects foreign subscriptions, missing events and mismatched sources before replay", async () => {
@@ -479,7 +447,7 @@ test("replay_event rejects foreign subscriptions, missing events and mismatched 
       ["sub-other", { ...SUBSCRIPTION, id: "sub-other", consumer_id: "consumer-other" }],
     ]);
     const { deps, ownedCalls } = makeDeps(fixture.url, subscriptions);
-    const valid = { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-1", confirm: true as const };
+    const valid = { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-1" };
 
     await assert.rejects(replayEvent({ ...valid, subscription_id: "sub-other" }, deps), /subscription not found for this session/);
     assert.deepEqual(ownedCalls, ["sub-other"]);
@@ -510,7 +478,7 @@ test("replay_event calls only targeted replay, returns a safe delivery and is st
   try {
     fixture.state.events.set(EVENT_ID, rawEvent());
     const { deps } = makeDeps(fixture.url, new Map([["sub-1", SUBSCRIPTION]]));
-    const args = { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-stable", confirm: true as const };
+    const args = { event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "replay-key-stable" };
 
     const first = await replayEvent(args, deps);
     const expected = safeDelivery({
@@ -562,7 +530,7 @@ test("replay_event delegates enabled/filter rules to the server and surfaces 409
 
     fixture.state.replayError = { status: 409, detail: "subscription is disabled" };
     await assert.rejects(
-      replayEvent({ event_id: EVENT_ID, subscription_id: "sub-disabled", idempotency_key: "key-disabled", confirm: true }, deps),
+      replayEvent({ event_id: EVENT_ID, subscription_id: "sub-disabled", idempotency_key: "key-disabled" }, deps),
       (error: unknown) => error instanceof EventCenterError && error.status === 409 && /subscription is disabled/.test(error.message),
     );
     assert.deepEqual(fixture.state.requests.map((r) => `${r.method} ${r.path}`), [
@@ -574,7 +542,7 @@ test("replay_event delegates enabled/filter rules to the server and surfaces 409
 
     fixture.state.replayError = { status: 409, detail: "event does not match subscription filter" };
     await assert.rejects(
-      replayEvent({ event_id: EVENT_ID, subscription_id: "sub-disabled", idempotency_key: "key-filter", confirm: true }, deps),
+      replayEvent({ event_id: EVENT_ID, subscription_id: "sub-disabled", idempotency_key: "key-filter" }, deps),
       (error: unknown) => error instanceof EventCenterError && error.status === 409 && /does not match subscription filter/.test(error.message),
     );
     assert.equal(fixture.state.replayCreations, 0);
@@ -582,10 +550,10 @@ test("replay_event delegates enabled/filter rules to the server and surfaces 409
     assert.ok(!fixture.state.requests.some((r) => /\/api\/v1\/subscriptions/.test(r.path)));
 
     fixture.state.replayError = undefined;
-    await replayEvent({ event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "shared-key", confirm: true }, deps);
+    await replayEvent({ event_id: EVENT_ID, subscription_id: "sub-1", idempotency_key: "shared-key" }, deps);
     const before = fixture.state.requests.length;
     await assert.rejects(
-      replayEvent({ event_id: EVENT_ID, subscription_id: "sub-2", idempotency_key: "shared-key", confirm: true }, deps),
+      replayEvent({ event_id: EVENT_ID, subscription_id: "sub-2", idempotency_key: "shared-key" }, deps),
       (error: unknown) => error instanceof EventCenterError && error.status === 409 && /reused with a different request/.test(error.message),
     );
     assert.equal(fixture.state.requests.length, before + 2, "conflicting same-key request performs only its own event lookup and one replay");

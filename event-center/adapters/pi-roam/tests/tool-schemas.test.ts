@@ -261,9 +261,7 @@ test("defaults and limits of the kept tools remain machine-readable and describe
   assert.match(tool("preview_subscription").description, /never changes/);
   assert.match(tool("check_github_hook").description, /read-only/i);
   assert.match(tool("check_github_hook").description, /indeterminate/);
-  assert.match(tool("add_github_hook_events").description, /EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS/);
-  assert.match(tool("add_github_hook_events").description, /confirm/);
-  assert.match(tool("replay_event").description, /opt-in/);
+  for (const verb of ["add_github_hook_events", "replay_event"] as const) assert.match(tool(verb).description, /explicit user authorization/i);
   assert.match(tool("replay_event").description, /idempotency_key/);
   assert.match(tool("replay_event").description, /409/);
   assert.match(tool("list_deliveries").description, /intake/);
@@ -328,7 +326,7 @@ test("get_subscription and preview_subscription validate their exact shapes", ()
   rejects("preview_subscription", { subscription_id: "sub-1", surprise: true });
 });
 
-test("hook tool inputs are closed, reject nulls and wildcards, and require literal confirm for the gated write", () => {
+test("hook tool inputs are closed and reject nulls and wildcards", () => {
   assert.deepEqual(decode("check_github_hook", { source_id: "src-1" }), { source_id: "src-1" });
   assert.deepEqual(decode("check_github_hook", { source_id: "src-1", subscription_id: "sub-1", events: ["issues", "pull_request"] }), { source_id: "src-1", subscription_id: "sub-1", events: ["issues", "pull_request"] });
   rejects("check_github_hook", {});
@@ -341,35 +339,26 @@ test("hook tool inputs are closed, reject nulls and wildcards, and require liter
   rejects("check_github_hook", { source_id: "src-1", events: Array.from({ length: 51 }, () => "issues") });
   rejects("check_github_hook", { source_id: "src-1", repository: "acme/repo" });
 
-  const add = { source_id: "src-1", events: ["issues"], confirm: true };
+  const add = { source_id: "src-1", events: ["issues"] };
   assert.deepEqual(decode("add_github_hook_events", add), add);
-  rejects("add_github_hook_events", { source_id: "src-1", events: ["issues"] });
-  rejects("add_github_hook_events", { ...add, confirm: false });
-  rejects("add_github_hook_events", { ...add, confirm: "true" });
-  rejects("add_github_hook_events", { ...add, confirm: 1 });
   rejects("add_github_hook_events", { ...add, events: [] });
   rejects("add_github_hook_events", { ...add, events: ["*"] });
   rejects("add_github_hook_events", { ...add, events: ["bad category"] });
   rejects("add_github_hook_events", { ...add, events: Array.from({ length: 51 }, () => "issues") });
   rejects("add_github_hook_events", { ...add, repository: "acme/repo" });
-  rejects("add_github_hook_events", { source_id: "src-1", events: ["issues"], confirm: true, hook_id: 9001 });
+  rejects("add_github_hook_events", { source_id: "src-1", events: ["issues"], hook_id: 9001 });
 });
 
-test("gated write inputs require the literal boolean confirm true and reject coerced or missing values", () => {
+test("replay_event requires only an event, a subscription and an idempotency key", () => {
   const replay = { event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "replay-key-1" };
-  assert.deepEqual(decode("replay_event", { ...replay, confirm: true }), { ...replay, confirm: true });
-  rejects("replay_event", replay);
-  rejects("replay_event", { ...replay, confirm: false });
-  rejects("replay_event", { ...replay, confirm: "true" });
-  rejects("replay_event", { ...replay, confirm: 1 });
-  rejects("replay_event", { ...replay, confirm: null });
-  rejects("replay_event", { ...replay, confirm: true, event_id: "" });
-  rejects("replay_event", { ...replay, confirm: true, subscription_id: "" });
-  rejects("replay_event", { ...replay, confirm: true, idempotency_key: "" });
-  rejects("replay_event", { ...replay, confirm: true, idempotency_key: "   " });
-  rejects("replay_event", { ...replay, confirm: true, idempotency_key: "k".repeat(201) });
-  rejects("replay_event", { ...replay, confirm: true, surprise: true });
-  assert.equal(decode("replay_event", { ...replay, confirm: true, idempotency_key: "k".repeat(200) }).idempotency_key.length, 200);
+  assert.deepEqual(decode("replay_event", replay), replay);
+  rejects("replay_event", { ...replay, event_id: "" });
+  rejects("replay_event", { ...replay, subscription_id: "" });
+  rejects("replay_event", { ...replay, idempotency_key: "" });
+  rejects("replay_event", { ...replay, idempotency_key: "   " });
+  rejects("replay_event", { ...replay, idempotency_key: "k".repeat(201) });
+  rejects("replay_event", { ...replay, surprise: true });
+  assert.equal(decode("replay_event", { ...replay, idempotency_key: "k".repeat(200) }).idempotency_key.length, 200);
 });
 
 test("list_deliveries and get_event inputs are closed and bounded", () => {

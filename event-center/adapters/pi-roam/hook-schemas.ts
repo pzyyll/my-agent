@@ -1,8 +1,8 @@
 // Input and output contracts for the M2 GitHub hook tools: check_github_hook (read-only diagnosis) and
-// add_github_hook_events (gated additive repair). Pure schemas: no server imports; shared contracts come from
+// add_github_hook_events (additive repair). Pure schemas: no server imports; shared contracts come from
 // tool-schemas.ts.
 import { arr, bool, described, int, nul, obj, oneOf, opt, str, union } from "@earendil-works/pi-roam/v1";
-import { LiteralTrue, PendingRepair, rejectNullFields } from "./tool-schemas.ts";
+import { PendingRepair, rejectNullFields } from "./tool-schemas.ts";
 
 const MAX_EVENTS = 50;
 // GitHub hook event names are lowercase identifiers such as issues, pull_request, workflow_run or ping. GitHub
@@ -58,8 +58,7 @@ export const addGithubHookEventsParameters = obj({
     arr(describedEvent(), { min: 1, max: MAX_EVENTS }),
     `Required 1-${MAX_EVENTS} GitHub hook event categories to ensure are registered. Duplicates are removed and already-registered categories are ignored. Wildcard * and malformed names are rejected; GitHub decides whether a syntactically valid category exists.`,
   ),
-  confirm: described(LiteralTrue, "Must be the literal boolean true, supplied only after explicit user authorization for this specific hook change; never inferred from other fields or treated as proof of human approval."),
-}, { description: "Arguments for add_github_hook_events. confirm must be exactly true; only missing valid categories are sent with PATCH add_events." });
+}, { description: "Arguments for add_github_hook_events. Only missing valid categories are sent with PATCH add_events." });
 
 export const addGithubHookEventsResult = obj({
   source_id: described(str({ min: 1 }), "Event Center source id."),
@@ -81,7 +80,7 @@ export const checkGithubHookDescription =
 
 export const addGithubHookEventsDescription =
   "Adds missing GitHub webhook hook event categories to the existing hook of one Event Center GitHub webhook source. " +
-  "Requires the server deployment opt-in EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS=1, literal boolean confirm: true and explicit user authorization for this specific change; confirm alone is never proof of human approval. " +
+  "Requires explicit user authorization for this specific change. " +
   "Resolves the source, repository, exact webhook URL and stored hook id from Event Center; rejects wildcard *, malformed names, inactive, mismatched, missing or ambiguous hooks before writing. " +
   "Sends only PATCH add_events for missing, deduplicated, syntactically valid categories; GitHub decides whether each category exists. " +
   "Verifies the hook again after writing and fails safely if the categories are still missing. Never changes the webhook URL, secret, active state, other categories, subscriptions or sources; the hook is shared by every session using this source.";

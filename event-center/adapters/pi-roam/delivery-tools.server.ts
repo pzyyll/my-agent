@@ -1,5 +1,5 @@
 // M3/M4 session tools: event and delivery diagnosis plus explicit targeted event replay. Every handler receives the
-// broker-resolved SessionTools, so the Event Center credential stays on the server facet. Ownership and literal confirm
+// broker-resolved SessionTools, so the Event Center credential stays on the server facet. Ownership
 // checks run before lookups or writes; response builders allowlist safe fields only.
 import { invalid, type Static } from "@earendil-works/pi-roam/v1";
 import type { SessionTools } from "./session-tools.server.ts";
@@ -194,11 +194,6 @@ export async function listDeliveries(args: Static<typeof listDeliveriesParameter
 }
 
 export async function replayEvent(args: Static<typeof replayEventParameters>, deps: SessionTools) {
-  // confirm is never proof of human approval: the server broker also checks its deployment opt-in before provisioning,
-  // and this handler requires the literal boolean true before any ownership lookup, event lookup or replay call.
-  if (args?.confirm !== true) {
-    throw invalid("args", "replay_event requires confirm: true given only after explicit user authorization");
-  }
   const eventId = requireNonEmptyString(args.event_id, "event_id");
   const subscriptionId = requireNonEmptyString(args.subscription_id, "subscription_id");
   const idempotencyKey = args.idempotency_key;

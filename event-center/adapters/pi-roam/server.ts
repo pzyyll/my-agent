@@ -2,7 +2,7 @@
 // auto-provisioned Event Center consumer per Pi session or server plugin, and an SSE-driven delivery loop (with
 // explicit EVENT_CENTER_TRANSPORT=long-poll compatibility) back to the session. Every delivery client passes the
 // consumer id and reuses the global key; no per-consumer key is created.
-import { type Admit, type Admission, allow, contribute, defineFacet, deny, forbidden, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type Admit, type Admission, allow, contribute, defineFacet, deny, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
@@ -87,18 +87,6 @@ function waitAbort(signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Server-side opt-ins for the gated writes: unset or any value other than "1" denies. */
-const WRITE_GATES = {
-  add_github_hook_events: "EVENT_CENTER_ALLOW_HOOK_EVENT_ADDITIONS",
-  replay_event: "EVENT_CENTER_ALLOW_EVENT_REPLAY",
-} as const;
-
-function requireWriteGate(tool: keyof typeof WRITE_GATES, confirm: unknown): void {
-  const env = WRITE_GATES[tool];
-  if (process.env[env] !== "1") throw forbidden(`event-center: ${tool} is disabled on this server (set ${env}=1 to allow it)`);
-  if (confirm !== true) throw invalid("args", `${tool} requires confirm: true after explicit user authorization`);
-}
-
 const EventCenterSwitches = eventCenterPlugin.thingValue(EventCenterToolsKind, "switches", switchesValue(EVENT_CENTER_SWITCHES));
 const TOOL_ALLOW: Admission<Record<string, never>> = allow({});
 const TOOL_DENY: Admission<Record<string, never>> = deny("event-center: management tools are available only to a session's worker");
@@ -176,16 +164,10 @@ export default defineFacet((host) => {
       // The broker contract checks only the coarse JSON shape (simple keywords for the Go/Pi host); each handler
       // re-validates its exact tool input before any lookup or write.
       checkGithubHook: async (args, ctx) => checkGithubHook(args as Parameters<typeof checkGithubHook>[0], await sessionTools(ctx, true)),
-      addGithubHookEvents: async (args, ctx) => {
-        requireWriteGate("add_github_hook_events", args?.confirm);
-        return addGithubHookEvents(args as Parameters<typeof addGithubHookEvents>[0], await sessionTools(ctx, true));
-      },
+      addGithubHookEvents: async (args, ctx) => addGithubHookEvents(args as Parameters<typeof addGithubHookEvents>[0], await sessionTools(ctx, true)),
       getEvent: async (args, ctx) => getEvent(args, await sessionTools(ctx)),
       listDeliveries: async (args, ctx) => listDeliveries(args as Parameters<typeof listDeliveries>[0], await sessionTools(ctx)),
-      replayEvent: async (args, ctx) => {
-        requireWriteGate("replay_event", args?.confirm);
-        return replayEvent(args as Parameters<typeof replayEvent>[0], await sessionTools(ctx));
-      },
+      replayEvent: async (args, ctx) => replayEvent(args as Parameters<typeof replayEvent>[0], await sessionTools(ctx)),
       subscribe: async ({ source_id, filter }, ctx) => {
         const explicitFilter = filterObject(filter);
         const { tools, consumerId } = await sessionTools(ctx);
