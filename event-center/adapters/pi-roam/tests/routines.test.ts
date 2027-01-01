@@ -53,7 +53,7 @@ function files(dir: string): string[] {
 }
 
 type FakeSource = { source: Record<string, unknown> };
-type FakeSubscription = { id: string; consumer_id: string; source_id: string; enabled: boolean; filter: any; scope_mode: string; created_at: string; updated_at: string };
+type FakeSubscription = { id: string; consumer_id: string; source_id: string; enabled: boolean; filter: any; scope_mode: string; created_at: string; updated_at: string; instructions?: unknown; instructions_revision?: unknown; instructions_updated_at?: unknown; instructions_updated_by?: unknown };
 type FakeDelivery = { id: string; subscription_id: string; consumer_id: string; event_id: string; status: string; attempt_count: number; max_attempts: number; next_attempt_at: string; lease_token?: string; lease_expires_at?: string | null; acked_at?: string | null; last_error?: string | null; created_at: string; updated_at: string };
 type FakeEvent = { id: string; source_id: string; external_id: string; type: string; subject?: string; payload: any; occurred_at: string; received_at: string; duplicate_count: number; cloudevent: any };
 type FakeReceiver = { token: string; connectionId: string; consumerId: string; name: string; status: "active" | "disabled"; revoked: boolean };
@@ -76,6 +76,7 @@ function createEventCenter() {
     eventDelayMs: 0,
     eventInFlight: 0,
     eventMaxInFlight: 0,
+    instructionNow: "2026-12-31T13:05:00Z",
     seq: 0,
   };
   const send = (res: ServerResponse, status: number, value?: unknown, headers: Record<string, string> = {}) => {
@@ -164,11 +165,47 @@ function createEventCenter() {
       const row = ec.subscriptions[index]!;
       if (method === "GET") return send(res, 200, row);
       if (method === "PATCH") {
-        if (!body || typeof body !== "object" || Object.keys(body).length !== 1 || typeof body.enabled !== "boolean") {
-          return send(res, 400, { status: 400, title: "Bad Request", detail: "patch accepts only boolean enabled" });
+        const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+        const isEnabled = keys.length === 1 && keys[0] === "enabled" && typeof body.enabled === "boolean";
+        if (isEnabled) {
+          row.enabled = body.enabled;
+          row.updated_at = "2026-12-31T13:00:00Z";
+          return send(res, 200, row);
         }
-        row.enabled = body.enabled;
-        row.updated_at = "2026-12-31T13:00:00Z";
+        const isInstructions =
+          keys.length === 2 &&
+          Object.prototype.hasOwnProperty.call(body, "instructions") &&
+          Object.prototype.hasOwnProperty.call(body, "expected_revision") &&
+          typeof body.instructions === "string";
+        if (!isInstructions) {
+          return send(res, 400, { status: 400, title: "Bad Request", detail: "patch accepts only enabled or instructions with expected_revision" });
+        }
+        const requestedRevision = body.expected_revision;
+        const validRevision = typeof requestedRevision === "number" && Number.isSafeInteger(requestedRevision) && requestedRevision >= 0;
+        const validText = !body.instructions.includes("\u0000") && [...body.instructions].length <= 16000;
+        if (!validRevision || !validText) {
+          return send(res, 400, { status: 400, title: "Bad Request", detail: "invalid instructions patch" });
+        }
+        const currentText = typeof row.instructions === "string" ? row.instructions : "";
+        const currentRevision =
+          typeof row.instructions_revision === "number" && Number.isSafeInteger(row.instructions_revision) && row.instructions_revision >= 0
+            ? row.instructions_revision
+            : 0;
+        if (requestedRevision !== currentRevision) {
+          return send(res, 409, {
+            status: 409,
+            title: "Instructions conflict",
+            type: "about:blank#instructions_conflict",
+            detail: "instructions_revision is stale",
+          });
+        }
+        if (body.instructions !== currentText) {
+          row.instructions = body.instructions;
+          row.instructions_revision = currentRevision + 1;
+          row.instructions_updated_at = ec.instructionNow;
+          row.instructions_updated_by = "receiver";
+          row.updated_at = ec.instructionNow;
+        }
         return send(res, 200, row);
       }
       if (method === "DELETE") {
@@ -317,6 +354,9 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
         created_at: row.created_at ?? "2026-12-31T08:00:00Z",
         updated_at: row.updated_at ?? row.created_at ?? "2026-12-31T08:00:00Z",
       };
+      for (const key of ["instructions", "instructions_revision", "instructions_updated_at", "instructions_updated_by"] as const) {
+        if (Object.prototype.hasOwnProperty.call(row, key)) sub[key] = row[key];
+      }
       ec.subscriptions.push(sub);
       return sub;
     };
@@ -574,13 +614,13 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
         subscriptionId: "sub-shared", sourceId: "src-shared", consumerId: consumerA, name: "Shared repo", repository: "acme/shared",
         kind: "github", enabled: true, sourceStatus: "active", consumerStatus: "active",
         types: ["github.issue.opened", "github.pull_request.*"], conditions: [], rules: [], excludeActors: ["dependabot[bot]"], scopeMode: "current",
-        lastReceivedAt: "2026-12-31T11:00:00Z", lastDeliveredAt: "2026-12-31T10:00:02Z", failed: true,
+        lastReceivedAt: "2026-12-31T11:00:00Z", lastDeliveredAt: "2026-12-31T10:00:02Z", failed: true, hasInstructions: false,
       });
       const watch = snapshotEditor.items.find((item) => item.subscriptionId === subWatch.id);
       assert.deepEqual(watch, {
         subscriptionId: "sub-watch", sourceId: "src-watch", consumerId: consumerA, name: "Release watch", repository: "acme/widget",
         kind: "watcher", enabled: false, sourceStatus: "active", consumerStatus: "active",
-        types: ["github.release.published"], conditions: [], rules: [], excludeActors: [], scopeMode: "legacy_v1", failed: false,
+        types: ["github.release.published"], conditions: [], rules: [], excludeActors: [], scopeMode: "legacy_v1", failed: false, hasInstructions: false,
       });
       const generic = snapshotEditor.items.find((item) => item.subscriptionId === subGeneric.id);
       assert.ok(generic);
@@ -835,7 +875,7 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
           { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
           { type: "github.pull_request.opened", conditions: [] },
         ],
-        excludeActors: ["blocked"], scopeMode: "current", failed: false,
+        excludeActors: ["blocked"], scopeMode: "current", failed: false, hasInstructions: false,
       });
       const detail = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-rules" }, ctx));
       assert.deepEqual(detail.routine, item);
@@ -981,6 +1021,265 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
       for (const request of ec.requests.filter((r) => r.method === "PATCH")) {
         assert.deepEqual(Object.keys(request.body), ["enabled"]);
       }
+    });
+
+    await t.test("lists an instructions marker and returns persisted instructions with legacy defaults in detail", async () => {
+      seedDetailFixtures();
+      const docText = "Follow **release notes**\n- verify the checksum\n<b>not html</b>";
+      addSubscription({
+        id: "sub-doc", consumer_id: consumerA, source_id: "src-gh", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T04:00:00Z",
+        instructions: docText, instructions_revision: 4, instructions_updated_at: "2027-01-01T09:30:00Z", instructions_updated_by: "management",
+      });
+      addSubscription({
+        id: "sub-explicit-empty", consumer_id: consumerA, source_id: "src-gh", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T04:10:00Z",
+        instructions: "", instructions_revision: 0, instructions_updated_at: "2026-12-31T04:10:00Z", instructions_updated_by: "legacy",
+      });
+      addSubscription({
+        id: "sub-dirty-instructions", consumer_id: consumerA, source_id: "src-gh", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T04:20:00Z",
+        instructions: 7, instructions_revision: -2, instructions_updated_at: "", instructions_updated_by: "bogus",
+      });
+
+      const listed = await listOf(readerClient, sessionA);
+      assert.equal(listed.items.find((item) => item.subscriptionId === "sub-doc")?.hasInstructions, true);
+      assert.equal(listed.items.find((item) => item.subscriptionId === "sub-detail")?.hasInstructions, false);
+      assert.equal(listed.items.find((item) => item.subscriptionId === "sub-explicit-empty")?.hasInstructions, false);
+      assert.equal(listed.items.find((item) => item.subscriptionId === "sub-dirty-instructions")?.hasInstructions, false);
+      assert.equal(JSON.stringify(listed).includes("Follow **release notes**"), false, "the list carries only the configuration marker");
+      assert.equal("instructions" in listed.items.find((item) => item.subscriptionId === "sub-doc")!, false);
+
+      const doc = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-doc" }, ctx));
+      assert.deepEqual(doc.instructions, {
+        text: docText,
+        revision: 4,
+        updatedAt: "2027-01-01T09:30:00Z",
+        updatedBy: "management",
+      });
+      assert.equal(doc.routine.hasInstructions, true);
+
+      const legacy = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-detail" }, ctx));
+      assert.deepEqual(legacy.instructions, { text: "", revision: 0, updatedAt: "2026-12-31T07:00:00Z", updatedBy: "legacy" });
+      assert.equal(legacy.routine.hasInstructions, false);
+
+      const explicitEmpty = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-explicit-empty" }, ctx));
+      assert.deepEqual(explicitEmpty.instructions, { text: "", revision: 0, updatedAt: "2026-12-31T04:10:00Z", updatedBy: "legacy" });
+
+      const dirty = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-dirty-instructions" }, ctx));
+      assert.deepEqual(dirty.instructions, { text: "", revision: 0, updatedAt: "2026-12-31T04:20:00Z", updatedBy: "legacy" });
+      assert.equal(dirty.routine.hasInstructions, false);
+    });
+
+    await t.test("instruction writes are editor-only, ownership-checked, validated server-side and use exact CAS payloads", async () => {
+      seedDetailFixtures();
+      const target = ec.subscriptions.find((row) => row.id === "sub-detail")!;
+      target.instructions = "old **rule**\nline";
+      target.instructions_revision = 2;
+      target.instructions_updated_at = "2026-12-31T09:00:00Z";
+      target.instructions_updated_by = "management";
+      const writesSince = (mark: number) => ec.requests.slice(mark).filter((r) => r.method !== "GET");
+      const setInstructions = (client: typeof editorClient, session: string, args: unknown) =>
+        field(client, session, (remote) => (remote as any).setInstructions(args, ctx));
+
+      let mark = ec.requests.length;
+      await assert.rejects(() => setInstructions(readerClient, sessionA, { subscriptionId: "sub-detail", instructions: "viewer draft", expectedRevision: 2 }), /editor access/);
+      await assert.rejects(() => setInstructions(outsiderClient, sessionA, { subscriptionId: "sub-detail", instructions: "outsider draft", expectedRevision: 2 }), /./);
+      await assert.rejects(() => setInstructions(editorBClient, sessionA, { subscriptionId: "sub-detail", instructions: "other session draft", expectedRevision: 2 }), /./);
+      assert.equal(writesSince(mark).length, 0, "viewer and foreign callers cause no Event Center write");
+      assert.equal(target.instructions, "old **rule**\nline");
+
+      mark = ec.requests.length;
+      const saved = await setInstructions(editorClient, sessionA, {
+        subscriptionId: "sub-detail", instructions: "new rules\nFollow **markdown** <b>literally</b>", expectedRevision: 2,
+      });
+      assert.deepEqual(saved, {
+        status: "saved",
+        instructions: { text: "new rules\nFollow **markdown** <b>literally</b>", revision: 3, updatedAt: ec.instructionNow, updatedBy: "receiver" },
+      });
+      assert.equal(target.instructions, "new rules\nFollow **markdown** <b>literally</b>");
+      assert.equal(target.instructions_revision, 3);
+      assert.equal(target.instructions_updated_by, "receiver");
+      let writes = writesSince(mark);
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0]!.method, "PATCH");
+      assert.equal(writes[0]!.path, "/api/v1/receiver/subscriptions/sub-detail");
+      assert.equal(writes[0]!.authorization, `Bearer ${latestReceiver(consumerA).token}`);
+      assert.deepEqual(writes[0]!.body, { instructions: "new rules\nFollow **markdown** <b>literally</b>", expected_revision: 2 });
+      const detail = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-detail" }, ctx));
+      assert.equal(detail.routine.hasInstructions, true);
+      assert.equal(detail.instructions.revision, 3);
+      assert.equal(detail.instructions.text, "new rules\nFollow **markdown** <b>literally</b>");
+
+      // Saving the same text at the current revision returns the same revision without a write.
+      mark = ec.requests.length;
+      const same = await setInstructions(editorClient, sessionA, {
+        subscriptionId: "sub-detail", instructions: "new rules\nFollow **markdown** <b>literally</b>", expectedRevision: 3,
+      });
+      assert.deepEqual(same, {
+        status: "saved",
+        instructions: { text: "new rules\nFollow **markdown** <b>literally</b>", revision: 3, updatedAt: ec.instructionNow, updatedBy: "receiver" },
+      });
+      assert.equal(target.instructions_revision, 3, "same-value save never bumps the revision");
+
+      // An empty string clears the persisted instructions and advances the revision.
+      mark = ec.requests.length;
+      const cleared = await setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: "", expectedRevision: 3 });
+      assert.deepEqual(cleared, { status: "saved", instructions: { text: "", revision: 4, updatedAt: ec.instructionNow, updatedBy: "receiver" } });
+      writes = writesSince(mark);
+      assert.equal(writes.length, 1);
+      assert.deepEqual(writes[0]!.body, { instructions: "", expected_revision: 3 });
+      const clearedDetail = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-detail" }, ctx));
+      assert.equal(clearedDetail.routine.hasInstructions, false);
+      assert.equal(clearedDetail.instructions.text, "");
+
+      // Missing, foreign and moved subscriptions are refused before any write.
+      mark = ec.requests.length;
+      for (const id of [randomUUID(), "sub-foreign"]) {
+        await assert.rejects(() => setInstructions(editorClient, sessionA, { subscriptionId: id, instructions: "should not write", expectedRevision: 0 }), /subscription not found/);
+      }
+      assert.equal(writesSince(mark).length, 0);
+      assert.equal(ec.subscriptions.find((row) => row.id === "sub-foreign")!.instructions, undefined);
+      const moved = ec.subscriptions.find((row) => row.id === "sub-detail")!;
+      moved.consumer_id = consumerB;
+      mark = ec.requests.length;
+      try {
+        await assert.rejects(() => setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: "moved write", expectedRevision: 4 }), /subscription not found/);
+      } finally {
+        moved.consumer_id = consumerA;
+      }
+      assert.equal(writesSince(mark).length, 0);
+      assert.equal(moved.instructions, "");
+
+      // Invalid drafts are refused server-side before any upstream call and never echo the body.
+      const draftSentinel = "DRAFT_SENTINEL_NEVER_ECHO";
+      const invalidCalls = [
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel + "😀".repeat(16001), expectedRevision: 4 }, label: "over 16000 code points" },
+        { args: { subscriptionId: "sub-detail", instructions: "😀".repeat(16001), expectedRevision: 4 }, label: "over 16000 astral code points" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel + "\u0000tail", expectedRevision: 4 }, label: "NUL" },
+        { args: { subscriptionId: "sub-detail", instructions: null, expectedRevision: 4 }, label: "null instructions" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: -1 }, label: "negative revision" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: 1.5 }, label: "fractional revision" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: "4" }, label: "string revision" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: Number.MAX_SAFE_INTEGER + 1 }, label: "unsafe revision" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel }, label: "missing revision" },
+        { args: { subscriptionId: "sub-detail", expectedRevision: 4 }, label: "missing instructions" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: 4, enabled: true }, label: "mixed enabled" },
+        { args: { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: 4, extra: true }, label: "unknown field" },
+      ];
+      for (const { args, label } of invalidCalls) {
+        mark = ec.requests.length;
+        await assert.rejects(
+          () => setInstructions(editorClient, sessionA, args),
+          (error: any) => {
+            assert.equal(String(error?.message).includes(draftSentinel), false, `${label}: error must not echo the draft`);
+            assert.equal(String(error?.message).includes("😀"), false, `${label}: error must not echo emoji`);
+            return true;
+          },
+          label,
+        );
+        assert.equal(writesSince(mark).length, 0, `${label}: no upstream write`);
+      }
+      assert.equal(target.instructions, "");
+      assert.equal(target.instructions_revision, 4);
+
+      // Exactly 16000 Unicode code points (astral code points count once) is accepted.
+      mark = ec.requests.length;
+      const maxText = "😀".repeat(16000);
+      const maxSaved = await setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: maxText, expectedRevision: 4 });
+      assert.deepEqual(maxSaved, {
+        status: "saved",
+        instructions: { text: maxText, revision: 5, updatedAt: ec.instructionNow, updatedBy: "receiver" },
+      });
+      writes = writesSince(mark);
+      assert.equal(writes.length, 1);
+      assert.deepEqual(writes[0]!.body, { instructions: maxText, expected_revision: 4 });
+
+      // A stale revision returns conflict without partial writes or automatic retries.
+      target.instructions = "written elsewhere";
+      target.instructions_revision = 6;
+      target.instructions_updated_at = "2027-01-01T10:00:00Z";
+      target.instructions_updated_by = "mcp";
+      mark = ec.requests.length;
+      const conflict = await setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: "stale draft", expectedRevision: 5 });
+      assert.deepEqual(conflict, { status: "conflict" });
+      writes = writesSince(mark);
+      assert.equal(writes.length, 1, "a conflict is not retried automatically");
+      assert.deepEqual(writes[0]!.body, { instructions: "stale draft", expected_revision: 5 });
+      assert.equal(target.instructions, "written elsewhere");
+      assert.equal(target.instructions_revision, 6);
+      assert.equal(JSON.stringify(conflict).includes("stale draft"), false);
+      assert.equal(JSON.stringify(conflict).includes("written elsewhere"), false);
+      const merged = await setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: "stale draft", expectedRevision: 6 });
+      assert.deepEqual(merged, { status: "saved", instructions: { text: "stale draft", revision: 7, updatedAt: ec.instructionNow, updatedBy: "receiver" } });
+
+      // The conflict marker also accepts the bare problem type; other 409 problems stay safe errors.
+      ec.fail.set("PATCH /api/v1/receiver/subscriptions/sub-detail", { status: 409, body: { status: 409, title: "Conflict", type: "instructions_conflict" } });
+      try {
+        const conflictType = await setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: "variant draft", expectedRevision: 7 });
+        assert.deepEqual(conflictType, { status: "conflict" });
+      } finally {
+        ec.fail.delete("PATCH /api/v1/receiver/subscriptions/sub-detail");
+      }
+      ec.fail.set("PATCH /api/v1/receiver/subscriptions/sub-detail", {
+        status: 409,
+        body: { status: 409, title: "Other conflict", type: "about:blank#lease_conflict", code: "lease_conflict", detail: `${draftSentinel} upstream` },
+      });
+      try {
+        await assert.rejects(
+          () => setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: 7 }),
+          (error: any) => {
+            assert.match(String(error?.message), /HTTP 409/);
+            assert.equal(String(error?.message).includes(draftSentinel), false);
+            return true;
+          },
+        );
+      } finally {
+        ec.fail.delete("PATCH /api/v1/receiver/subscriptions/sub-detail");
+      }
+
+      // Upstream failures stay safe and leave the subscription unchanged.
+      mark = ec.requests.length;
+      const tokenBeforeFailure = latestReceiver(consumerA).token;
+      ec.fail.set("PATCH /api/v1/receiver/subscriptions/sub-detail", {
+        status: 502,
+        body: { detail: `raw upstream ${draftSentinel} ${tokenBeforeFailure}` },
+      });
+      try {
+        await assert.rejects(
+          () => setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: 7 }),
+          (error: any) => {
+            assert.match(String(error?.message), /HTTP 502/);
+            assert.equal(String(error?.message).includes(draftSentinel), false);
+            assert.equal(String(error?.message).includes(tokenBeforeFailure), false);
+            return true;
+          },
+        );
+      } finally {
+        ec.fail.delete("PATCH /api/v1/receiver/subscriptions/sub-detail");
+      }
+      assert.equal(target.instructions, "stale draft");
+      assert.equal(target.instructions_revision, 7);
+
+      // A 401 during an instruction write marks the binding revoked like other receiver writes.
+      ec.fail.set("PATCH /api/v1/receiver/subscriptions/sub-detail", { status: 401, body: { detail: `revoked ${tokenBeforeFailure}` } });
+      try {
+        await assert.rejects(
+          () => setInstructions(editorClient, sessionA, { subscriptionId: "sub-detail", instructions: draftSentinel, expectedRevision: 7 }),
+          /HTTP 401/,
+        );
+      } finally {
+        ec.fail.delete("PATCH /api/v1/receiver/subscriptions/sub-detail");
+      }
+      const revoked = await listOf(editorClient, sessionA);
+      assert.equal(revoked.connection.state, "revoked");
+      assert.equal(revoked.configured, false);
+      assert.deepEqual(revoked.items, []);
+      assertNoSecret(revoked, [tokenBeforeFailure], "revoked after instruction write");
+      const relink = issueLink(consumerA, `pi-roam-${sessionA}`);
+      const repaired = await connectOf(editorClient, sessionA, relink.url);
+      assert.equal(repaired.state, "active");
+      const afterRepair = await listOf(editorClient, sessionA);
+      assert.equal(afterRepair.configured, true);
+      assert.equal(afterRepair.connection.state, "active");
+      assert.equal(ec.subscriptions.find((row) => row.id === "sub-detail")!.instructions, "stale draft");
     });
 
     await t.test("keeps an active binding across a plugin restart and rejects a failed pairing without breaking it", async () => {

@@ -1,7 +1,7 @@
 import type { Consumer, Source, Subscription, SubscriptionCondition } from "@event-center/sdk/generated";
 import { Eye } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
-import { splitCSV } from "../../lib/format.ts";
+import { formatTime, splitCSV } from "../../lib/format.ts";
 import {
   buildGitHubFilter,
   buildGitHubPatchBody,
@@ -24,6 +24,14 @@ import {
   type SubscriptionPreview,
   type SubscriptionRule,
 } from "../../lib/github-event-selection.ts";
+import {
+  MAX_INSTRUCTIONS_CODE_POINTS,
+  instructionCodePointLength,
+  instructionsSourceLabel,
+  isInstructionsConflict,
+  readSubscriptionInstructions,
+  validateInstructionsDraft,
+} from "../../lib/subscription-instructions.ts";
 import { ProblemAlert, Select } from "../ui/primitives.tsx";
 import { ConditionEditor } from "./condition-editor.tsx";
 import { GenericRulesEditor } from "./generic-rules-editor.tsx";
@@ -78,14 +86,17 @@ export type SaveSubscriptionPayload =
         source_id: string;
         enabled: boolean;
         filter: SubscriptionFilterBody;
+        instructions?: string;
       };
     }
   | {
       kind: "patch";
       id: string;
       body: {
-        filter: SubscriptionFilterBody;
+        filter?: SubscriptionFilterBody;
         upgrade_scope?: true;
+        instructions?: string;
+        expected_revision?: number;
       };
     };
 
@@ -102,6 +113,7 @@ type SubscriptionFormProps = {
   onGoToSources?: () => void;
   onGoToConsumers?: () => void;
   onSave: (payload: SaveSubscriptionPayload) => Promise<void>;
+  onRefreshSubscription?: (id: string) => Promise<Subscription>;
   onPreview?: (body: PreviewRequestBody) => Promise<SubscriptionPreview>;
 };
 
@@ -143,6 +155,7 @@ export function SubscriptionForm({
   onGoToSources,
   onGoToConsumers,
   onSave,
+  onRefreshSubscription,
   onPreview,
 }: SubscriptionFormProps) {
   const editing = mode === "edit" && subscription !== undefined;
@@ -179,6 +192,16 @@ export function SubscriptionForm({
   const [previewResult, setPreviewResult] = useState<SubscriptionPreview | null>(null);
   const [previewError, setPreviewError] = useState<unknown>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const initialInstructions = readSubscriptionInstructions(subscription);
+  const [serverInstructions, setServerInstructions] = useState(initialInstructions);
+  const [instructionsDraft, setInstructionsDraft] = useState(initialInstructions.instructions);
+  const [conflictNotice, setConflictNotice] = useState<
+    | { kind: "refreshing" }
+    | { kind: "refreshed"; revision: number }
+    | { kind: "refresh_failed"; detail: string }
+    | null
+  >(null);
+  const [filterDirty, setFilterDirty] = useState(false);
   const previewSeq = useRef(0);
 
   const activeConsumerId = consumerId || consumers[0]?.id || "";
@@ -229,12 +252,14 @@ export function SubscriptionForm({
 
   const handleDraftChange = (next: GitHubFilterDraft) => {
     setGithubDraft(next);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
 
   const handleUpgradeChange = (confirmed: boolean) => {
     setUpgradeConfirmed(confirmed);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
@@ -247,12 +272,14 @@ export function SubscriptionForm({
 
   const handleExcludeChange = (next: string) => {
     setExcludeRaw(next);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
 
   const handleConditionsChange = (next: ConditionDraft[]) => {
     setConditions(next);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
@@ -264,12 +291,14 @@ export function SubscriptionForm({
 
   const handleGenericTypesRawChange = (next: string) => {
     setGenericTypesRaw(next);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
 
   const handleGenericRulesChange = (next: GitHubRuleDraft[]) => {
     setGenericRules(next);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
@@ -280,6 +309,7 @@ export function SubscriptionForm({
     if (!converted.ok || converted.draft.mode !== "rules") return;
     setConditions([]);
     setGenericRules(converted.draft.rules);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
@@ -291,6 +321,7 @@ export function SubscriptionForm({
     setGenericTypesRaw(collapsed.draft.mode === "selected" ? collapsed.draft.types.join(", ") : "");
     setConditions(collapsed.conditions);
     setGenericRules(null);
+    setFilterDirty(true);
     setFormError(null);
     resetPreview();
   };
@@ -325,30 +356,77 @@ export function SubscriptionForm({
     }
   };
 
+  const handleInstructionsConflict = async (id: string) => {
+    setConflictNotice({ kind: "refreshing" });
+    try {
+      if (!onRefreshSubscription) throw new Error("当前界面无法刷新订阅");
+      const fresh = await onRefreshSubscription(id);
+      const freshInstructions = readSubscriptionInstructions(fresh);
+      setServerInstructions(freshInstructions);
+      setConflictNotice({ kind: "refreshed", revision: freshInstructions.instructions_revision });
+    } catch (refreshError) {
+      const detail = refreshError instanceof Error ? refreshError.message : "未知错误";
+      setConflictNotice({ kind: "refresh_failed", detail });
+    }
+  };
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFormError(null);
+    setConflictNotice(null);
+    const instructionsChanged = editing
+      ? instructionsDraft !== serverInstructions.instructions
+      : instructionsDraft !== "";
+    if (instructionsChanged) {
+      const validationError = validateInstructionsDraft(instructionsDraft);
+      if (validationError) {
+        setFormError(new Error(validationError));
+        return;
+      }
+    }
+    const instructionWrite: { instructions?: string; expected_revision?: number } = instructionsChanged
+      ? { instructions: instructionsDraft, expected_revision: serverInstructions.instructions_revision }
+      : {};
     const exclude = splitCSV(excludeRaw);
+    const saveWithConflictHandling = async (payload: SaveSubscriptionPayload) => {
+      setSaving(true);
+      try {
+        await onSave(payload);
+      } catch (err) {
+        if (payload.kind === "patch" && isInstructionsConflict(err)) {
+          await handleInstructionsConflict(payload.id);
+        } else {
+          setFormError(err);
+        }
+      } finally {
+        setSaving(false);
+      }
+    };
     try {
       if (isGitHubWebhook) {
         if (editing) {
-          const built = buildGitHubPatchBody({
-            draft: githubDraft,
-            excludeActors: exclude,
-            scopeMode,
-            upgradeConfirmed,
-            conditions,
-          });
-          if (!built.ok) {
-            setFormError(new Error(built.error));
-            return;
+          const sendFilter = !instructionsChanged || filterDirty;
+          let body: {
+            filter?: SubscriptionFilterBody;
+            upgrade_scope?: true;
+            instructions?: string;
+            expected_revision?: number;
+          } = { ...instructionWrite };
+          if (sendFilter) {
+            const built = buildGitHubPatchBody({
+              draft: githubDraft,
+              excludeActors: exclude,
+              scopeMode,
+              upgradeConfirmed,
+              conditions,
+            });
+            if (!built.ok) {
+              setFormError(new Error(built.error));
+              return;
+            }
+            body = { ...built.body, ...instructionWrite };
           }
-          setSaving(true);
-          try {
-            await onSave({ kind: "patch", id: subscription.id, body: built.body });
-          } finally {
-            setSaving(false);
-          }
+          await saveWithConflictHandling({ kind: "patch", id: subscription.id, body });
         } else {
           const built = buildGitHubFilter(githubDraft, exclude, conditions);
           if (!built.ok) {
@@ -359,16 +437,39 @@ export function SubscriptionForm({
             setFormError(new Error("请选择 Consumer 和 Source"));
             return;
           }
-          setSaving(true);
-          try {
-            await onSave({
-              kind: "create",
-              body: { consumer_id: activeConsumerId, source_id: activeSourceId, enabled: true, filter: built.filter },
-            });
-          } finally {
-            setSaving(false);
-          }
+          await saveWithConflictHandling({
+            kind: "create",
+            body: {
+              consumer_id: activeConsumerId,
+              source_id: activeSourceId,
+              enabled: true,
+              filter: built.filter,
+              ...(instructionsChanged ? { instructions: instructionsDraft } : {}),
+            },
+          });
         }
+        return;
+      }
+
+      if (editing) {
+        const sendFilter = !instructionsChanged || filterDirty;
+        let body: { filter?: SubscriptionFilterBody; instructions?: string; expected_revision?: number } = {
+          ...instructionWrite,
+        };
+        if (sendFilter) {
+          const built = buildSubscriptionFilterFromForm({
+            types: splitCSV(genericTypesRaw),
+            excludeActors: exclude,
+            conditions,
+            ...(genericRules !== null ? { rules: genericRules } : {}),
+          });
+          if (!built.ok) {
+            setFormError(new Error(built.error));
+            return;
+          }
+          body = { filter: built.filter, ...instructionWrite };
+        }
+        await saveWithConflictHandling({ kind: "patch", id: subscription.id, body });
         return;
       }
 
@@ -382,29 +483,20 @@ export function SubscriptionForm({
         setFormError(new Error(built.error));
         return;
       }
-      const filter = built.filter;
-      if (editing) {
-        setSaving(true);
-        try {
-          await onSave({ kind: "patch", id: subscription.id, body: { filter } });
-        } finally {
-          setSaving(false);
-        }
-      } else {
-        if (!activeConsumerId || !activeSourceId) {
-          setFormError(new Error("请选择 Consumer 和 Source"));
-          return;
-        }
-        setSaving(true);
-        try {
-          await onSave({
-            kind: "create",
-            body: { consumer_id: activeConsumerId, source_id: activeSourceId, enabled: true, filter },
-          });
-        } finally {
-          setSaving(false);
-        }
+      if (!activeConsumerId || !activeSourceId) {
+        setFormError(new Error("请选择 Consumer 和 Source"));
+        return;
       }
+      await saveWithConflictHandling({
+        kind: "create",
+        body: {
+          consumer_id: activeConsumerId,
+          source_id: activeSourceId,
+          enabled: true,
+          filter: built.filter,
+          ...(instructionsChanged ? { instructions: instructionsDraft } : {}),
+        },
+      });
     } catch (err) {
       setFormError(err);
     }
@@ -588,6 +680,80 @@ export function SubscriptionForm({
           <ConditionEditor conditions={conditions} onChange={handleConditionsChange} />
         )}
 
+        <div
+          className="rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-base-100)] px-3 py-2.5 space-y-2"
+          data-testid="instructions-section"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <label className="text-xs font-bold block" htmlFor="sub-instructions">
+                订阅指令
+              </label>
+              <p className="text-[11px] text-[var(--color-muted)] m-0 mt-0.5 leading-relaxed">
+                保存到 Event Center，每次领取投递时随订阅一并提供；纯文本（可含 Markdown），最多 {MAX_INSTRUCTIONS_CODE_POINTS} 个 Unicode 码点，不渲染 HTML。
+              </p>
+            </div>
+            <button
+              type="button"
+              className="ec-btn ec-btn-sm"
+              data-testid="clear-instructions"
+              disabled={instructionsDraft.length === 0 || saving}
+              onClick={() => {
+                setInstructionsDraft("");
+                setFormError(null);
+              }}
+            >
+              清空
+            </button>
+          </div>
+          {editing && (
+            <div
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--color-muted)]"
+              data-testid="instructions-meta"
+            >
+              <span>
+                版本 <span className="tabular-nums font-semibold">{serverInstructions.instructions_revision}</span>
+              </span>
+              <span>
+                最近修改：
+                <time dateTime={serverInstructions.instructions_updated_at ?? undefined}>
+                  {formatTime(serverInstructions.instructions_updated_at)}
+                </time>
+              </span>
+              <span>来源：{instructionsSourceLabel(serverInstructions.instructions_updated_by)}</span>
+            </div>
+          )}
+          <textarea
+            id="sub-instructions"
+            data-testid="subscription-instructions"
+            className="ec-input min-h-[7rem] font-mono-code text-xs leading-relaxed"
+            rows={6}
+            value={instructionsDraft}
+            spellCheck={false}
+            aria-describedby="sub-instructions-help"
+            onChange={(e) => {
+              setInstructionsDraft(e.target.value);
+              setFormError(null);
+            }}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--color-muted)]">
+            <span id="sub-instructions-help">修改只影响之后领取的投递；已领取的投递保留领取时的快照。</span>
+            <span
+              data-testid="instructions-count"
+              className={`tabular-nums ${
+                instructionCodePointLength(instructionsDraft) > MAX_INSTRUCTIONS_CODE_POINTS ? "font-bold" : ""
+              }`}
+              style={
+                instructionCodePointLength(instructionsDraft) > MAX_INSTRUCTIONS_CODE_POINTS
+                  ? { color: "var(--color-error, #b91c1c)" }
+                  : undefined
+              }
+            >
+              {instructionCodePointLength(instructionsDraft)}/{MAX_INSTRUCTIONS_CODE_POINTS}
+            </span>
+          </div>
+        </div>
+
         {isGitHubWebhook && onPreview && (previewLoading || previewResult !== null || previewError !== null) && (
           <SubscriptionPreviewPanel
             result={previewResult}
@@ -595,6 +761,46 @@ export function SubscriptionForm({
             error={previewError}
             onDismissError={() => setPreviewError(null)}
           />
+        )}
+
+        {conflictNotice && (
+          <div
+            className="ec-alert ec-alert-warning-dashed"
+            role="alert"
+            data-testid="instructions-conflict"
+          >
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="text-xs leading-relaxed">
+                {conflictNotice.kind === "refreshing"
+                  ? "版本冲突：订阅指令已被其他修改更新，正在刷新最新版本，草稿已保留。"
+                  : conflictNotice.kind === "refreshed"
+                    ? `版本冲突：订阅指令已被其他修改更新，已刷新到最新版本（版本 ${conflictNotice.revision}），草稿已保留。请对照服务器当前正文合并后重新保存。`
+                    : `版本冲突：订阅指令已被其他修改更新，草稿已保留，但刷新最新版本失败：${conflictNotice.detail}。请稍后重试。`}
+              </div>
+              {conflictNotice.kind === "refreshed" && (
+                <div
+                  className="rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-base-100)] px-2.5 py-2 space-y-1"
+                  data-testid="instructions-latest-panel"
+                >
+                  <div className="text-[11px] font-semibold text-[var(--color-muted)]">
+                    服务器当前正文（版本{" "}
+                    <span className="tabular-nums">{serverInstructions.instructions_revision}</span>，只读）
+                  </div>
+                  <pre
+                    data-testid="instructions-latest"
+                    data-readonly="true"
+                    aria-label="服务器最新指令正文（只读）"
+                    className="font-mono-code text-xs whitespace-pre-wrap break-words m-0"
+                  >{serverInstructions.instructions}</pre>
+                  {serverInstructions.instructions.length === 0 && (
+                    <div className="text-[11px] text-[var(--color-muted)]" data-testid="instructions-latest-empty">
+                      （服务器当前指令为空）
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         <ProblemAlert error={formError} onDismiss={() => setFormError(null)} />

@@ -36,6 +36,9 @@ import {
   type RoutineCheck,
   type RoutineDelivery,
   type RoutineDetail,
+  type RoutineInstructions,
+  type RoutineInstructionsSource,
+  type RoutineInstructionsUpdate,
   type RoutineRule,
   type RoutineSnapshot,
 } from "./routines.ts";
@@ -55,6 +58,8 @@ const MAX_CONDITIONS = 16;
 const MAX_CONDITION_VALUES = 32;
 const MAX_CONDITION_STRING_LENGTH = 256;
 const CONDITION_FIELD = /^[A-Za-z0-9_]{1,64}$/;
+const MAX_INSTRUCTIONS_CODE_POINTS = 16000;
+const INSTRUCTION_SOURCES: ReadonlySet<string> = new Set(["management", "receiver", "mcp", "legacy"]);
 
 type ReceiverHandle = { client: ReceiverClient; consumerId: string; connectionId: string; baseUrl: string };
 type Summary = { lastReceivedAt?: string; lastDeliveredAt?: string; failed: boolean };
@@ -95,6 +100,63 @@ async function requireEditor(ctx: Ctx<PiRoamPrincipal>, session: string, princip
 
 function isAuthError(error: unknown): boolean {
   return error instanceof EventCenterError && (error.status === 401 || error.status === 403);
+}
+
+function isInstructionsConflict(error: unknown): boolean {
+  if (!(error instanceof EventCenterError) || error.status !== 409) return false;
+  const problem = error.problem as Record<string, unknown>;
+  const type = typeof problem.type === "string" ? problem.type : "";
+  const code = typeof problem.code === "string" ? problem.code : "";
+  return type === "instructions_conflict" || type.endsWith("#instructions_conflict") || code === "instructions_conflict";
+}
+
+function instructionCodePointLength(value: string): number {
+  let count = 0;
+  for (const _codePoint of value) count += 1;
+  return count;
+}
+
+/** Legacy and older services omit instruction fields: default to empty text, revision 0, creation time and legacy source. */
+function instructionsOf(subscription: Subscription): RoutineInstructions {
+  const record = subscription as Subscription & {
+    instructions?: unknown;
+    instructions_revision?: unknown;
+    instructions_updated_at?: unknown;
+    instructions_updated_by?: unknown;
+  };
+  const text = typeof record.instructions === "string" ? record.instructions : "";
+  const revision =
+    typeof record.instructions_revision === "number" &&
+    Number.isSafeInteger(record.instructions_revision) &&
+    record.instructions_revision >= 0
+      ? record.instructions_revision
+      : 0;
+  const updatedAt =
+    typeof record.instructions_updated_at === "string" && record.instructions_updated_at.length > 0
+      ? record.instructions_updated_at
+      : typeof subscription.created_at === "string"
+        ? subscription.created_at
+        : "";
+  const rawBy = record.instructions_updated_by;
+  const updatedBy: RoutineInstructionsSource =
+    typeof rawBy === "string" && INSTRUCTION_SOURCES.has(rawBy) ? (rawBy as RoutineInstructionsSource) : "legacy";
+  return { text, revision, updatedAt, updatedBy };
+}
+
+/** Strict server-side validation; messages never include the instruction text. */
+function validateInstructionsInput(
+  instructions: unknown,
+  expectedRevision: unknown,
+): { instructions: string; expectedRevision: number } {
+  if (typeof instructions !== "string") throw invalid("args", "event-center: instructions must be a string");
+  if (instructions.includes("\u0000")) throw invalid("args", "event-center: instructions must not contain NUL");
+  if (instructionCodePointLength(instructions) > MAX_INSTRUCTIONS_CODE_POINTS) {
+    throw invalid("args", "event-center: instructions must be at most 16000 Unicode code points");
+  }
+  if (typeof expectedRevision !== "number" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+    throw invalid("args", "event-center: expectedRevision must be a non-negative integer");
+  }
+  return { instructions, expectedRevision };
 }
 
 function safeApiError(error: unknown): Error {
@@ -382,6 +444,7 @@ function routineOf(
     ...(summary.lastReceivedAt ? { lastReceivedAt: summary.lastReceivedAt } : {}),
     ...(summary.lastDeliveredAt ? { lastDeliveredAt: summary.lastDeliveredAt } : {}),
     failed: summary.failed,
+    hasInstructions: instructionsOf(subscription).text !== "",
   };
 }
 
@@ -521,9 +584,33 @@ async function detail(
         maxAttempts: delivery.max_attempts,
       };
     });
-    return { routine, deliveries };
+    return { routine, instructions: instructionsOf(subscription), deliveries };
   } catch (error) {
     if (isAuthError(error)) await markRevoked(ctx, session, settings, receiver);
+    throw safeApiError(error);
+  }
+}
+
+async function writeInstructions(
+  ctx: Ctx<PiRoamPrincipal>,
+  session: string,
+  principal: PiRoamPrincipal,
+  settings: SettingsService,
+  args: { subscriptionId: string; instructions: unknown; expectedRevision: unknown },
+): Promise<RoutineInstructionsUpdate> {
+  await requireEditor(ctx, session, principal);
+  const input = validateInstructionsInput(args.instructions, args.expectedRevision);
+  const owned = await ownedSubscription(ctx, session, settings, args.subscriptionId);
+  try {
+    const updated = await owned.client.patchSubscription(
+      owned.subscription.id,
+      { instructions: input.instructions, expected_revision: input.expectedRevision },
+      ctx.abortSignal,
+    );
+    return { status: "saved", instructions: instructionsOf(updated) };
+  } catch (error) {
+    if (isInstructionsConflict(error)) return { status: "conflict" };
+    if (isAuthError(error)) await markRevoked(ctx, session, settings, owned.receiver);
     throw safeApiError(error);
   }
 }
@@ -561,6 +648,8 @@ export function serveRoutines(host: FacetHost<PiRoamPrincipal>, settings: Settin
       }
       return null;
     },
+    setInstructions: ({ subscriptionId, instructions, expectedRevision }, ctx) =>
+      writeInstructions(ctx, session, principal, settings, { subscriptionId, instructions, expectedRevision }),
     remove: async ({ subscriptionId }, ctx) => {
       await requireEditor(ctx, session, principal);
       const owned = await ownedSubscription(ctx, session, settings, subscriptionId);

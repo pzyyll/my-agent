@@ -2,6 +2,7 @@ import {
   createSubscription,
   deleteSubscription,
   getSource,
+  getSubscription,
   listConsumers,
   listSources,
   listSubscriptions,
@@ -24,7 +25,12 @@ import {
   useToast,
 } from "../components/ui/primitives.tsx";
 import { unwrap } from "../lib/api.ts";
+import { formatTime } from "../lib/format.ts";
 import type { PreviewRequestBody, SubscriptionPreview } from "../lib/github-event-selection.ts";
+import {
+  instructionsSourceLabel,
+  readSubscriptionInstructions,
+} from "../lib/subscription-instructions.ts";
 import { assertSubscriptionRulesSupported, type HealthFetcher } from "../lib/subscription-rules.ts";
 
 type CreateSubscriptionPayload = Extract<SaveSubscriptionPayload, { kind: "create" }>;
@@ -35,7 +41,20 @@ export type SubscriptionRouteDeps = {
   createSubscription?: (input: { body: CreateSubscriptionPayload["body"] }) => Promise<unknown>;
   patchSubscription?: (input: { path: { id: string }; body: PatchSubscriptionPayload["body"] }) => Promise<unknown>;
   previewSubscription?: (input: { body: PreviewRequestBody }) => Promise<unknown>;
+  getSubscription?: (input: { path: { id: string } }) => Promise<unknown>;
 };
+
+export async function submitSubscriptionRefresh(
+  id: string,
+  deps: SubscriptionRouteDeps = {},
+): Promise<Subscription> {
+  const result = deps.getSubscription
+    ? await deps.getSubscription({ path: { id } })
+    : await getSubscription({ path: { id } });
+  return unwrap<Subscription>(
+    result as { data?: Subscription; error?: unknown; response?: Response },
+  );
+}
 
 export async function submitSubscriptionSave(
   payload: SaveSubscriptionPayload,
@@ -139,6 +158,17 @@ export function SubscriptionsPage() {
     await qc.invalidateQueries({ queryKey: ["overview"] });
   };
 
+  const handleRefreshSubscription = async (id: string): Promise<Subscription> => {
+    const fresh = await submitSubscriptionRefresh(id);
+    setFormTarget((current) =>
+      current?.mode === "edit" && current.subscription.id === id
+        ? { mode: "edit", subscription: fresh }
+        : current,
+    );
+    void qc.invalidateQueries({ queryKey: ["subscriptions"] });
+    return fresh;
+  };
+
   const handlePreview = async (body: PreviewRequestBody): Promise<SubscriptionPreview> => {
     return submitSubscriptionPreview(body);
   };
@@ -215,6 +245,7 @@ export function SubscriptionsPage() {
                 <th>Source</th>
                 <th>筛选规则</th>
                 <th>排除作者</th>
+                <th>订阅指令</th>
                 <th>启用</th>
                 <th className="text-right">操作</th>
               </tr>
@@ -242,6 +273,34 @@ export function SubscriptionsPage() {
                           <span className="text-xs text-[var(--color-muted)]">无</span>
                         )}
                       </div>
+                    </td>
+                    <td data-label="订阅指令">
+                      {(() => {
+                        const instr = readSubscriptionInstructions(sub);
+                        return (
+                          <div className="space-y-0.5 max-w-[20rem]" data-testid="subscription-instructions-cell">
+                            {instr.instructions ? (
+                              <div
+                                className="text-xs whitespace-pre-wrap break-words"
+                                style={{
+                                  display: "-webkit-box",
+                                  WebkitLineClamp: 3,
+                                  WebkitBoxOrient: "vertical",
+                                  overflow: "hidden",
+                                }}
+                              >
+                                {instr.instructions}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-[var(--color-muted)]">无</span>
+                            )}
+                            <div className="text-[11px] text-[var(--color-muted)]">
+                              v{instr.instructions_revision} · {formatTime(instr.instructions_updated_at)} ·{" "}
+                              {instructionsSourceLabel(instr.instructions_updated_by)}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td data-label="启用">
                       <ToggleSwitch
@@ -272,7 +331,7 @@ export function SubscriptionsPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6} className="text-center py-8 text-xs text-[var(--color-muted)]">
+                  <td colSpan={7} className="text-center py-8 text-xs text-[var(--color-muted)]">
                     {subsQuery.isLoading ? "加载中…" : "暂无订阅"}
                   </td>
                 </tr>
@@ -288,7 +347,7 @@ export function SubscriptionsPage() {
         title={formTarget?.mode === "edit" ? "编辑订阅" : "新建订阅"}
         description={
           formTarget?.mode === "edit"
-            ? "保存只更新筛选；旧作用域升级需要显式确认，且不会自动回放历史事件。"
+            ? "保存会更新筛选规则与订阅指令；指令修改采用版本校验，旧作用域升级需要显式确认，且不会自动回放历史事件。"
             : "绑定 Consumer 与 Source，并按事件类型与动作过滤投递规则"
         }
         wide
@@ -320,6 +379,7 @@ export function SubscriptionsPage() {
               subscription={formTarget.subscription}
               onCancel={() => setFormTarget(null)}
               onSave={handleSave}
+              onRefreshSubscription={handleRefreshSubscription}
               onPreview={handlePreview}
             />
           )

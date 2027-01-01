@@ -15,6 +15,8 @@ import {
   type RoutineDetail,
   type RoutineDirectory,
   type RoutineConnection,
+  type RoutineInstructions,
+  type RoutineInstructionsUpdate,
   type RoutineSnapshot,
   type RoutineStream,
 } from "../routines.ts";
@@ -46,6 +48,15 @@ const routine = (over: Partial<Routine> = {}): Routine => ({
   lastReceivedAt: minutesAgo(3),
   lastDeliveredAt: minutesAgo(2),
   failed: false,
+  hasInstructions: false,
+  ...over,
+});
+
+const instructions = (over: Partial<RoutineInstructions> = {}): RoutineInstructions => ({
+  text: "",
+  revision: 0,
+  updatedAt: "2026-12-31T08:00:00Z",
+  updatedBy: "legacy",
   ...over,
 });
 
@@ -107,6 +118,12 @@ type Implementations = {
   directory?: (session: string) => Promise<RoutineDirectory> | RoutineDirectory;
   detail?: (session: string, subscriptionId: string) => Promise<RoutineDetail> | RoutineDetail;
   setEnabled?: (session: string, subscriptionId: string, enabled: boolean) => Promise<unknown> | unknown;
+  setInstructions?: (
+    session: string,
+    subscriptionId: string,
+    instructions: string,
+    expectedRevision: number,
+  ) => Promise<RoutineInstructionsUpdate> | RoutineInstructionsUpdate;
   remove?: (session: string, subscriptionId: string) => Promise<unknown> | unknown;
   connect?: (session: string, connectionUrl: string) => Promise<RoutineConnection> | RoutineConnection;
   disconnect?: (session: string) => Promise<RoutineConnection> | RoutineConnection;
@@ -164,6 +181,7 @@ async function openPanel(options: {
                     if (impl.detail) return await impl.detail(params.session, subscriptionId);
                     return {
                       routine: snap.items.find((item) => item.subscriptionId === subscriptionId) ?? routine({ subscriptionId }),
+                      instructions: instructions(),
                       deliveries: [delivery()],
                     };
                   },
@@ -176,6 +194,26 @@ async function openPanel(options: {
                     calls.push({ name: "setEnabled", session: params.session, args: { subscriptionId, enabled } });
                     if (impl.setEnabled) await impl.setEnabled(params.session, subscriptionId, enabled);
                     return null;
+                  },
+                  setInstructions: async ({
+                    subscriptionId,
+                    instructions: text,
+                    expectedRevision,
+                  }: {
+                    subscriptionId: string;
+                    instructions: string;
+                    expectedRevision: number;
+                  }) => {
+                    calls.push({
+                      name: "setInstructions",
+                      session: params.session,
+                      args: { subscriptionId, instructions: text, expectedRevision },
+                    });
+                    if (impl.setInstructions) return await impl.setInstructions(params.session, subscriptionId, text, expectedRevision);
+                    return {
+                      status: "saved",
+                      instructions: { text, revision: expectedRevision + 1, updatedAt: "2027-01-01T12:00:00Z", updatedBy: "receiver" },
+                    };
                   },
                   remove: async ({ subscriptionId }: { subscriptionId: string }) => {
                     calls.push({ name: "remove", session: params.session, args: { subscriptionId } });
@@ -653,7 +691,7 @@ test("detail loads without an error flash, shows identity and filters, and repor
       detail: () => {
         detailCalls++;
         if (detailCalls === 1) return pendingDetail.promise;
-        return { routine: routine(), deliveries: [delivery()] };
+        return { routine: routine(), instructions: instructions(), deliveries: [delivery()] };
       },
     },
   });
@@ -663,7 +701,7 @@ test("detail loads without an error flash, shows identity and filters, and repor
   await see("Loading…");
   notSee("Event Center subscriptions could not be loaded.");
   assert.equal(page.screen.queryByRole("alert"), null);
-  pendingDetail.resolve({ routine: routine(), deliveries: [delivery()] });
+  pendingDetail.resolve({ routine: routine(), instructions: instructions(), deliveries: [delivery()] });
   await see("Subscription details");
   await see("balaenis/pi-x-ide");
   await see("Enable subscription");
@@ -864,6 +902,7 @@ test("stale detail from a previous subscription does not overwrite the active on
             id === "sub-a"
               ? routine({ subscriptionId: "sub-a", name: "routine-a" })
               : routine({ subscriptionId: "sub-b", name: "routine-b", types: ["github.release.published"], kind: "watcher", intervalSeconds: 900 }),
+          instructions: instructions(),
           deliveries: [],
         };
       },
@@ -878,7 +917,7 @@ test("stale detail from a previous subscription does not overwrite the active on
   await page.user.click(page.screen.getByText("routine-b"));
   await see("Subscription details");
   await see("routine-b");
-  detailA.resolve({ routine: routine({ subscriptionId: "sub-a", name: "routine-a" }), deliveries: [delivery()] });
+  detailA.resolve({ routine: routine({ subscriptionId: "sub-a", name: "routine-a" }), instructions: instructions(), deliveries: [delivery()] });
   await new Promise((resolve) => setTimeout(resolve, 50));
   await see("routine-b");
   notSee("routine-a");
@@ -1294,5 +1333,467 @@ test("an unpaired session with an older Consumer shows a pending binding and kee
   assert.ok(page.screen.getByLabelText("Connection link"), "an editor can pair the legacy session with a new link");
   assert.equal(page.screen.queryByRole("button", { name: "Copy Consumer ID" }), null, "the old Consumer is display-only");
   assert.deepEqual(calls.map((call) => call.name), ["list"], "displaying the legacy session triggers no Event Center write");
+  assert.deepEqual(page.errors, []);
+});
+
+test("list marks subscriptions with saved instructions and leaves others unmarked", async (t) => {
+  const { page } = await openPanel({
+    snapshot: snapshot({
+      items: [
+        routine({ subscriptionId: "sub-doc", name: "alpha", hasInstructions: true }),
+        routine({ subscriptionId: "sub-plain", name: "beta", hasInstructions: false }),
+      ],
+    }),
+  });
+  t.after(() => page.close(context));
+  await see("alpha");
+  await see("beta");
+  const marked = document.querySelector('[data-routine="sub-doc"]') as HTMLElement;
+  const plain = document.querySelector('[data-routine="sub-plain"]') as HTMLElement;
+  assert.match(marked.textContent ?? "", /Instructions set/);
+  assert.equal((plain.textContent ?? "").includes("Instructions set"), false);
+  assert.equal((document.body.textContent ?? "").match(/Instructions set/g)?.length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("detail shows persisted instructions as plain text with version, update time and source", async (t) => {
+  const raw = "Line 1\n<b>bold</b> <script>window.__xss = 1</script> & **markdown**";
+  const { page } = await openPanel({
+    impl: {
+      detail: () => ({
+        routine: routine({ hasInstructions: true }),
+        instructions: instructions({ text: raw, revision: 4, updatedAt: "2027-01-01T10:20:30Z", updatedBy: "mcp" }),
+        deliveries: [delivery()],
+      }),
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("Instructions");
+  await see("Revision 4");
+  await see("Updated");
+  await see("MCP");
+  assert.ok(document.querySelector('time[datetime="2027-01-01T10:20:30Z"]'), "the modification time is machine-readable");
+  const text = document.querySelector("[data-instructions-text]") as HTMLElement;
+  assert.ok(text);
+  assert.equal(text.textContent, raw, "instructions stay plain text, including markup and Markdown");
+  assert.equal(text.querySelector("b, script, strong, em"), null, "instructions are never rendered as HTML or Markdown");
+  assert.equal(text.children.length, 0);
+  assert.ok(page.screen.getByRole("button", { name: "Edit instructions" }));
+  assert.deepEqual(page.errors, []);
+});
+
+test("viewers read instructions without editing controls", async (t) => {
+  const { page } = await openPanel({
+    snapshot: snapshot({ canEdit: false, items: [routine({ hasInstructions: true })] }),
+    impl: {
+      detail: () => ({
+        routine: routine({ hasInstructions: true }),
+        instructions: instructions({ text: "read only **rule**", revision: 2, updatedAt: "2027-01-01T09:00:00Z", updatedBy: "management" }),
+        deliveries: [],
+      }),
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("read only **rule**");
+  await see("Revision 2");
+  await see("Management");
+  assert.equal(page.screen.queryByRole("button", { name: /Edit instructions|Add instructions|Clear|Save|Cancel/ }), null);
+  assert.equal(page.screen.queryByLabelText("Subscription instructions"), null);
+  assert.deepEqual(page.errors, []);
+});
+
+test("editors add multiline instructions, prevent duplicate saves and update the marker and metadata", async (t) => {
+  const pending = deferred<RoutineInstructionsUpdate>();
+  const saved = instructions({ text: "line 1\nline 2 ✨", revision: 1, updatedAt: "2027-01-02T01:02:03Z", updatedBy: "receiver" });
+  let writeCalls = 0;
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: false })] }),
+    impl: {
+      detail: () => ({
+        routine: routine({ hasInstructions: false }),
+        instructions: instructions(),
+        deliveries: [],
+      }),
+      setInstructions: () => {
+        writeCalls++;
+        return pending.promise;
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("No instructions saved.");
+  await see("Revision 0");
+  await see("Legacy data");
+  await page.user.click(page.screen.getByRole("button", { name: "Add instructions" }));
+  const editor = page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement;
+  assert.equal(editor.value, "");
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Clear" })), true, "clear is disabled for an empty draft");
+  fireEvent.change(editor, { target: { value: "line 1\nline 2 ✨" } });
+  await see("15 / 16000");
+  const save = page.screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  await page.user.click(save);
+  await waitFor(() => assert.equal(writeCalls, 1));
+  assert.equal(isDisabled(save), true);
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Clear" })), true);
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Cancel" })), true);
+  assert.equal((page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement).disabled, true);
+  fireEvent.click(save);
+  assert.equal(writeCalls, 1, "a duplicate submit while saving starts no second write");
+  pending.resolve({ status: "saved", instructions: saved });
+  await see("Revision 1");
+  await see("Receiver");
+  await see("Instructions saved.");
+  assert.ok(document.querySelector('time[datetime="2027-01-02T01:02:03Z"]'));
+  assert.equal((document.querySelector("[data-instructions-text]") as HTMLElement | null)?.textContent, "line 1\nline 2 ✨");
+  assert.equal(page.screen.queryByLabelText("Subscription instructions"), null);
+  const write = calls.find((call) => call.name === "setInstructions");
+  assert.deepEqual(write, {
+    name: "setInstructions",
+    session: "session-a",
+    args: { subscriptionId: "sub-1", instructions: "line 1\nline 2 ✨", expectedRevision: 0 },
+  });
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await see("This session");
+  const row = document.querySelector('[data-routine="sub-1"]') as HTMLElement;
+  assert.match(row.textContent ?? "", /Instructions set/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("editing supports cancel, clear and client-side validation without server calls", async (t) => {
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      detail: () => ({
+        routine: routine({ hasInstructions: true }),
+        instructions: instructions({ text: "keep\n- old", revision: 5, updatedBy: "management" }),
+        deliveries: [],
+      }),
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("keep\n- old");
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  let editor = page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement;
+  assert.equal(editor.value, "keep\n- old");
+  fireEvent.change(editor, { target: { value: "discarded" } });
+  await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+  await see("keep\n- old");
+  assert.equal(page.screen.queryByLabelText("Subscription instructions"), null);
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  editor = page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement;
+  assert.equal(editor.value, "keep\n- old", "cancel discards the draft");
+  await page.user.click(page.screen.getByRole("button", { name: "Clear" }));
+  assert.equal(editor.value, "");
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Clear" })), true);
+  fireEvent.change(editor, { target: { value: "a😀中" } });
+  await see("3 / 16000");
+  fireEvent.change(editor, { target: { value: "😀".repeat(16001) } });
+  await see("Instructions must be 16000 characters or fewer.");
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Save" })), true);
+  fireEvent.change(editor, { target: { value: "good\u0000bad" } });
+  await see("Instructions must not contain NUL characters.");
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Save" })), true);
+  const validation = document.querySelector('[data-instructions-message="error"]');
+  assert.ok(validation);
+  assert.equal(validation.textContent?.includes("good"), false, "validation never echoes the draft");
+  assert.equal(validation.textContent?.includes("bad"), false, "validation never echoes the draft");
+  fireEvent.change(editor, { target: { value: "😀".repeat(16000) } });
+  await waitFor(() => assert.equal(isDisabled(page.screen.getByRole("button", { name: "Save" })), false));
+  assert.equal(bodyText().includes("Instructions must be 16000 characters or fewer."), false);
+  assert.equal(calls.filter((call) => call.name === "setInstructions").length, 0);
+  await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+  await see("keep\n- old");
+  assert.deepEqual(page.errors, []);
+});
+
+test("clearing and saving an empty draft clears saved instructions and removes the list marker", async (t) => {
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      detail: () => ({
+        routine: routine({ hasInstructions: true }),
+        instructions: instructions({ text: "rule", revision: 2, updatedBy: "management" }),
+        deliveries: [],
+      }),
+      setInstructions: (_session, _id, text, expectedRevision) => ({
+        status: "saved",
+        instructions: instructions({ text, revision: expectedRevision + 1, updatedAt: "2027-01-02T00:00:00Z", updatedBy: "receiver" }),
+      }),
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Clear" }));
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("No instructions saved.");
+  await see("Revision 3");
+  const write = calls.find((call) => call.name === "setInstructions");
+  assert.deepEqual(write?.args, { subscriptionId: "sub-1", instructions: "", expectedRevision: 2 });
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await see("This session");
+  const row = document.querySelector('[data-routine="sub-1"]') as HTMLElement;
+  assert.equal((row.textContent ?? "").includes("Instructions set"), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a failed instruction save keeps the draft and stays editable", async (t) => {
+  let attempts = 0;
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      detail: () => ({
+        routine: routine({ hasInstructions: true }),
+        instructions: instructions({ text: "old", revision: 1, updatedBy: "management" }),
+        deliveries: [],
+      }),
+      setInstructions: (_session, _id, text, expectedRevision) => {
+        attempts++;
+        if (attempts === 1) return Promise.reject(new Error("refused"));
+        return {
+          status: "saved",
+          instructions: instructions({ text, revision: expectedRevision + 1, updatedAt: "2027-01-02T00:00:00Z", updatedBy: "receiver" }),
+        };
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  const editor = page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement;
+  fireEvent.change(editor, { target: { value: "kept draft" } });
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("The instructions were not saved. Your draft is kept. Try again.");
+  assert.equal((page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement).value, "kept draft");
+  assert.equal(isDisabled(page.screen.getByRole("button", { name: "Save" })), false);
+  await see("Revision 1");
+  assert.equal(bodyText().includes("Revision 2"), false, "a failed save does not advance the displayed revision");
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("Instructions saved.");
+  assert.equal((document.querySelector("[data-instructions-text]") as HTMLElement | null)?.textContent, "kept draft");
+  await see("Revision 2");
+  assert.equal(calls.filter((call) => call.name === "setInstructions").length, 2);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a version conflict keeps the draft, refreshes the latest saved version and saves with the refreshed revision", async (t) => {
+  let detailCalls = 0;
+  const writes: { instructions: string; expectedRevision: number }[] = [];
+  const { page, calls } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      detail: () => {
+        detailCalls++;
+        return {
+          routine: routine({ hasInstructions: true }),
+          instructions:
+            detailCalls === 1
+              ? instructions({ text: "server v1", revision: 1, updatedAt: "2027-01-01T09:00:00Z", updatedBy: "management" })
+              : instructions({ text: "server v2", revision: 2, updatedAt: "2027-01-02T09:00:00Z", updatedBy: "receiver" }),
+          deliveries: [],
+        };
+      },
+      setInstructions: (_session, _id, text, expectedRevision) => {
+        writes.push({ instructions: text, expectedRevision });
+        if (expectedRevision === 1) return { status: "conflict" };
+        return {
+          status: "saved",
+          instructions: instructions({ text, revision: expectedRevision + 1, updatedAt: "2027-01-03T09:00:00Z", updatedBy: "receiver" }),
+        };
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("server v1");
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  fireEvent.change(page.screen.getByLabelText("Subscription instructions"), { target: { value: "my draft" } });
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("These instructions changed elsewhere. Your draft is kept and the latest saved version was loaded. Review it before saving again.");
+  assert.equal((page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement).value, "my draft", "the draft survives the conflict refresh");
+  await see("Latest saved version");
+  const latest = document.querySelector("[data-instructions-latest]") as HTMLElement;
+  assert.ok(latest);
+  assert.match(latest.textContent ?? "", /server v2/);
+  assert.equal(detailCalls, 2, "the panel refreshes the latest detail after a conflict");
+  assert.deepEqual(writes, [{ instructions: "my draft", expectedRevision: 1 }], "a conflict is not retried blindly");
+  await see("Revision 2");
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("Instructions saved.");
+  await see("Revision 3");
+  assert.deepEqual(writes, [
+    { instructions: "my draft", expectedRevision: 1 },
+    { instructions: "my draft", expectedRevision: 2 },
+  ]);
+  assert.equal(bodyText().includes("These instructions changed elsewhere."), false, "the conflict notice clears after a successful save");
+  assert.ok(document.querySelector('time[datetime="2027-01-03T09:00:00Z"]'));
+  assert.equal((document.querySelector("[data-instructions-text]") as HTMLElement | null)?.textContent, "my draft");
+  assert.equal(calls.filter((call) => call.name === "detail").length, 2);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a conflict refresh failure keeps the draft and a later refresh allows saving with the fresh revision", async (t) => {
+  let detailCalls = 0;
+  const writes: number[] = [];
+  const { page } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      list: () => snapshot({ items: [routine({ hasInstructions: true })] }),
+      detail: () => {
+        detailCalls++;
+        if (detailCalls === 2) throw new Error("detail down");
+        return {
+          routine: routine({ hasInstructions: true }),
+          instructions:
+            detailCalls === 1
+              ? instructions({ text: "server v1", revision: 1, updatedAt: "2027-01-01T09:00:00Z", updatedBy: "management" })
+              : instructions({ text: "server v2", revision: 2, updatedAt: "2027-01-02T09:00:00Z", updatedBy: "mcp" }),
+          deliveries: [],
+        };
+      },
+      setInstructions: (_session, _id, text, expectedRevision) => {
+        writes.push(expectedRevision);
+        if (expectedRevision < 2) return { status: "conflict" };
+        return {
+          status: "saved",
+          instructions: instructions({ text, revision: 3, updatedAt: "2027-01-03T09:00:00Z", updatedBy: "receiver" }),
+        };
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  fireEvent.change(page.screen.getByLabelText("Subscription instructions"), { target: { value: "my draft" } });
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("These instructions changed elsewhere. Your draft is kept, but the latest version could not be loaded. Refresh and try again.");
+  assert.equal((page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement).value, "my draft");
+  assert.deepEqual(writes, [1]);
+  await page.user.click(page.screen.getByLabelText("Refresh"));
+  await see("Revision 2");
+  assert.equal((page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement).value, "my draft", "refresh keeps the draft");
+  await waitFor(() => assert.equal(isDisabled(page.screen.getByRole("button", { name: "Save" })), false));
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("Instructions saved.");
+  await see("Revision 3");
+  assert.deepEqual(writes, [1, 2]);
+  assert.equal(detailCalls, 3);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a manual refresh while editing keeps the draft", async (t) => {
+  let detailCalls = 0;
+  const { page } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      list: () => snapshot({ items: [routine({ hasInstructions: true })] }),
+      detail: () => {
+        detailCalls++;
+        return {
+          routine: routine({ hasInstructions: true }),
+          instructions:
+            detailCalls === 1
+              ? instructions({ text: "server v1", revision: 1, updatedBy: "management" })
+              : instructions({ text: "server v2", revision: 2, updatedAt: "2027-01-02T00:00:00Z", updatedBy: "receiver" }),
+          deliveries: [],
+        };
+      },
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("server v1");
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  fireEvent.change(page.screen.getByLabelText("Subscription instructions"), { target: { value: "draft survives refresh" } });
+  await page.user.click(page.screen.getByLabelText("Refresh"));
+  await see("Revision 2");
+  assert.equal((page.screen.getByLabelText("Subscription instructions") as HTMLTextAreaElement).value, "draft survives refresh");
+  await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+  await see("server v2");
+  assert.equal(bodyText().includes("draft survives refresh"), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a delayed refresh response cannot overwrite a confirmed instruction save", async (t) => {
+  const pendingRefresh = deferred<RoutineDetail>();
+  let detailCalls = 0;
+  const { page } = await openPanel({
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      list: () => snapshot({ items: [routine({ hasInstructions: false })] }),
+      detail: () => {
+        detailCalls++;
+        if (detailCalls === 1) {
+          return {
+            routine: routine({ hasInstructions: true }),
+            instructions: instructions({ text: "old text", revision: 1, updatedAt: "2027-01-01T09:00:00Z", updatedBy: "management" }),
+            deliveries: [],
+          };
+        }
+        return pendingRefresh.promise;
+      },
+      setInstructions: (_session, _id, text, expectedRevision) => ({
+        status: "saved",
+        instructions: instructions({ text, revision: expectedRevision + 1, updatedAt: "2027-01-03T00:00:00Z", updatedBy: "receiver" }),
+      }),
+    },
+  });
+  t.after(() => page.close(context));
+  await openDetail(page);
+  await see("old text");
+  await page.user.click(page.screen.getByLabelText("Refresh"));
+  await waitFor(() => assert.equal(detailCalls, 2));
+  await page.user.click(page.screen.getByRole("button", { name: "Edit instructions" }));
+  fireEvent.change(page.screen.getByLabelText("Subscription instructions"), { target: { value: "new text" } });
+  await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+  await see("Revision 2");
+  assert.equal((document.querySelector("[data-instructions-text]") as HTMLElement | null)?.textContent, "new text");
+  pendingRefresh.resolve({
+    routine: routine({ hasInstructions: true }),
+    instructions: instructions({ text: "old text", revision: 1, updatedAt: "2027-01-01T09:00:00Z", updatedBy: "management" }),
+    deliveries: [],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await see("new text");
+  assert.equal(bodyText().includes("old text"), false, "the stale refresh does not replace the confirmed save");
+  await see("Revision 2");
+  await page.user.click(page.screen.getByLabelText("Back"));
+  await see("This session");
+  const row = document.querySelector('[data-routine="sub-1"]') as HTMLElement;
+  assert.match(row.textContent ?? "", /Instructions set/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Chinese instruction messages render for the session panel", async (t) => {
+  const { page } = await openPanel({
+    language: "zh-CN",
+    withFacet: true,
+    snapshot: snapshot({ items: [routine({ hasInstructions: true })] }),
+    impl: {
+      detail: () => ({
+        routine: routine({ hasInstructions: true }),
+        instructions: instructions({ text: "规则正文", revision: 2, updatedAt: "2027-01-01T10:00:00Z", updatedBy: "management" }),
+        deliveries: [],
+      }),
+    },
+  });
+  t.after(() => page.close(context));
+  await see("已设指令");
+  await page.user.click(page.screen.getByText("pi-x-ide"));
+  await see("订阅详情");
+  await see("指令");
+  await see("规则正文");
+  await see("版本 2");
+  await see("管理端");
+  await page.user.click(page.screen.getByRole("button", { name: "编辑指令" }));
+  await see("保存");
+  assert.ok(page.screen.getByLabelText("订阅指令"));
+  assert.ok(page.screen.getByRole("button", { name: "清空" }));
+  await page.user.click(page.screen.getByRole("button", { name: "取消" }));
+  await see("规则正文");
   assert.deepEqual(page.errors, []);
 });

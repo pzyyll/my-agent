@@ -23,6 +23,26 @@ export const RoutineRule = obj({
 });
 export type RoutineRule = Static<typeof RoutineRule>;
 
+/** Persisted instructions source reported by Event Center; legacy covers rows created before instructions existed. */
+export const RoutineInstructionsSource = oneOf("management", "receiver", "mcp", "legacy");
+export type RoutineInstructionsSource = Static<typeof RoutineInstructionsSource>;
+
+/** Persisted instructions of one subscription. The text is untrusted, plain-text data and is never executed or rendered as HTML. */
+export const RoutineInstructions = obj({
+  text: str(),
+  revision: int({ min: 0 }),
+  updatedAt: str(),
+  updatedBy: RoutineInstructionsSource,
+});
+export type RoutineInstructions = Static<typeof RoutineInstructions>;
+
+/** Outcome of an instructions save: the confirmed saved state, or a CAS conflict the caller must resolve after a refresh. */
+export const RoutineInstructionsUpdate = union([
+  obj({ status: oneOf("saved"), instructions: RoutineInstructions }),
+  obj({ status: oneOf("conflict") }),
+]);
+export type RoutineInstructionsUpdate = Static<typeof RoutineInstructionsUpdate>;
+
 export const Routine = obj({
   subscriptionId: str(),
   sourceId: str(),
@@ -42,6 +62,8 @@ export const Routine = obj({
   lastReceivedAt: opt(str()),
   lastDeliveredAt: opt(str()),
   failed: bool(),
+  /** List marker: this subscription has non-empty persisted instructions. The text itself is only in detail. */
+  hasInstructions: bool(),
 });
 export type Routine = Static<typeof Routine>;
 
@@ -100,7 +122,11 @@ export const RoutineDirectory = obj({
 });
 export type RoutineDirectory = Static<typeof RoutineDirectory>;
 
-export const RoutineDetail = obj({ routine: Routine, deliveries: arr(RoutineDelivery) });
+export const RoutineDetail = obj({
+  routine: Routine,
+  instructions: RoutineInstructions,
+  deliveries: arr(RoutineDelivery),
+});
 export type RoutineDetail = Static<typeof RoutineDetail>;
 
 export const RoutineCheck = obj({
@@ -121,6 +147,12 @@ export const EventCenterRoutines = eventCenterPlugin.remote("routines", {
     detail: method(obj({ subscriptionId: str({ min: 1 }) }), RoutineDetail),
     check: method(obj({ subscriptionId: str({ min: 1 }) }), RoutineCheck),
     setEnabled: method(obj({ subscriptionId: str({ min: 1 }), enabled: bool() })),
+    // Strict editor-only CAS write: instructions and expectedRevision are always submitted together. A stale
+    // expectedRevision answers `conflict` without a write; callers refresh before saving again.
+    setInstructions: method(
+      obj({ subscriptionId: str({ min: 1 }), instructions: str({ max: 16000 }), expectedRevision: int({ min: 0 }) }),
+      RoutineInstructionsUpdate,
+    ),
     remove: method(obj({ subscriptionId: str({ min: 1 }) })),
     // Only the editor of the routed session may pair or disconnect it; the link is never persisted or echoed.
     connect: method(obj({ connectionUrl: str({ min: 1, max: 4096 }) }), RoutineConnection),

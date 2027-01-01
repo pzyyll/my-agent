@@ -323,6 +323,17 @@
 	font: var(--semantic-typography-ui-tertiary);
 }
 
+.tag {
+	flex: none;
+	margin-inline-start: 6px;
+	padding: 2px 6px;
+	border-radius: 9999px;
+	background: var(--fill);
+	color: var(--sub);
+	font: var(--semantic-typography-ui-tertiary);
+	white-space: nowrap;
+}
+
 .routine {
 	display: flex;
 	align-items: center;
@@ -698,4 +709,100 @@
 
 .pairInput:disabled {
 	opacity: 0.6;
+}
+
+/* Persisted subscription instructions: plain-text display and editor with a versioned draft. */
+.instructionsBlock {
+	display: grid;
+	gap: 8px;
+	padding: 10px 12px;
+}
+
+.instructionsBlock > .note {
+	margin-top: 0;
+}
+
+.instructionsBlock > .alert {
+	margin-bottom: 0;
+}
+
+.instructionsMeta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 12px;
+	color: var(--sub);
+	font: var(--semantic-typography-ui-tertiary);
+	line-height: 1.4;
+}
+
+.instructionsText {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font: var(--semantic-typography-ui-secondary);
+	line-height: 1.6;
+	color: var(--semantic-color-text-primary);
+}
+
+.instructionsEmpty {
+	color: var(--sub);
+}
+
+.instructionsField {
+	display: grid;
+	gap: 6px;
+}
+
+.instructionsField .small {
+	margin-top: 0;
+}
+
+.instructionsTextarea {
+	display: block;
+	inline-size: 100%;
+	min-height: 96px;
+	resize: vertical;
+	padding: 8px 10px;
+	border: 1px solid var(--edge);
+	border-radius: 8px;
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	line-height: 1.5;
+}
+
+.instructionsTextarea:focus-visible {
+	outline: 2px solid var(--link);
+	outline-offset: 1px;
+}
+
+.instructionsTextarea:disabled {
+	opacity: 0.6;
+}
+
+.instructionsFoot {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 4px 12px;
+}
+
+.instructionsCounter {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--sub);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.instructionsLatest {
+	display: grid;
+	gap: 4px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--fill);
+}
+
+.instructionsLatest .small {
+	margin-top: 0;
 }

@@ -15,6 +15,14 @@ export type FixtureConnection = {
   codeUsed?: boolean;
   expired?: boolean;
 };
+export type FixtureSubscription = {
+  id: string;
+  consumer_id: string;
+  instructions: string;
+  instructions_revision: number;
+};
+export const DEFAULT_SUBSCRIPTION_ID = "00000000-0000-4000-8000-000000000001";
+
 export type FixtureDelivery = {
   id: string;
   subscription_id: string;
@@ -60,7 +68,9 @@ export async function createReceiverFixture() {
     claimBodies: [] as any[],
     ackBodies: [] as any[],
     nackBodies: [] as any[],
-    subscriptions: [] as any[],
+    subscriptions: [] as FixtureSubscription[],
+    legacyClaimSnapshot: false,
+    omitClaimSubscriptionId: false,
     offline: false,
     ackFailures: 0,
     probeFailures: 0,
@@ -156,11 +166,22 @@ export async function createReceiverFixture() {
           row.status = "leased";
           row.leaseToken = `lease-${++state.seq}-${randomUUID().slice(0, 6)}`;
           row.updated_at = new Date().toISOString();
+          const subscription = state.subscriptions.find(
+            (item) => item.id === row.subscription_id && item.consumer_id === connection.consumerId,
+          );
+          const snapshot = state.legacyClaimSnapshot
+            ? {}
+            : {
+                ...(state.omitClaimSubscriptionId ? {} : { subscription_id: row.subscription_id }),
+                instructions: subscription?.instructions ?? "",
+                instructions_revision: subscription?.instructions_revision ?? 0,
+              };
           return {
             delivery_id: row.id,
             lease_token: row.leaseToken,
             lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
             event: row.event,
+            ...snapshot,
           };
         });
       return json(res, 200, { items });
@@ -252,9 +273,12 @@ export async function createReceiverFixture() {
   }
   function addDelivery(consumerId: string, eventId: string, type: string, payload: Record<string, unknown>, options: { subscriptionId?: string; event?: Record<string, unknown> } = {}): FixtureDelivery {
     const now = new Date().toISOString();
+    const subscriptionId = options.subscriptionId ?? DEFAULT_SUBSCRIPTION_ID;
+    const existing = state.deliveries.find((item) => item.subscription_id === subscriptionId && item.event_id === eventId);
+    if (existing) return existing;
     const row: FixtureDelivery = {
       id: randomUUID(),
-      subscription_id: options.subscriptionId ?? "00000000-0000-4000-8000-000000000001",
+      subscription_id: subscriptionId,
       consumer_id: consumerId,
       event_id: eventId,
       event: {
@@ -265,6 +289,29 @@ export async function createReceiverFixture() {
       status: "pending", attempt_count: 0, max_attempts: 5, created_at: now, updated_at: now,
     };
     state.deliveries.push(row);
+    return row;
+  }
+  // Upsert one subscription snapshot used by later claims; edits between deliveries take effect on the next claim.
+  function putSubscription(options: { id?: string; consumerId: string; instructions?: string; instructionsRevision?: number }): FixtureSubscription {
+    const id = options.id ?? DEFAULT_SUBSCRIPTION_ID;
+    let row = state.subscriptions.find((item) => item.id === id);
+    if (!row) {
+      row = { id, consumer_id: options.consumerId, instructions: "", instructions_revision: 0 };
+      state.subscriptions.push(row);
+    }
+    row.consumer_id = options.consumerId;
+    if (options.instructions !== undefined) row.instructions = options.instructions;
+    if (options.instructionsRevision !== undefined) row.instructions_revision = options.instructionsRevision;
+    return row;
+  }
+  // Technical replay reuses the same delivery record and delivery_id, returning it to pending.
+  function replayDelivery(deliveryId: string): FixtureDelivery {
+    const row = state.deliveries.find((item) => item.id === deliveryId);
+    if (!row) throw new Error("fixture: unknown delivery " + deliveryId);
+    row.status = "pending";
+    row.leaseToken = undefined;
+    row.acked_at = undefined;
+    row.updated_at = new Date().toISOString();
     return row;
   }
   let url = "";
@@ -281,6 +328,6 @@ export async function createReceiverFixture() {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-  return { state, server, listen, baseUrl, close, issueConnection, addConnection, linkFor, revokeConnection, addDelivery, emit, closeStreams, openStreams };
+  return { state, server, listen, baseUrl, close, issueConnection, addConnection, linkFor, revokeConnection, addDelivery, putSubscription, replayDelivery, emit, closeStreams, openStreams };
 }
 export type ReceiverFixture = Awaited<ReturnType<typeof createReceiverFixture>>;

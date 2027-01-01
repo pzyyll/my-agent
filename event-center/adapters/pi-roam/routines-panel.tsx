@@ -36,6 +36,8 @@ import {
   type RoutineDelivery,
   type RoutineDetail,
   type RoutineDirectory,
+  type RoutineInstructions,
+  type RoutineInstructionsUpdate,
   type RoutineSnapshot,
   type RoutineStream,
 } from "./routines.ts";
@@ -54,6 +56,13 @@ type View =
 type Stamp = { readonly kind: "refreshed"; readonly time: string } | { readonly kind: "removed" };
 type Health = { readonly tone: Tone; readonly label: string };
 type WriteResult = "done" | "failed" | "busy";
+type InstructionSaveOutcome =
+  | { readonly status: "saved"; readonly instructions: RoutineInstructions }
+  | { readonly status: "conflict"; readonly latest?: RoutineInstructions }
+  | { readonly status: "failed" };
+
+const MAX_INSTRUCTIONS_CODE_POINTS = 16000;
+const EMPTY_INSTRUCTIONS: RoutineInstructions = { text: "", revision: 0, updatedAt: "", updatedBy: "legacy" };
 
 /** What the view needs from the session-scoped remote. Each call answers with the server's confirmed state or throws. */
 export type RoutinesSource = {
@@ -61,6 +70,7 @@ export type RoutinesSource = {
   directory(): Promise<RoutineDirectory>;
   detail(subscriptionId: string): Promise<RoutineDetail>;
   setEnabled(subscriptionId: string, enabled: boolean): Promise<unknown>;
+  setInstructions(subscriptionId: string, instructions: string, expectedRevision: number): Promise<RoutineInstructionsUpdate>;
   remove(subscriptionId: string): Promise<unknown>;
   connect(connectionUrl: string): Promise<RoutineConnection>;
   disconnect(): Promise<RoutineConnection>;
@@ -154,6 +164,12 @@ function RoutinesSession({
         unwrap(await latest.current.overlap((ctx) => routines.detail({ subscriptionId }, ctx))),
       setEnabled: async (subscriptionId, enabled) =>
         unwrap(await latest.current.overlap((ctx) => routines.setEnabled({ subscriptionId, enabled }, ctx))),
+      setInstructions: async (subscriptionId, instructions, expectedRevision) =>
+        unwrap(
+          await latest.current.overlap((ctx) =>
+            routines.setInstructions({ subscriptionId, instructions, expectedRevision }, ctx),
+          ),
+        ),
       remove: async (subscriptionId) =>
         unwrap(await latest.current.overlap((ctx) => routines.remove({ subscriptionId }, ctx))),
       connect: async (connectionUrl) =>
@@ -202,6 +218,7 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
   const pendingEnabled = useRef(new Set<string>());
   const writeVersion = useRef(0);
   const confirmedEnabled = useRef(new Map<string, { enabled: boolean; version: number }>());
+  const confirmedInstructions = useRef(new Map<string, { instructions: RoutineInstructions; version: number }>());
   const removedIds = useRef(new Set<string>());
 
   useEffect(() => {
@@ -214,13 +231,28 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
   // Only writes confirmed while this read was in flight can supersede its response.
   const reconcile = (item: Routine, started: number) => {
     const write = confirmedEnabled.current.get(item.subscriptionId);
-    return write && write.version > started ? { ...item, enabled: write.enabled } : item;
+    let next = write && write.version > started ? { ...item, enabled: write.enabled } : item;
+    const instructions = confirmedInstructions.current.get(item.subscriptionId);
+    if (instructions && instructions.version > started) {
+      next = { ...next, hasInstructions: instructions.instructions.text !== "" };
+    }
+    return next;
+  };
+
+  const reconcileDetail = (next: RoutineDetail, started: number): RoutineDetail => {
+    const routine = reconcile(next.routine, started);
+    const confirmed = confirmedInstructions.current.get(next.routine.subscriptionId);
+    if (confirmed && confirmed.version > started) {
+      const instructions = confirmed.instructions;
+      return { ...next, routine: { ...routine, hasInstructions: instructions.text !== "" }, instructions };
+    }
+    return { ...next, routine };
   };
 
   const readDetail = async (id: string): Promise<RoutineDetail> => {
     const started = writeVersion.current;
     const next = await source.detail(id);
-    return { ...next, routine: reconcile(next.routine, started) };
+    return reconcileDetail(next, started);
   };
 
   const navigate = (next: View) => {
@@ -417,6 +449,72 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
     }
   };
 
+  const refreshDetailAfterConflict = async (subscriptionId: string): Promise<RoutineDetail | undefined> => {
+    try {
+      const next = await readDetail(subscriptionId);
+      if (!alive.current) return undefined;
+      setDetail((before) => (before && before.routine.subscriptionId === subscriptionId ? next : before));
+      setSnapshot((before) =>
+        before
+          ? {
+              ...before,
+              items: before.items.map((item) =>
+                item.subscriptionId === subscriptionId
+                  ? { ...item, hasInstructions: next.routine.hasInstructions }
+                  : item,
+              ),
+            }
+          : before,
+      );
+      return next;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const saveInstructions = async (
+    subscriptionId: string,
+    instructions: string,
+    expectedRevision: number,
+  ): Promise<InstructionSaveOutcome> => {
+    let result: RoutineInstructionsUpdate;
+    try {
+      result = await source.setInstructions(subscriptionId, instructions, expectedRevision);
+    } catch {
+      return { status: "failed" };
+    }
+    if (result?.status === "saved" && result.instructions) {
+      const saved = result.instructions;
+      confirmedInstructions.current.set(subscriptionId, {
+        instructions: saved,
+        version: ++writeVersion.current,
+      });
+      if (alive.current) {
+        setDetail((before) =>
+          before && before.routine.subscriptionId === subscriptionId
+            ? { ...before, routine: { ...before.routine, hasInstructions: saved.text !== "" }, instructions: saved }
+            : before,
+        );
+        setSnapshot((before) =>
+          before
+            ? {
+                ...before,
+                items: before.items.map((item) =>
+                  item.subscriptionId === subscriptionId ? { ...item, hasInstructions: saved.text !== "" } : item,
+                ),
+              }
+            : before,
+        );
+      }
+      return { status: "saved", instructions: saved };
+    }
+    if (result?.status === "conflict") {
+      const latest = await refreshDetailAfterConflict(subscriptionId);
+      return { status: "conflict", ...(latest ? { latest: latest.instructions } : {}) };
+    }
+    return { status: "failed" };
+  };
+
   const confirmRemove = async (subscriptionId: string) => {
     if (removingRef.current || pendingEnabled.current.has(subscriptionId)) return;
     removingRef.current = true;
@@ -427,6 +525,7 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
       if (!alive.current) return;
       removedIds.current.add(subscriptionId);
       confirmedEnabled.current.delete(subscriptionId);
+      confirmedInstructions.current.delete(subscriptionId);
       setSnapshot((before) =>
         before ? { ...before, items: before.items.filter((item) => item.subscriptionId !== subscriptionId) } : before,
       );
@@ -508,6 +607,7 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
     setPendingIds(new Set());
     pendingEnabled.current.clear();
     confirmedEnabled.current.clear();
+    confirmedInstructions.current.clear();
     removedIds.current.clear();
     setInitialLoading(false);
     setInitialFailed(false);
@@ -638,6 +738,7 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
       content = (
         <DetailView
           routine={detail.routine}
+          instructions={detail.instructions ?? EMPTY_INSTRUCTIONS}
           deliveries={detail.deliveries}
           stream={stream}
           canEdit={snapshot?.canEdit ?? false}
@@ -645,6 +746,9 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
           t={t}
           locale={locale}
           onToggle={changeEnabled}
+          onSaveInstructions={(instructions, expectedRevision) =>
+            saveInstructions(routine.subscriptionId, instructions, expectedRevision)
+          }
           onOpenLog={(deliveryId) => openLog(routine.subscriptionId, deliveryId)}
           onTech={() => {
             setStamp(undefined);
@@ -1014,6 +1118,7 @@ function RoutineRow({
             <b>{routine.name}</b>
             <span className={styles.entryMeta}>
               <span className={styles.preview}>{typeSummary(routine, t)}</span>
+              {routine.hasInstructions ? <span className={styles.tag}>{t("instructionsConfigured")}</span> : null}
               <span className={styles.age}>{age}</span>
             </span>
           </span>
@@ -1040,6 +1145,7 @@ function RoutineRow({
 
 function DetailView({
   routine,
+  instructions,
   deliveries,
   stream,
   canEdit,
@@ -1047,11 +1153,13 @@ function DetailView({
   t,
   locale,
   onToggle,
+  onSaveInstructions,
   onOpenLog,
   onTech,
   onRemove,
 }: {
   readonly routine: Routine;
+  readonly instructions: RoutineInstructions;
   readonly deliveries: readonly RoutineDelivery[];
   readonly stream: RoutineStream;
   readonly canEdit: boolean;
@@ -1059,6 +1167,7 @@ function DetailView({
   readonly t: RoutinesWords;
   readonly locale?: string;
   readonly onToggle: (subscriptionId: string, enabled: boolean) => Promise<WriteResult>;
+  readonly onSaveInstructions: (instructions: string, expectedRevision: number) => Promise<InstructionSaveOutcome>;
   readonly onOpenLog: (deliveryId: string) => void;
   readonly onTech: () => void;
   readonly onRemove: () => void;
@@ -1134,6 +1243,14 @@ function DetailView({
           </Group>
         </aside>
       </div>
+      <InstructionsSection
+        key={routine.subscriptionId}
+        instructions={instructions}
+        canEdit={canEdit}
+        t={t}
+        locale={locale}
+        onSave={onSaveInstructions}
+      />
       <Group title={t("recentDeliveries")}>
         {deliveries.length > 0 ? (
           deliveries.map((delivery) => {
@@ -1179,6 +1296,260 @@ function DetailView({
         />
       </Group>
     </>
+  );
+}
+
+function instructionCodePointLength(value: string): number {
+  let count = 0;
+  for (const _codePoint of value) count += 1;
+  return count;
+}
+
+function instructionSourceLabel(source: RoutineInstructions["updatedBy"], t: RoutinesWords): string {
+  switch (source) {
+    case "management":
+      return t("instructionsSourceManagement");
+    case "receiver":
+      return t("instructionsSourceReceiver");
+    case "mcp":
+      return t("instructionsSourceMcp");
+    case "legacy":
+      return t("instructionsSourceLegacy");
+    default:
+      return t("instructionsSourceUnknown");
+  }
+}
+
+function instructionDraftError(value: string, t: RoutinesWords): string | undefined {
+  if (value.includes("\u0000")) return t("instructionsNul");
+  if (instructionCodePointLength(value) > MAX_INSTRUCTIONS_CODE_POINTS) return t("instructionsTooLong");
+  return undefined;
+}
+
+/**
+ * Read-only instructions view for viewers and the editor for this session's editors. A draft lives only here: a
+ * parent refresh (list/detail) never clears it, a save sends the draft with the revision it was based on, and a CAS
+ * conflict keeps the draft while the parent refreshes the latest saved version. Saving is single-flight so duplicate
+ * clicks cannot start a second write.
+ */
+function InstructionsSection({
+  instructions,
+  canEdit,
+  t,
+  locale,
+  onSave,
+}: {
+  readonly instructions: RoutineInstructions;
+  readonly canEdit: boolean;
+  readonly t: RoutinesWords;
+  readonly locale?: string;
+  readonly onSave: (instructions: string, expectedRevision: number) => Promise<InstructionSaveOutcome>;
+}) {
+  const editorId = useId();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(instructions.text);
+  const [baseRevision, setBaseRevision] = useState(instructions.revision);
+  const [baseText, setBaseText] = useState(instructions.text);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [savedNote, setSavedNote] = useState(false);
+  const [conflict, setConflict] = useState<"none" | "loaded" | "refresh_failed">("none");
+  const [latestSaved, setLatestSaved] = useState<RoutineInstructions | undefined>();
+  const alive = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // If the automatic conflict refresh failed, a later manual refresh updates the saved state; adopt its revision so
+  // the next explicit save is not rejected forever, while the draft stays untouched.
+  useEffect(() => {
+    if (editing && conflict !== "none" && instructions.revision !== baseRevision) {
+      setBaseRevision(instructions.revision);
+      setBaseText(instructions.text);
+      setLatestSaved(instructions);
+      setConflict("loaded");
+    }
+  }, [editing, conflict, instructions, baseRevision]);
+
+  const draftError = editing ? instructionDraftError(draft, t) : undefined;
+  const sourceLabel = instructionSourceLabel(instructions.updatedBy, t);
+
+  const beginEdit = () => {
+    if (!canEdit || savingRef.current) return;
+    setDraft(instructions.text);
+    setBaseRevision(instructions.revision);
+    setBaseText(instructions.text);
+    setSaveFailed(false);
+    setSavedNote(false);
+    setConflict("none");
+    setLatestSaved(undefined);
+    setEditing(true);
+  };
+
+  const cancelEdit = () => {
+    if (savingRef.current) return;
+    setEditing(false);
+    setDraft(instructions.text);
+    setSaveFailed(false);
+    setConflict("none");
+    setLatestSaved(undefined);
+  };
+
+  const save = async () => {
+    if (!canEdit || savingRef.current || draftError !== undefined) return;
+    if (draft === baseText) {
+      setEditing(false);
+      setSaveFailed(false);
+      setConflict("none");
+      setLatestSaved(undefined);
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setSaveFailed(false);
+    setSavedNote(false);
+    setConflict("none");
+    setLatestSaved(undefined);
+    const outcome = await onSave(draft, baseRevision);
+    savingRef.current = false;
+    if (!alive.current) return;
+    setSaving(false);
+    if (outcome.status === "saved") {
+      setDraft(outcome.instructions.text);
+      setBaseText(outcome.instructions.text);
+      setBaseRevision(outcome.instructions.revision);
+      setEditing(false);
+      setSavedNote(true);
+    } else if (outcome.status === "conflict") {
+      if (outcome.latest) {
+        setBaseRevision(outcome.latest.revision);
+        setBaseText(outcome.latest.text);
+        setLatestSaved(outcome.latest);
+        setConflict("loaded");
+      } else {
+        setConflict("refresh_failed");
+      }
+    } else {
+      setSaveFailed(true);
+    }
+  };
+
+  return (
+    <Group title={t("instructionsTitle")}>
+      <div className={styles.item}>
+        <div className={styles.instructionsBlock} data-instructions-section="">
+          <div className={styles.instructionsMeta}>
+            <span>{t("instructionsRevision", instructions.revision)}</span>
+            <span>
+              {t("instructionsUpdatedAt")}{" "}
+              {parseTime(instructions.updatedAt) ? (
+                <TimeText iso={instructions.updatedAt} t={t} locale={locale} missing={t("unknownTime")} />
+              ) : (
+                t("unknownTime")
+              )}
+            </span>
+            <span>{sourceLabel}</span>
+          </div>
+          {canEdit && !editing ? (
+            <div className={styles.actions}>
+              <Button type="button" hierarchy="tertiary" density="compact" onClick={beginEdit}>
+                {instructions.text ? t("editInstructions") : t("addInstructions")}
+              </Button>
+            </div>
+          ) : null}
+          {editing ? (
+            <>
+              {saveFailed ? (
+                <div className={styles.alert} role="alert">
+                  {t("instructionsSaveFailed")}
+                </div>
+              ) : null}
+              {conflict !== "none" ? (
+                <>
+                  <div className={styles.alert} role="alert">
+                    {conflict === "loaded" ? t("instructionsConflict") : t("instructionsConflictRefreshFailed")}
+                  </div>
+                  {conflict === "loaded" ? (
+                    <div className={styles.instructionsLatest} data-instructions-latest="">
+                      <span className={styles.small}>{t("instructionsLatestSaved")}</span>
+                      <p className={styles.instructionsText}>{latestSaved?.text || t("instructionsEmpty")}</p>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+              <div className={styles.instructionsField}>
+                <label className={styles.pairLabel} htmlFor={editorId}>
+                  {t("instructionsLabel")}
+                </label>
+                <textarea
+                  id={editorId}
+                  className={styles.instructionsTextarea}
+                  value={draft}
+                  rows={6}
+                  spellCheck={false}
+                  disabled={saving}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    if (saveFailed) setSaveFailed(false);
+                  }}
+                />
+                <div className={styles.instructionsFoot}>
+                  <small className={styles.small} data-instructions-message={draftError ? "error" : "hint"}>
+                    {draftError ?? t("instructionsHint")}
+                  </small>
+                  <small className={styles.instructionsCounter}>
+                    {t("instructionsCounter", instructionCodePointLength(draft))}
+                  </small>
+                </div>
+                <small className={styles.small}>{t("instructionsCountHint")}</small>
+              </div>
+              <div className={styles.actions}>
+                <Button
+                  type="button"
+                  hierarchy="primary"
+                  density="compact"
+                  disabled={saving || draftError !== undefined}
+                  onClick={() => void save()}
+                >
+                  {t("saveInstructions")}
+                </Button>
+                <Button
+                  type="button"
+                  hierarchy="tertiary"
+                  density="compact"
+                  disabled={saving || draft.length === 0}
+                  onClick={() => setDraft("")}
+                >
+                  {t("clearInstructions")}
+                </Button>
+                <Button type="button" hierarchy="tertiary" density="compact" disabled={saving} onClick={cancelEdit}>
+                  {t("cancel")}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              {savedNote ? (
+                <div className={styles.note} role="status">
+                  {t("instructionsSaved")}
+                </div>
+              ) : null}
+              <p
+                className={`${styles.instructionsText}${instructions.text ? "" : ` ${styles.instructionsEmpty}`}`}
+                data-instructions-text=""
+              >
+                {instructions.text || t("instructionsEmpty")}
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    </Group>
   );
 }
 
