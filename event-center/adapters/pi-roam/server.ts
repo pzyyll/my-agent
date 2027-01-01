@@ -87,7 +87,12 @@ function waitAbort(signal: AbortSignal): Promise<void> {
   });
 }
 
-const EventCenterSwitches = eventCenterPlugin.thingValue(EventCenterToolsKind, "switches", switchesValue(EVENT_CENTER_SWITCHES));
+const EventCenterSwitches = eventCenterPlugin.thingValue(EventCenterToolsKind, "switches", {
+  ...switchesValue(EVENT_CENTER_SWITCHES),
+  version: 2,
+  // V2 only adds switch names. Every V1 disabled list is valid unchanged, including "manage".
+  migrate: (old) => old as string[],
+});
 const TOOL_ALLOW: Admission<Record<string, never>> = allow({});
 const TOOL_DENY: Admission<Record<string, never>> = deny("event-center: management tools are available only to a session's worker");
 const admitWorker: Admit<typeof EventCenterAdmin, PiRoamPrincipal> = (_params, principal, self) =>
