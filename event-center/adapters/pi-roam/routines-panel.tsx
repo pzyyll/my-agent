@@ -24,7 +24,7 @@ import {
   useMessages,
   useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { messages, type RoutinesWords } from "./messages.ts";
 import {
   EventCenterRoutines,
@@ -34,7 +34,6 @@ import {
   type RoutineDelivery,
   type RoutineDetail,
   type RoutineDirectory,
-  type RoutineRule,
   type RoutineSnapshot,
   type RoutineStream,
 } from "./routines.ts";
@@ -1067,26 +1066,19 @@ function DetailView({
               }
             />
           </Group>
-          <Group title={t("sessionSubscriptions")}>
+          <Group title={t("subscribedEvents")}>
             {routine.rules.length > 0 ? (
               routine.rules.map((rule, index) => (
-                <RuleRows
+                <InfoRow
                   key={index}
-                  rule={rule}
-                  index={index}
-                  total={routine.rules.length}
-                  routine={routine}
-                  t={t}
+                  label={rule.type ? friendlyType(rule.type, t, routine.scopeMode) : t("unconfiguredTypes")}
+                  description={rule.conditions.map(conditionText).join(" · ")}
+                  value=""
                 />
               ))
             ) : routine.types.length > 0 ? (
               routine.types.map((type) => (
-                <InfoRow
-                  key={type}
-                  label={friendlyType(type, t, routine.scopeMode)}
-                  description={<span className={styles.mono}>{type}</span>}
-                  value=""
-                />
+                <InfoRow key={type} label={friendlyType(type, t, routine.scopeMode)} value="" />
               ))
             ) : routine.conditions.length === 0 ? (
               <InfoRow label={t("allEventsInScope")} value="" />
@@ -1094,10 +1086,9 @@ function DetailView({
             {routine.rules.length === 0
               ? routine.conditions.map((condition, index) => <ConditionRow key={index} condition={condition} />)
               : null}
-            <InfoRow
-              label={t("excludedActors")}
-              value={routine.excludeActors.length > 0 ? routine.excludeActors.join(", ") : t("noneValue")}
-            />
+            {routine.excludeActors.length > 0 ? (
+              <InfoRow label={t("excludedActors")} value={routine.excludeActors.join(", ")} />
+            ) : null}
           </Group>
         </div>
         <aside className={styles.detailGridAside}>
@@ -1168,38 +1159,6 @@ function DetailView({
         />
       </Group>
     </>
-  );
-}
-
-function RuleRows({
-  rule,
-  index,
-  total,
-  routine,
-  t,
-}: {
-  readonly rule: RoutineRule;
-  readonly index: number;
-  readonly total: number;
-  readonly routine: Routine;
-  readonly t: RoutinesWords;
-}) {
-  return (
-    <Fragment>
-      <InfoRow label={t("rule", index + 1, total)} description={t("ruleHint")} value="" />
-      {rule.type !== "" ? (
-        <InfoRow
-          label={friendlyType(rule.type, t, routine.scopeMode)}
-          description={<span className={styles.mono}>{rule.type}</span>}
-          value=""
-        />
-      ) : (
-        <InfoRow label={t("unconfiguredTypes")} value="" />
-      )}
-      {rule.conditions.map((condition, conditionIndex) => (
-        <ConditionRow key={conditionIndex} condition={condition} />
-      ))}
-    </Fragment>
   );
 }
 
@@ -1680,6 +1639,8 @@ function friendlyType(type: string, t: RoutinesWords, scopeMode?: string): strin
       return t("typePullRequestOpened");
     case "github.pull_request.closed":
       return t("typePullRequestClosed");
+    case "github.workflow_run.completed":
+      return t("typeWorkflowCompleted");
     case "github.release.published":
       return t("typeReleasePublished");
     case "deploy.succeeded":
