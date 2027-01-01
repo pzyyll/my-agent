@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.3.0...event-center-v1.4.0) (2027-01-01)
+
+
+### Features
+
+* **event-center:** serve scoped MCP tools over Streamable HTTP ([ae51629](https://github.com/pzyyll/my-agent/commit/ae51629dc1e4db6ced910fd72f49609dcd637bcc))
+
+
+### Bug Fixes
+
+* **event-center:** check deliveries:consume scope by default ([8a6860c](https://github.com/pzyyll/my-agent/commit/8a6860c0aadcfd3903236461efb19f728ab7bb36))
+
 ## [1.3.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.2.1...event-center-v1.3.0) (2027-01-01)
 
 
