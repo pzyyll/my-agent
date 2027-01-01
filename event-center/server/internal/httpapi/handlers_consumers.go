@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -136,6 +137,83 @@ func isGitHubWebhookSource(src store.SourceRow) bool {
 	return src.Kind == "webhook" && src.Provider == "github"
 }
 
+// subscriptionRequestError marks a subscription request rejected before any write maps to HTTP 400 / MCP invalid_request.
+type subscriptionRequestError struct{ detail string }
+
+func (e *subscriptionRequestError) Error() string { return e.detail }
+
+func invalidSubscriptionRequest(detail string) error {
+	return &subscriptionRequestError{detail: detail}
+}
+
+// validateSubscriptionFilterForSource validates a subscription filter against the shared filter rules and, for
+// GitHub webhook sources, the GitHub wildcard rules.
+func validateSubscriptionFilterForSource(src store.SourceRow, rawFilter json.RawMessage) error {
+	if err := filter.ValidateRaw(rawFilter); err != nil {
+		return invalidSubscriptionRequest(err.Error())
+	}
+	if isGitHubWebhookSource(src) {
+		if err := filter.ValidateGitHubFilter(filter.Parse(rawFilter)); err != nil {
+			return invalidSubscriptionRequest(err.Error())
+		}
+	}
+	return nil
+}
+
+// createSubscriptionRecord validates the source and filter and inserts one subscription. Consumer and source
+// existence is also enforced by the foreign keys in the store (ErrNotFound maps to 404 / not_found).
+func (s *Server) createSubscriptionRecord(ctx context.Context, consumerID, sourceID uuid.UUID, enabled bool, rawFilter json.RawMessage) (store.SubscriptionRow, error) {
+	src, err := s.store.GetSource(ctx, sourceID)
+	if err != nil {
+		return store.SubscriptionRow{}, err
+	}
+	if err := validateSubscriptionFilterForSource(src, rawFilter); err != nil {
+		return store.SubscriptionRow{}, err
+	}
+	return s.store.CreateSubscription(ctx, consumerID, sourceID, enabled, rawFilter)
+}
+
+// patchSubscriptionRecord validates and applies a REST-style subscription patch atomically. Validation against
+// the locked row happens inside the store transaction, so concurrent patches cannot overwrite each other.
+func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enabled *bool, rawFilter json.RawMessage, upgradeScope bool) (store.SubscriptionRow, error) {
+	cur, err := s.store.GetSubscription(ctx, id)
+	if err != nil {
+		return store.SubscriptionRow{}, err
+	}
+	if rawFilter != nil {
+		if err := filter.ValidateRaw(rawFilter); err != nil {
+			return store.SubscriptionRow{}, invalidSubscriptionRequest(err.Error())
+		}
+	}
+	src, err := s.store.GetSource(ctx, cur.SourceID)
+	if err != nil {
+		return store.SubscriptionRow{}, err
+	}
+	row, _, err := s.store.UpdateSubscription(ctx, id, func(locked store.SubscriptionRow) (store.SubscriptionRow, bool, error) {
+		next := locked
+		if enabled != nil {
+			next.Enabled = *enabled
+		}
+		if rawFilter != nil {
+			next.Filter = rawFilter
+		}
+		if upgradeScope {
+			next.ScopeMode = "current"
+		}
+		if isGitHubWebhookSource(src) && (rawFilter != nil || upgradeScope) {
+			candidate := locked.Filter
+			if rawFilter != nil {
+				candidate = rawFilter
+			}
+			if err := filter.ValidateGitHubFilter(filter.Parse(candidate)); err != nil {
+				return locked, false, invalidSubscriptionRequest(err.Error())
+			}
+		}
+		return next, true, nil
+	})
+	return row, err
+}
+
 // CreateSubscription implements POST /api/v1/subscriptions.
 func (s *Server) CreateSubscription(ctx context.Context, req gen.CreateSubscriptionRequestObject) (gen.CreateSubscriptionResponseObject, error) {
 	if req.Body == nil {
@@ -145,28 +223,16 @@ func (s *Server) CreateSubscription(ctx context.Context, req gen.CreateSubscript
 	if err != nil {
 		return nil, err
 	}
-	sourceID := uuid.UUID(req.Body.SourceId)
-	src, err := s.store.GetSource(ctx, sourceID)
-	if err != nil {
-		if isNotFound(err) {
-			return createSubscription404(), nil
-		}
-		return nil, err
-	}
-	if err := filter.ValidateRaw(rawFilter); err != nil {
-		return createSubscription400(err.Error()), nil
-	}
-	if isGitHubWebhookSource(src) {
-		if err := filter.ValidateGitHubFilter(filter.Parse(rawFilter)); err != nil {
-			return createSubscription400(err.Error()), nil
-		}
-	}
 	enabled := true
 	if req.Body.Enabled != nil {
 		enabled = *req.Body.Enabled
 	}
-	row, err := s.store.CreateSubscription(ctx, uuid.UUID(req.Body.ConsumerId), sourceID, enabled, rawFilter)
+	row, err := s.createSubscriptionRecord(ctx, uuid.UUID(req.Body.ConsumerId), uuid.UUID(req.Body.SourceId), enabled, rawFilter)
 	if err != nil {
+		var reqErr *subscriptionRequestError
+		if errors.As(err, &reqErr) {
+			return createSubscription400(reqErr.detail), nil
+		}
 		status, p := s.problemFor(err)
 		if status == 404 {
 			return gen.CreateSubscription404ApplicationProblemPlusJSONResponse(p), nil
@@ -232,44 +298,20 @@ func (s *Server) PatchSubscription(ctx context.Context, req gen.PatchSubscriptio
 		p := newProblem(404, "", "Not Found", "subscription not found")
 		return gen.PatchSubscription404ApplicationProblemPlusJSONResponse(p), nil
 	}
-	cur, err := s.store.GetSubscription(ctx, id)
-	if err != nil {
-		if isNotFound(err) {
-			p := newProblem(404, "", "Not Found", "subscription not found")
-			return gen.PatchSubscription404ApplicationProblemPlusJSONResponse(p), nil
-		}
-		return nil, err
-	}
 	var rawFilter json.RawMessage
 	if req.Body.Filter != nil {
 		rawFilter, err = filterJSON(req.Body.Filter)
 		if err != nil {
 			return nil, err
 		}
-		if err := filter.ValidateRaw(rawFilter); err != nil {
-			return patchSubscription400(err.Error()), nil
-		}
-	}
-	src, err := s.store.GetSource(ctx, cur.SourceID)
-	if err != nil {
-		return nil, err
 	}
 	upgrade := req.Body.UpgradeScope != nil && *req.Body.UpgradeScope
-	scopeMode := cur.ScopeMode
-	if upgrade {
-		scopeMode = "current"
-	}
-	if isGitHubWebhookSource(src) && (rawFilter != nil || upgrade) {
-		candidate := cur.Filter
-		if rawFilter != nil {
-			candidate = rawFilter
-		}
-		if err := filter.ValidateGitHubFilter(filter.Parse(candidate)); err != nil {
-			return patchSubscription400(err.Error()), nil
-		}
-	}
-	row, err := s.store.PatchSubscriptionWithScope(ctx, id, req.Body.Enabled, rawFilter, scopeMode)
+	row, err := s.patchSubscriptionRecord(ctx, id, req.Body.Enabled, rawFilter, upgrade)
 	if err != nil {
+		var reqErr *subscriptionRequestError
+		if errors.As(err, &reqErr) {
+			return patchSubscription400(reqErr.detail), nil
+		}
 		if isNotFound(err) {
 			p := newProblem(404, "", "Not Found", "subscription not found")
 			return gen.PatchSubscription404ApplicationProblemPlusJSONResponse(p), nil

@@ -126,7 +126,7 @@ func (l *rateLimiters) keyMiddleware() gin.HandlerFunc {
 		var limiter *keyedLimiter
 		var key string
 		switch {
-		case strings.HasPrefix(path, "/api/v1/"):
+		case strings.HasPrefix(path, "/api/v1/") || isMCPPath(path):
 			principal, ok := auth.PrincipalFrom(c.Request.Context())
 			if !ok {
 				if isUnauthAuthRateLimited(path) && l.auth != nil {
@@ -164,7 +164,7 @@ func (l *rateLimiters) keyMiddleware() gin.HandlerFunc {
 }
 
 func limitedPath(path string) bool {
-	return strings.HasPrefix(path, "/api/v1/") || strings.HasPrefix(path, "/hooks/")
+	return strings.HasPrefix(path, "/api/v1/") || strings.HasPrefix(path, "/hooks/") || isMCPPath(path)
 }
 
 func isUnauthAuthRateLimited(path string) bool {

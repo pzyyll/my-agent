@@ -32,3 +32,9 @@ SELECT sub.id, sub.consumer_id, sub.filter, sub.scope_mode, src.kind AS source_k
 FROM subscriptions sub
 JOIN sources src ON src.id = sub.source_id
 WHERE sub.source_id = sqlc.arg('source_id') AND sub.enabled = true;
+
+-- name: GetSubscriptionForUpdate :one
+SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode
+FROM subscriptions
+WHERE id = sqlc.arg('id')
+FOR UPDATE;

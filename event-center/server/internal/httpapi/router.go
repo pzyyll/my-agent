@@ -54,6 +54,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	r.Use(limiters.keyMiddleware())
 	r.Use(managementMiddleware(srv))
 	r.Use(hookBodyMiddleware(srv.cfg.BodyLimitBytes, srv.metrics))
+	r.Use(mcpBodyLimitMiddleware(srv.cfg.BodyLimitBytes))
 	r.Use(newRequestValidationMiddleware(srv.cfg))
 	registerRoutes(r, srv)
 	return r
@@ -279,6 +280,44 @@ func checkSameOrigin(c *gin.Context, srv *Server, requireHeader bool) bool {
 func authMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
+		if isMCPPath(path) {
+			var srv *Server
+			if v, ok := c.Get("server"); ok {
+				srv, _ = v.(*Server)
+			}
+			if !mcpOriginAllowed(c, srv) {
+				writeProblem(c, http.StatusForbidden, "csrf_failed", "Forbidden", "cross-origin request denied")
+				c.Abort()
+				return
+			}
+			var token string
+			if header := c.GetHeader("Authorization"); strings.HasPrefix(header, "Bearer ") {
+				token = strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+			}
+			if token == "" {
+				c.Header("WWW-Authenticate", "Bearer")
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "Bearer API key required")
+				c.Abort()
+				return
+			}
+			authenticate := authenticateFromGin(c)
+			if authenticate == nil {
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "authentication is not configured")
+				c.Abort()
+				return
+			}
+			principal, err := authenticate(c.Request.Context(), token)
+			if err != nil {
+				c.Header("WWW-Authenticate", "Bearer")
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "invalid or revoked API key")
+				c.Abort()
+				return
+			}
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), principal))
+			c.Set("principal", principal)
+			c.Next()
+			return
+		}
 		if !strings.HasPrefix(path, "/api/v1/") {
 			c.Next()
 			return
@@ -422,10 +461,11 @@ func registerRoutes(r *gin.Engine, srv *Server) {
 			writeProblem(c, status, "", "Request failed", err.Error())
 		},
 	})
+	r.Any("/mcp", gin.WrapH(srv.mcpHTTPHandler()))
 	r.NoRoute(func(c *gin.Context) {
 		p := c.Request.URL.Path
 		if srv.cfg.WebDir != "" && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) &&
-			!strings.HasPrefix(p, "/api/") && p != "/api" && !strings.HasPrefix(p, "/hooks/") && p != "/hooks" {
+			!strings.HasPrefix(p, "/api/") && p != "/api" && !strings.HasPrefix(p, "/hooks/") && p != "/hooks" && !isMCPPath(p) {
 			if serveSPA(c, srv.cfg.WebDir) {
 				return
 			}

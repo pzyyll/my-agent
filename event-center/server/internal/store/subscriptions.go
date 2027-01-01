@@ -114,33 +114,77 @@ func (s *Store) PatchSubscription(ctx context.Context, id uuid.UUID, enabled *bo
 	return s.PatchSubscriptionWithScope(ctx, id, enabled, filter, "")
 }
 
-// PatchSubscriptionWithScope changes enabled/filter when provided and sets scopeMode unless it is empty.
-func (s *Store) PatchSubscriptionWithScope(ctx context.Context, id uuid.UUID, enabled *bool, filter json.RawMessage, scopeMode string) (SubscriptionRow, error) {
-	cur, err := s.GetSubscription(ctx, id)
-	if err != nil {
-		return SubscriptionRow{}, err
+// UpdateSubscription reads one subscription under a row lock, lets mutate derive the next state from the latest
+// committed row and writes enabled/filter/scope_mode only when mutate reports a change. Concurrent updates
+// serialize on the row lock, so read-merge-write callers never overwrite each other with a stale snapshot.
+func (s *Store) UpdateSubscription(ctx context.Context, id uuid.UUID, mutate func(SubscriptionRow) (SubscriptionRow, bool, error)) (SubscriptionRow, bool, error) {
+	if mutate == nil {
+		return SubscriptionRow{}, false, fmt.Errorf("%w: subscription update is incomplete", ErrInvalid)
 	}
-	if enabled != nil {
-		cur.Enabled = *enabled
-	}
-	if filter != nil {
-		cur.Filter = filter
-	}
-	if scopeMode != "" {
-		cur.ScopeMode = scopeMode
-	}
-	updated, err := s.queries.PatchSubscription(ctx, generated.PatchSubscriptionParams{
-		ID:        id,
-		Enabled:   cur.Enabled,
-		Filter:    []byte(cur.Filter),
-		ScopeMode: cur.ScopeMode,
+	var out SubscriptionRow
+	var changed bool
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		locked, err := q.GetSubscriptionForUpdate(ctx, id)
+		if err != nil {
+			return subscriptionNotFound(err)
+		}
+		cur := subscriptionFromGenerated(locked)
+		next, didChange, err := mutate(cur)
+		if err != nil {
+			return err
+		}
+		if !didChange {
+			out = cur
+			changed = false
+			return nil
+		}
+		next.ID = cur.ID
+		next.ConsumerID = cur.ConsumerID
+		next.SourceID = cur.SourceID
+		if len(next.Filter) == 0 {
+			next.Filter = json.RawMessage(`{}`)
+		}
+		if next.ScopeMode == "" {
+			next.ScopeMode = cur.ScopeMode
+		}
+		updated, err := q.PatchSubscription(ctx, generated.PatchSubscriptionParams{
+			ID:        id,
+			Enabled:   next.Enabled,
+			Filter:    []byte(next.Filter),
+			ScopeMode: next.ScopeMode,
+		})
+		if err != nil {
+			return err
+		}
+		next.ScopeMode = updated.ScopeMode
+		next.UpdatedAt = updated.UpdatedAt
+		out = next
+		changed = true
+		return nil
 	})
 	if err != nil {
-		return SubscriptionRow{}, err
+		return SubscriptionRow{}, false, err
 	}
-	cur.ScopeMode = updated.ScopeMode
-	cur.UpdatedAt = updated.UpdatedAt
-	return cur, nil
+	return out, changed, nil
+}
+
+// PatchSubscriptionWithScope changes enabled/filter when provided and sets scopeMode unless it is empty.
+func (s *Store) PatchSubscriptionWithScope(ctx context.Context, id uuid.UUID, enabled *bool, filter json.RawMessage, scopeMode string) (SubscriptionRow, error) {
+	row, _, err := s.UpdateSubscription(ctx, id, func(cur SubscriptionRow) (SubscriptionRow, bool, error) {
+		next := cur
+		if enabled != nil {
+			next.Enabled = *enabled
+		}
+		if filter != nil {
+			next.Filter = filter
+		}
+		if scopeMode != "" {
+			next.ScopeMode = scopeMode
+		}
+		return next, true, nil
+	})
+	return row, err
 }
 
 // DeleteSubscription removes a subscription (deliveries cascade).

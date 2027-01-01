@@ -22,6 +22,13 @@ The server applies Goose and River migrations at startup, before it reports read
 
 Terminate TLS at a reverse proxy (Caddy, nginx, Traefik) and forward to `http://127.0.0.1:8080` (or the compose port). Forward `X-Request-ID` when present, keep request bodies bounded (the service enforces `EVENT_CENTER_BODY_LIMIT_BYTES`, default 1 MiB), and never expose PostgreSQL publicly. Management API (`/api/v1/*`) uses Bearer API keys; webhook endpoints (`/hooks/*`) use per-endpoint HMAC or Bearer secrets.
 
+The MCP endpoint (`/mcp`) uses stateless Streamable HTTP with JSON responses. No session affinity or streaming response buffering is required. Configure the reverse proxy as follows:
+
+- Preserve the public `Host` from `EVENT_CENTER_PUBLIC_BASE_URL`. On a loopback listener, the service returns `403` for other non-loopback `Host` values. Do not trust `X-Forwarded-Host` or `Forwarded` to override the Host check.
+- Forward `Authorization` (Bearer API key only; `/mcp` rejects Web Admin cookies), `Accept` (must include `application/json` and `text/event-stream`), `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and any `Mcp-Param-*` headers unchanged.
+- Keep the request body limit at or above `EVENT_CENTER_BODY_LIMIT_BYTES` and set the proxy read timeout above the longest tool call.
+- Keep `Origin` unchanged. Requests with an `Origin` outside `EVENT_CENTER_PUBLIC_BASE_URL` and `EVENT_CENTER_WEBAUTHN_RP_ORIGINS` are rejected; server clients without `Origin` are allowed.
+
 ## Graceful restart and upgrades
 
 `docker compose -f deploy/compose.yaml restart event-center` (or `up -d --build`) sends SIGTERM; the process stops accepting requests, shuts the HTTP server down gracefully and stops River workers before closing the pool. Postgres keeps the `pgdata` volume, so events, subscriptions, deliveries and consumer progress survive rebuilds and restarts.

@@ -42,7 +42,8 @@ func newRequestValidationMiddleware(cfg config.Config) gin.HandlerFunc {
 	})
 	return func(c *gin.Context) {
 		// Global middleware also runs for NoRoute. Leave unknown paths to Gin's normal 404 handling.
-		if c.FullPath() == "" {
+		// /mcp is an MCP JSON-RPC endpoint with its own schema validation, not a REST route.
+		if c.FullPath() == "" || isMCPPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}

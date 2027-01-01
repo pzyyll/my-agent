@@ -17,34 +17,71 @@ import (
 	"github.com/czllo/event-center/server/internal/store"
 )
 
+// replayEventFailure is a safe replay error returned to REST and MCP callers. It never carries
+// internal error details; statuses >= 500 stay plain errors and are hidden by both entries.
+type replayEventFailure struct {
+	status int
+	typ    string
+	title  string
+	detail string
+}
+
+func (e *replayEventFailure) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.detail
+}
+
+type replayEventCoreResult struct {
+	status      int
+	contentType string
+	body        []byte
+	delivery    gen.Delivery
+}
+
 // ReplayEvent implements POST /api/v1/events/{id}/replay. It requires administrator access and an Idempotency-Key,
 // replays only a matching active GitHub webhook subscription, and records the outcome without exposing raw event data.
 func (s *Server) ReplayEvent(ctx context.Context, req gen.ReplayEventRequestObject) (gen.ReplayEventResponseObject, error) {
-	principal, ok := principalFromCtx(ctx)
-	if !ok || !isManagementAdmin(principal) {
-		return replayEventProblem(http.StatusForbidden, "forbidden", "Forbidden", "administrator access is required to replay events"), nil
-	}
+	principal, _ := principalFromCtx(ctx)
 	eventID, err := pathID(req.Id)
 	if err != nil {
 		return replayEventProblem(http.StatusNotFound, "", "Not Found", "event not found"), nil
 	}
-
 	subscriptionID := uuid.Nil
 	if req.Body != nil {
 		subscriptionID = uuid.UUID(req.Body.SubscriptionId)
 	}
-	idemKey := strings.TrimSpace(req.Params.IdempotencyKey)
+	result, err := s.replayEventCore(ctx, principal, eventID, subscriptionID, req.Body != nil, req.Params.IdempotencyKey)
+	if err != nil {
+		var failure *replayEventFailure
+		if errors.As(err, &failure) {
+			return replayEventProblem(failure.status, failure.typ, failure.title, failure.detail), nil
+		}
+		return nil, err
+	}
+	return replayEventResponse{status: result.status, contentType: result.contentType, body: result.body}, nil
+}
+
+// replayEventCore runs the shared targeted event replay flow used by both REST and MCP: the full administrator check,
+// principal-scoped Idempotency-Key handling, active GitHub subscription matching, delivery creation/reset and audit.
+// The idempotency record uses the REST method and path so retries through either entry point share one delivery.
+func (s *Server) replayEventCore(ctx context.Context, principal auth.Principal, eventID, subscriptionID uuid.UUID, subscriptionProvided bool, rawIdemKey string) (replayEventCoreResult, error) {
+	if !isManagementAdmin(principal) {
+		return replayEventCoreResult{}, &replayEventFailure{status: http.StatusForbidden, typ: "forbidden", title: "Forbidden", detail: "administrator access is required to replay events"}
+	}
+	idemKey := strings.TrimSpace(rawIdemKey)
 	if idemKey == "" {
 		s.auditEventReplay(ctx, principal, eventID, subscriptionID, http.StatusBadRequest, "missing_idempotency_key")
-		return replayEventProblem(http.StatusBadRequest, "", "Bad Request", "Idempotency-Key header is required"), nil
+		return replayEventCoreResult{}, &replayEventFailure{status: http.StatusBadRequest, typ: "", title: "Bad Request", detail: "Idempotency-Key header is required"}
 	}
-	if req.Body == nil {
+	if !subscriptionProvided {
 		s.auditEventReplay(ctx, principal, eventID, subscriptionID, http.StatusBadRequest, "missing_subscription_id")
-		return replayEventProblem(http.StatusBadRequest, "", "Bad Request", "subscription_id is required"), nil
+		return replayEventCoreResult{}, &replayEventFailure{status: http.StatusBadRequest, typ: "", title: "Bad Request", detail: "subscription_id is required"}
 	}
 	principalID, ok := replayIdempotencyPrincipalID(principal)
 	if !ok {
-		return replayEventProblem(http.StatusForbidden, "forbidden", "Forbidden", "administrator identity is unavailable"), nil
+		return replayEventCoreResult{}, &replayEventFailure{status: http.StatusForbidden, typ: "forbidden", title: "Forbidden", detail: "administrator identity is unavailable"}
 	}
 
 	method := http.MethodPost
@@ -74,15 +111,25 @@ func (s *Server) ReplayEvent(ctx context.Context, req gen.ReplayEventRequestObje
 		}
 		s.auditEventReplay(ctx, principal, eventID, subscriptionID, status, outcome)
 		if status >= 500 {
-			return nil, err
+			return replayEventCoreResult{}, err
 		}
-		return replayEventProblem(status, typ, title, detail), nil
+		return replayEventCoreResult{}, &replayEventFailure{status: status, typ: typ, title: title, detail: detail}
+	}
+	var delivery gen.Delivery
+	if err := json.Unmarshal(result.ResponseBody, &delivery); err != nil {
+		s.auditEventReplay(ctx, principal, eventID, subscriptionID, http.StatusInternalServerError, "error")
+		return replayEventCoreResult{}, err
 	}
 	s.auditEventReplay(ctx, principal, eventID, subscriptionID, result.Status, result.Outcome)
-	return replayEventResponse{
+	contentType := result.ContentType
+	if contentType == "" {
+		contentType = "application/json"
+	}
+	return replayEventCoreResult{
 		status:      result.Status,
-		contentType: result.ContentType,
+		contentType: contentType,
 		body:        result.ResponseBody,
+		delivery:    delivery,
 	}, nil
 }
 

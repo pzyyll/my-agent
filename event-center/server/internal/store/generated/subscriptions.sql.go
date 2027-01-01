@@ -81,6 +81,29 @@ func (q *Queries) GetSubscription(ctx context.Context, id uuid.UUID) (Subscripti
 	return i, err
 }
 
+const getSubscriptionForUpdate = `-- name: GetSubscriptionForUpdate :one
+SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode
+FROM subscriptions
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetSubscriptionForUpdate(ctx context.Context, id uuid.UUID) (Subscription, error) {
+	row := q.db.QueryRow(ctx, getSubscriptionForUpdate, id)
+	var i Subscription
+	err := row.Scan(
+		&i.ID,
+		&i.ConsumerID,
+		&i.SourceID,
+		&i.Enabled,
+		&i.Filter,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ScopeMode,
+	)
+	return i, err
+}
+
 const listEnabledSubscriptionsBySource = `-- name: ListEnabledSubscriptionsBySource :many
 SELECT sub.id, sub.consumer_id, sub.filter, sub.scope_mode, src.kind AS source_kind, src.provider AS source_provider
 FROM subscriptions sub
