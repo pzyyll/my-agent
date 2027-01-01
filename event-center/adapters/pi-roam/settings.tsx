@@ -1,6 +1,7 @@
 // Global Event Center connection: the Event Center token is the single API key for management and delivery. The
 // plugin provisions each session's consumer automatically and reuses this key with the consumer id. The optional
-// GitHub token selects the built-in GitHub API route; without it the plugin uses the signed-in gh CLI.
+// legacy GitHub token stored by earlier versions stays in Pi Vault untouched; the slimmed plugin performs no GitHub
+// API calls and offers no GitHub credential entry.
 import { useEffect, useRef, useState } from "react";
 import { ActionRow, ErrorLine, InputRow, RowList, RowNote, useAction, useHeld, useMessages, type PlainAccess } from "@earendil-works/pi-roam/v1/web";
 import { EventCenterSettings } from "./contract.ts";
@@ -8,13 +9,12 @@ import { messages } from "./messages.ts";
 
 type Settings = PlainAccess<typeof EventCenterSettings>;
 type Status = Awaited<ReturnType<Settings["read"]>>;
-type Slot = "token" | "github";
+type Slot = "token";
 type SecretDraft = Record<Slot, string>;
 const CREDENTIALS = [
   { slot: "token", label: "eventCenterToken", setAction: "setToken", replaceAction: "replaceToken", removeAction: "removeToken" },
-  { slot: "github", label: "githubToken", setAction: "setGithub", replaceAction: "replaceGithub", removeAction: "removeGithub" },
 ] as const;
-const EMPTY_SECRETS: SecretDraft = { token: "", github: "" };
+const EMPTY_SECRETS: SecretDraft = { token: "" };
 
 export function SettingsPanel() {
   const { t } = useMessages(messages);

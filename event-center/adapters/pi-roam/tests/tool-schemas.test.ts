@@ -20,7 +20,7 @@ import {
   listDeliveriesDescription,
   replayEventDescription,
 } from "../delivery-schemas.ts";
-import { eventCenterTools } from "../worker.ts";
+import { eventCenterTools } from "./support/legacy-tools.ts";
 
 const VERBS = [
   "list_sources",

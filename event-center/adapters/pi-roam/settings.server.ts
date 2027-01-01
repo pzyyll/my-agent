@@ -1,7 +1,9 @@
 // Global Event Center connection and automatic per-session delivery identities. The connection has one Event Center
-// API key (management scopes plus deliveries:consume) and an optional built-in GitHub token, both in Pi Vault. The
-// plugin creates each session's or server plugin's Event Center consumer and stores only its id; delivery clients
-// reuse the global key with that consumer id. No per-consumer key ever enters a thing state read by a page or agent.
+// API key (management scopes plus deliveries:consume) in Pi Vault and, from older versions, an optional legacy GitHub
+// token that stays untouched and is never read for active GitHub operations. The plugin creates each session's or
+// server plugin's Event Center consumer and stores only its id; delivery clients reuse the global key with that
+// consumer id. Session settings ensure this binding on read and expose the copyable Consumer ID for MCP targeting.
+// No per-consumer key ever enters a thing state read by a page or agent.
 import { type Ctx, type FacetHost, type PiRoamPrincipal, type Static, arr, method, nul, obj, str, union, invalid, query } from "@earendil-works/pi-roam/v1";
 import { admitOwner, OneThing, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";

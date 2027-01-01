@@ -1,5 +1,6 @@
 // Authorized aggregation and actions for the session Routines remote. The caller is admitted through the session's
-// agent thing; reads use a non-provisioning consumer lookup, and writes check editor ticks and ownership per call.
+// agent thing; reads ensure the session's own consumer binding once (so its copyable Consumer ID exists for Event
+// Center MCP calls), and writes check editor ticks and ownership per call. GitHub hooks are never inspected here.
 import {
   type Admission,
   type Admit,
@@ -22,11 +23,9 @@ import {
   type Delivery,
   type DeliveryList,
   type Event as EventRecord,
-  type GitHubHookInfo,
   type SourceWithWebhook,
   type Subscription,
 } from "@event-center/sdk";
-import { githubRegistrar } from "./github.server.ts";
 import { EventCenterRoutines, type Routine, type RoutineCondition, type RoutineDirectory, type RoutineCheck, type RoutineDelivery, type RoutineDetail, type RoutineRule, type RoutineSnapshot } from "./routines.ts";
 import type { SettingsService } from "./settings.server.ts";
 
@@ -380,23 +379,32 @@ async function list(
   settings: SettingsService,
 ): Promise<RoutineSnapshot> {
   const canEdit = await editor(ctx, session, principal);
-  const lookup = await settings.lookupSessionConsumer(ctx, session);
+  let lookup = await settings.lookupSessionConsumer(ctx, session);
   if (!lookup.configured) return { configured: false, canEdit, stream: "unknown", items: [] };
-  if (!lookup.consumer) return { configured: true, canEdit, stream: "unknown", items: [] };
-  const identity = lookup.consumer;
+  let consumer = lookup.consumer;
+  if (!consumer) {
+    // Opening the session's settings as an editor binds its consumer once, persisted for delivery and MCP
+    // targeting. A viewer never triggers Event Center writes or consumer creation.
+    if (!canEdit) return { configured: true, canEdit, stream: "unknown", items: [] };
+    await api(() => settings.ensureConsumer(ctx, session));
+    const refreshed = await settings.lookupSessionConsumer(ctx, session);
+    if (!refreshed.configured || !refreshed.consumer) return { configured: true, canEdit, stream: "unknown", items: [] };
+    consumer = refreshed.consumer;
+  }
+  const identity = consumer;
   const stream = settings.consumerState(session, identity.baseUrl, identity.consumerId);
   const client = new EventCenterClient({ baseUrl: identity.baseUrl, apiKey: identity.apiKey });
   const signal = ctx.abortSignal;
   const subscriptions = (await api(() => pages<Subscription>((cursor) => client.listSubscriptions(qs({ consumer_id: identity.consumerId, limit: String(PAGE_LIMIT), cursor })))))
     .filter((subscription) => subscription && typeof subscription.id === "string" && subscription.consumer_id === identity.consumerId);
-  if (!subscriptions.length) return { configured: true, canEdit, stream, items: [] };
+  if (!subscriptions.length) return { configured: true, canEdit, stream, consumerId: identity.consumerId, items: [] };
   const sources = await loadSources(client, subscriptions);
   const consumerStatus = await consumerStatusOf(client, identity.consumerId, signal);
   const items = await mapLimited(subscriptions, MAX_CONCURRENCY, async (subscription) => {
     const summary = await deliverySummary(client, subscription.id, identity.consumerId, signal);
     return routineOf(subscription, sources.get(subscription.source_id), identity, consumerStatus, summary);
   });
-  return { configured: true, canEdit, stream, items };
+  return { configured: true, canEdit, stream, consumerId: identity.consumerId, items };
 }
 
 async function directory(ctx: Ctx<PiRoamPrincipal>, principal: PiRoamPrincipal, settings: SettingsService): Promise<RoutineDirectory> {
@@ -461,32 +469,15 @@ async function detail(
   return { routine, deliveries };
 }
 
+// The upstream GitHub hook state is unknown to Pi Roam: checks perform no GitHub lookup and report not checked.
 async function check(
   ctx: Ctx<PiRoamPrincipal>,
   session: string,
   settings: SettingsService,
   subscriptionId: string,
 ): Promise<RoutineCheck> {
-  const owned = await ownedSubscription(ctx, session, settings, subscriptionId);
-  const source = await fetchSource(owned.client, owned.subscription.source_id);
-  if (!source || source.source.provider !== "github" || source.source.kind !== "webhook") return { status: "unknown", events: [] };
-  const repository = repositoryOf(source);
-  const webhookUrl = source.webhook?.url ?? "";
-  if (!repository || !webhookUrl) return { status: "unknown", events: [] };
-  const config = await settings.connection(ctx, ["github"]);
-  const registrar = githubRegistrar({ github: config.github, githubUrl: config.githubUrl });
-  let hooks: GitHubHookInfo[];
-  try {
-    hooks = await registrar.list(repository);
-  } catch {
-    return { status: "unknown", events: [] };
-  }
-  const hook = hooks.find((candidate) => candidate.url === webhookUrl);
-  if (!hook) return { status: "missing", events: [] };
-  const events = Array.isArray(hook.events) ? hook.events.filter((name): name is string => typeof name === "string") : [];
-  if (hook.active === true) return { status: "verified", events };
-  if (hook.active === false) return { status: "inactive", events };
-  return { status: "unknown", events };
+  await ownedSubscription(ctx, session, settings, subscriptionId);
+  return { status: "unknown", events: [] };
 }
 
 export function serveRoutines(host: FacetHost<PiRoamPrincipal>, settings: SettingsService) {

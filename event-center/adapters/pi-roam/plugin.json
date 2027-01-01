@@ -3,7 +3,7 @@
   "name": "event.center",
   "version": "1.2.1",
   "title": "Event Center",
-  "description": "Delivers external events to Pi Roam sessions and provides management tools and a session Routines panel.",
+  "description": "Delivers external events to Pi Roam sessions, binds each session's Consumer ID and shows a session Routines panel.",
   "icon": "forum",
   "requires": [
     "pi.harness",

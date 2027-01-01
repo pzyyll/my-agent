@@ -61,6 +61,8 @@ export const RoutineSnapshot = obj({
   configured: bool(),
   canEdit: bool(),
   stream: RoutineStream,
+  // The session's bound Consumer ID, shown in the session settings for Event Center MCP calls (consumer_id).
+  consumerId: opt(str()),
   items: arr(Routine),
 });
 export type RoutineSnapshot = Static<typeof RoutineSnapshot>;

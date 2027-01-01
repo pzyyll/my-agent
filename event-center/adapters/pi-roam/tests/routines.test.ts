@@ -1,6 +1,6 @@
 // Session-scoped Routines remote against the real Pi Roam host: authorization through the session's agent thing,
-// non-provisioning reads, consumer-scoped aggregation, read-only GitHub inspection and owned-subscription writes.
-// Local Event Center and GitHub HTTP stand-ins replace the two upstreams; no live service is touched.
+// automatic session consumer binding, consumer-scoped aggregation, local diagnostics only and owned-subscription
+// writes. Local Event Center and GitHub HTTP stand-ins replace the two upstreams; no live service is touched.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -14,7 +14,7 @@ import { owner, person, testServer, thingsStore, ids, type TestServer } from "@e
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { EventCenterAdmin, EventCenterSettings } from "../contract.ts";
+import { EventCenterSettings } from "../contract.ts";
 import { EventCenterRoutines } from "../routines.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -258,9 +258,8 @@ test("Event Center routines: session authorization, safe reads, read-only checks
     const listOf = (client: typeof readerClient, session: string) => field(client, session, remote => remote.list({}, ctx));
     const directoryOf = (client: typeof readerClient, session: string) => field(client, session, remote => remote.directory({}, ctx));
     const provision = async (session: SessionId) => {
-      const worker = await host!.client({ kind: "worker", session } as unknown as PiRoamPrincipal, ctx);
-      const admin = await worker.get(EventCenterAdmin, {}, ctx);
-      try { await admin.listSources({}, ctx); } finally { admin.release?.(); }
+      const remote = await ownerClient.get(EventCenterRoutines, { session }, ctx);
+      try { await remote.list({}, ctx); } finally { remote.release?.(); }
     };
     const consumerIdOf = (session: SessionId) => {
       const found = ec.consumers.find((c) => c.name === `pi-roam-${session}`);
@@ -303,7 +302,7 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       return row;
     };
 
-    await t.test("authorizes the session and reads missing configuration and unbound sessions without provisioning", async () => {
+    await t.test("authorizes the session, reads missing configuration without calls and auto-binds one consumer", async () => {
       await assert.rejects(async () => listOf(editorClient, randomUUID()));
       await assert.rejects(async () => listOf(outsiderClient, sessionA));
       await assert.rejects(async () => listOf(editorClient, sessionB));
@@ -319,12 +318,41 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       await settings.setSecret({ slot: "github", value: GH_KEY }, ctx);
       assert.equal(ec.consumers.length, 0);
 
+      // A viewer never triggers consumer provisioning or any Event Center write.
+      const viewerBefore = await listOf(readerClient, sessionA);
+      assert.equal(viewerBefore.configured, true);
+      assert.equal(viewerBefore.canEdit, false);
+      assert.equal(viewerBefore.stream, "unknown");
+      assert.equal(viewerBefore.consumerId, undefined);
+      assert.deepEqual(viewerBefore.items, []);
+      assert.equal(ec.consumers.length, 0, "a viewer read never binds or creates a consumer");
+      assert.equal(ec.requests.length, 0, "a viewer read causes no Event Center request");
+
+      // The session's settings view binds its consumer automatically once for an editor, so the copyable Consumer ID exists before MCP use.
       const before = ec.requests.length;
-      assert.deepEqual(await listOf(editorClient, sessionA), { configured: true, canEdit: true, stream: "unknown", items: [] });
-      assert.deepEqual(await listOf(readerClient, sessionA), { configured: true, canEdit: false, stream: "unknown", items: [] });
+      const bound = await listOf(editorClient, sessionA);
+      assert.equal(bound.configured, true);
+      assert.equal(bound.canEdit, true);
+      assert.deepEqual(bound.items, []);
+      assert.equal(ec.consumers.length, 1, "opening the session settings binds one consumer");
+      assert.equal(ec.consumers[0]!.name, `pi-roam-${sessionA}`);
+      assert.equal(bound.consumerId, ec.consumers[0]!.id, "the session settings expose its copyable Consumer ID");
+      const afterBind = ec.requests.slice(before);
+      assert.equal(afterBind.filter((r) => r.method === "POST" && r.path === "/api/v1/consumers").length, 1);
+      assert.equal(afterBind.some((r) => r.path === "/api/v1/keys" || /\/consumers\/[^/]+\/keys$/.test(r.path)), false, "no API key is created");
+      assert.equal(JSON.stringify(bound).includes(EC_KEY), false, "the management key never reaches the session");
+
+      const beforeRepeat = ec.requests.length;
+      const readerView = await listOf(readerClient, sessionA);
+      assert.equal(readerView.canEdit, false);
+      assert.equal(readerView.consumerId, bound.consumerId);
+      assert.deepEqual(readerView.items, []);
+      assert.equal(ec.consumers.length, 1, "a second read reuses the bound consumer");
+      assert.equal(ec.requests.slice(beforeRepeat).filter((r) => r.method === "POST").length, 0);
+
+      // The directory still never provisions: unbound sessionB gets no consumer from it.
       assert.deepEqual(await directoryOf(editorClient, sessionA), { configured: true, items: [] });
-      assert.equal(ec.consumers.length, 0, "listing never provisions a consumer");
-      assert.equal(ec.requests.slice(before).filter((r) => r.method !== "GET").length, 0, "read paths never write");
+      assert.equal(ec.consumers.length, 1, "the directory never provisions a consumer");
     });
 
     await t.test("lists only the session's own consumer with pagination, source details, delivery summary and safe failures", async () => {
@@ -745,76 +773,39 @@ test("Event Center routines: session authorization, safe reads, read-only checks
       }
     });
 
-    await t.test("check verifies GitHub registration read-only and reports unknown without evidence", async () => {
+    await t.test("check performs no GitHub calls and reports not checked; session reads also contact no GitHub", async () => {
       const { consumerA, consumerB } = seedDetailFixtures();
-      const hookUrl = "https://events.test/hooks/wh_secret_gh";
       gh.requests.length = 0;
       gh.failures.clear();
+      gh.hooks.set("acme/pi-x-ide", [{ id: 9001, active: true, events: ["issues", "pull_request", "release", "ping"], config: { url: "https://events.test/hooks/wh_secret_gh" } }]);
       const check = (subscriptionId: string) => field(readerClient, sessionA, (remote) => remote.check({ subscriptionId }, ctx));
       const ecMark = ec.requests.length;
-
-      gh.hooks.set("acme/pi-x-ide", [{ id: 9001, active: true, events: ["issues", "pull_request", "release", "ping"], config: { url: hookUrl } }]);
-      const verified = await check("sub-detail");
-      assert.deepEqual(verified, { status: "verified", events: ["issues", "pull_request", "release", "ping"] });
-      assert.ok(gh.requests.length > 0 && gh.requests.every((r) => r.method === "GET" && r.auth === `Bearer ${GH_KEY}`));
-      assert.ok(gh.requests.some((r) => r.path === "/repos/acme/pi-x-ide/hooks"));
-
-      gh.hooks.set("acme/pi-x-ide", [{ id: 9001, active: false, events: ["issues"], config: { url: hookUrl } }]);
-      assert.deepEqual(await check("sub-detail"), { status: "inactive", events: ["issues"] });
-
-      gh.hooks.set("acme/pi-x-ide", [{ id: 9002, active: true, events: ["issues"], config: { url: "https://events.test/hooks/other" } }]);
-      assert.deepEqual(await check("sub-detail"), { status: "missing", events: [] });
-
-      gh.hooks.set("acme/pi-x-ide", []);
-      assert.deepEqual(await check("sub-detail"), { status: "missing", events: [] });
-
-      // A failed GitHub lookup (token route fails and no gh CLI is reachable) is unknown, never missing or verified.
-      gh.failures.set("acme/pi-x-ide", 500);
-      const savedPath = process.env.PATH;
-      process.env.PATH = "";
-      try {
-        assert.deepEqual(await check("sub-detail"), { status: "unknown", events: [] });
-      } finally {
-        process.env.PATH = savedPath;
-        gh.failures.delete("acme/pi-x-ide");
+      // The plugin no longer inspects GitHub hooks: every owned subscription stays explicitly not checked, even
+      // when a legacy GitHub token is configured and the repository has a matching hook.
+      for (const id of ["sub-detail", "sub-watch", "sub-generic", "sub-nourl", "sub-badrepo", "sub-badpath"]) {
+        assert.deepEqual(await check(id), { status: "unknown", events: [] });
       }
-
-      // Non-GitHub-webhook routines cannot be verified by a GitHub hook lookup and stay unknown without one.
-      gh.hooks.set("acme/pi-x-ide", [{ id: 9001, active: true, events: ["issues"], config: { url: hookUrl } }]);
-      const ghCount = gh.requests.length;
-      assert.deepEqual(await check("sub-watch"), { status: "unknown", events: [] });
-      assert.deepEqual(await check("sub-generic"), { status: "unknown", events: [] });
-      assert.deepEqual(await check("sub-nourl"), { status: "unknown", events: [] });
-      // A repository with path/query fragments is not a GitHub owner/repo and is never looked up.
+      assert.equal(gh.requests.length, 0, "check never contacts GitHub");
+      // Reading the list and detail also performs no GitHub request.
+      await listOf(readerClient, sessionA);
+      await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-detail" }, ctx));
+      assert.equal(gh.requests.length, 0, "list and detail never contact GitHub");
       const badList = await listOf(editorClient, sessionA);
       assert.equal(badList.items.find(item => item.subscriptionId === "sub-badrepo")?.repository, "");
       assert.equal(badList.items.find(item => item.subscriptionId === "sub-badpath")?.repository, "");
-      const badPath = process.env.PATH;
-      process.env.PATH = "";
-      try {
-        assert.deepEqual(await check("sub-badrepo"), { status: "unknown", events: [] });
-        assert.deepEqual(await check("sub-badpath"), { status: "unknown", events: [] });
-      } finally {
-        process.env.PATH = badPath;
-      }
-      assert.equal(gh.requests.length, ghCount, "non-webhook, URL-less or unsafe-repository sources trigger no GitHub lookup");
-
       await assert.rejects(async () => check(randomUUID()));
       await assert.rejects(async () => check("sub-foreign"));
       const moved = ec.subscriptions.find((row) => row.id === "sub-detail")!;
       moved.consumer_id = consumerB;
-      const afterForeign = gh.requests.length;
       try {
         await assert.rejects(async () => check("sub-detail"));
-        assert.equal(gh.requests.length, afterForeign, "a foreign ID is refused before any GitHub lookup");
       } finally {
         moved.consumer_id = consumerA;
       }
       assert.ok(ec.requests.slice(ecMark).every((r) => r.method === "GET"), "checks only read");
-      assert.ok(gh.requests.every((r) => r.method === "GET"), "GitHub inspection is read-only");
-      const serialized = JSON.stringify({ verified, inactive: "inactive", missing: "missing", unknown: "unknown" });
-      assert.equal(serialized.includes("wh_secret_gh"), false);
+      assert.equal(gh.requests.length, 0, "no GitHub inspection happens anywhere in routines");
       assert.equal(JSON.stringify(ec.subscriptions.find((row) => row.id === "sub-detail")!.consumer_id), JSON.stringify(consumerA));
+      assert.equal(JSON.stringify({ status: "unknown" }).includes("wh_secret_gh"), false);
     });
 
     await t.test("writes require editor ticks and recheck ownership, patching only enabled or deleting the owned subscription", async () => {

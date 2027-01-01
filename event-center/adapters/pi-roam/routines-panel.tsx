@@ -1,7 +1,8 @@
-// Session Routines panel: the current session's Event Center subscriptions, transport health, delivery history,
-// source checks and per-subscription controls. The view only shows states the server reported; writes update the
-// confirmed state after the server accepts them, and unknown states stay explicitly unknown.
-import { Button, ButtonLink, IconButton, Switch } from "@earendil-works/elanor-react";
+// Session Routines panel: the current session's copyable Consumer ID, Event Center subscriptions, local transport
+// and delivery diagnostics, and per-subscription controls. GitHub hook state is never inferred here: it stays
+// explicitly not checked and points to the Event Center skill. Writes update the confirmed state after the server
+// accepts them.
+import { Button, ButtonLink, CopyButton, IconButton, Switch } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { PlainAccess } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -29,7 +30,6 @@ import { messages, type RoutinesWords } from "./messages.ts";
 import {
   EventCenterRoutines,
   type Routine,
-  type RoutineCheck,
   type RoutineCondition,
   type RoutineDelivery,
   type RoutineDetail,
@@ -58,7 +58,6 @@ export type RoutinesSource = {
   list(): Promise<RoutineSnapshot>;
   directory(): Promise<RoutineDirectory>;
   detail(subscriptionId: string): Promise<RoutineDetail>;
-  check(subscriptionId: string): Promise<RoutineCheck>;
   setEnabled(subscriptionId: string, enabled: boolean): Promise<unknown>;
   remove(subscriptionId: string): Promise<unknown>;
 };
@@ -149,8 +148,6 @@ function RoutinesSession({
       directory: async () => unwrap(await latest.current.overlap((ctx) => routines.directory({}, ctx))),
       detail: async (subscriptionId) =>
         unwrap(await latest.current.overlap((ctx) => routines.detail({ subscriptionId }, ctx))),
-      check: async (subscriptionId) =>
-        unwrap(await latest.current.overlap((ctx) => routines.check({ subscriptionId }, ctx))),
       setEnabled: async (subscriptionId, enabled) =>
         unwrap(await latest.current.overlap((ctx) => routines.setEnabled({ subscriptionId, enabled }, ctx))),
       remove: async (subscriptionId) =>
@@ -161,7 +158,7 @@ function RoutinesSession({
   return <RoutinesView source={source} currentSession={session} liveStream={liveStream} t={t} locale={locale} />;
 }
 
-/** The props-driven Routines view: list, detail, check, deliveries, technical IDs and removal confirmation. */
+/** The props-driven Routines view: list, detail, deliveries, technical IDs and removal confirmation. */
 export function RoutinesView({ source, currentSession, initialSnapshot, liveStream, t = defaultWords, locale }: RoutinesViewProps) {
   const [snapshot, setSnapshot] = useState<RoutineSnapshot | undefined>(initialSnapshot);
   const [initialLoading, setInitialLoading] = useState(initialSnapshot === undefined);
@@ -176,9 +173,6 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
   const [detail, setDetail] = useState<RoutineDetail | undefined>();
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
-  const [checkPending, setCheckPending] = useState(false);
-  const [checkResult, setCheckResult] = useState<RoutineCheck | undefined>();
-  const [checkFailed, setCheckFailed] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeFailed, setRemoveFailed] = useState(false);
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -195,8 +189,6 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
   const directorySeq = useRef(0);
   const detailSeq = useRef(0);
   const viewSeq = useRef(0);
-  const checkSeq = useRef(0);
-  const checkPendingRef = useRef(false);
   const refreshingRef = useRef(false);
   const removingRef = useRef(false);
   const pendingEnabled = useRef(new Set<string>());
@@ -342,15 +334,10 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
 
   const openDetail = async (subscriptionId: string) => {
     const seq = ++detailSeq.current;
-    checkSeq.current++;
-    checkPendingRef.current = false;
-    setCheckPending(false);
     navigate({ kind: "detail", subscriptionId });
     setDetail(undefined);
     setDetailFailed(false);
     setDetailLoading(true);
-    setCheckResult(undefined);
-    setCheckFailed(false);
     setRemoveFailed(false);
     setStamp(undefined);
     try {
@@ -371,15 +358,10 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
     setDirectoryLoading(false);
     setDirectoryFailed(false);
     detailSeq.current++;
-    checkSeq.current++;
-    checkPendingRef.current = false;
-    setCheckPending(false);
     navigate({ kind: "list" });
     setDetail(undefined);
     setDetailLoading(false);
     setDetailFailed(false);
-    setCheckResult(undefined);
-    setCheckFailed(false);
     setRemoveFailed(false);
     setStamp(undefined);
   };
@@ -391,29 +373,6 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
       navigate({ kind: "detail", subscriptionId });
     } else {
       void openDetail(subscriptionId);
-    }
-  };
-
-  const runCheck = async (subscriptionId: string) => {
-    if (checkPendingRef.current) return;
-    checkPendingRef.current = true;
-    const seq = ++checkSeq.current;
-    setCheckPending(true);
-    setCheckFailed(false);
-    try {
-      const result = await source.check(subscriptionId);
-      if (!alive.current || checkSeq.current !== seq) return;
-      setCheckResult(result);
-      setCheckFailed(false);
-    } catch {
-      if (!alive.current || checkSeq.current !== seq) return;
-      setCheckResult(undefined);
-      setCheckFailed(true);
-    } finally {
-      if (checkSeq.current === seq) {
-        checkPendingRef.current = false;
-        if (alive.current) setCheckPending(false);
-      }
     }
   };
 
@@ -464,15 +423,10 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
         before ? { ...before, items: before.items.filter((item) => item.subscriptionId !== subscriptionId) } : before,
       );
       detailSeq.current++;
-      checkSeq.current++;
-      checkPendingRef.current = false;
       viewSeq.current++;
       setDetail(undefined);
       setDetailLoading(false);
       setDetailFailed(false);
-      setCheckPending(false);
-      setCheckResult(undefined);
-      setCheckFailed(false);
       setRemoveFailed(false);
       setView({ kind: "list" });
       setStamp({ kind: "removed" });
@@ -533,16 +487,19 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
     );
   } else if (view.kind === "list") {
     content = (
-      <ListView
-        snapshot={snapshot}
-        stream={stream}
-        t={t}
-        locale={locale}
-        pendingIds={pendingIds}
-        onOpen={openDetail}
-        onToggle={changeEnabled}
-        onOpenDirectory={() => void openDirectory()}
-      />
+      <>
+        {snapshot?.configured && snapshot.consumerId ? <ConsumerIdGroup consumerId={snapshot.consumerId} t={t} /> : null}
+        <ListView
+          snapshot={snapshot}
+          stream={stream}
+          t={t}
+          locale={locale}
+          pendingIds={pendingIds}
+          onOpen={openDetail}
+          onToggle={changeEnabled}
+          onOpenDirectory={() => void openDirectory()}
+        />
+      </>
     );
   } else if (view.kind === "directory") {
     if (directory !== undefined) {
@@ -594,10 +551,6 @@ export function RoutinesView({ source, currentSession, initialSnapshot, liveStre
           t={t}
           locale={locale}
           onToggle={changeEnabled}
-          onCheck={() => void runCheck(routine.subscriptionId)}
-          checkPending={checkPending}
-          checkResult={checkResult}
-          checkFailed={checkFailed}
           onOpenLog={(deliveryId) => openLog(routine.subscriptionId, deliveryId)}
           onTech={() => {
             setStamp(undefined);
@@ -994,10 +947,6 @@ function DetailView({
   t,
   locale,
   onToggle,
-  onCheck,
-  checkPending,
-  checkResult,
-  checkFailed,
   onOpenLog,
   onTech,
   onRemove,
@@ -1010,29 +959,11 @@ function DetailView({
   readonly t: RoutinesWords;
   readonly locale?: string;
   readonly onToggle: (subscriptionId: string, enabled: boolean) => Promise<WriteResult>;
-  readonly onCheck: () => void;
-  readonly checkPending: boolean;
-  readonly checkResult: RoutineCheck | undefined;
-  readonly checkFailed: boolean;
   readonly onOpenLog: (deliveryId: string) => void;
   readonly onTech: () => void;
   readonly onRemove: () => void;
 }) {
   const health = healthInfo(routine, stream, t);
-  const check = checkInfo(checkResult, t);
-  let feedback: string | undefined;
-  if (checkFailed) feedback = t("checkFailed");
-  else if (checkResult) {
-    const base =
-      checkResult.status === "verified"
-        ? t("checkVerified")
-        : checkResult.status === "inactive"
-          ? t("checkInactive")
-          : checkResult.status === "missing"
-            ? t("checkMissing")
-            : t("checkUnknown");
-    feedback = checkResult.status === "verified" && routine.failed ? `${base} ${t("checkHistoryKept")}` : base;
-  }
   const streamLabel = streamInfo(stream, t);
   return (
     <>
@@ -1094,24 +1025,13 @@ function DetailView({
         <aside className={styles.detailGridAside}>
           <Group title={t("diagnostics")}>
             {routine.kind === "github" ? (
-              <InfoRow label={t("githubWebhook")} value={check.value} description={check.description} />
+              <InfoRow label={t("githubWebhook")} value={t("notChecked")} description={t("notCheckedHint")} />
             ) : null}
             <InfoRow label={t("sourceLabel")} value={sourceStatusText(routine.sourceStatus, t)} />
             <InfoRow label={t("subscriptionLabel")} value={routine.enabled ? t("enabled") : t("paused")} />
             <InfoRow label={t("consumerLabel")} value={consumerStatusText(routine.consumerStatus, t)} />
             <InfoRow label={t("streamLabel")} value={<StatusPill tone={streamLabel.tone} label={streamLabel.label} />} />
-            <ActionButton
-              label={t("check")}
-              icon={<RefreshIcon aria-hidden="true" />}
-              onClick={onCheck}
-              disabled={checkPending}
-            />
           </Group>
-          {feedback ? (
-            <div className={styles.note} role={checkFailed ? "alert" : "status"}>
-              {feedback}
-            </div>
-          ) : null}
         </aside>
       </div>
       <Group title={t("recentDeliveries")}>
@@ -1223,6 +1143,18 @@ function EnableRow({
   );
 }
 
+function ConsumerIdGroup({ consumerId, t }: { readonly consumerId: string; readonly t: RoutinesWords }) {
+  return (
+    <Group title={t("consumerId")}>
+      <InfoRow
+        label={<span className={styles.mono}>{consumerId}</span>}
+        description={t("consumerIdHint")}
+        value={<CopyButton aria-label={t("copyConsumerId")} copiedLabel={t("copied")} density="compact" value={consumerId} />}
+      />
+    </Group>
+  );
+}
+
 function TechView({ routine, t }: { readonly routine: Routine; readonly t: RoutinesWords }) {
   return (
     <>
@@ -1231,7 +1163,7 @@ function TechView({ routine, t }: { readonly routine: Routine; readonly t: Routi
         <InfoRow
           label={t("consumerId")}
           description={<span className={styles.mono}>{routine.consumerId}</span>}
-          value=""
+          value={<CopyButton aria-label={t("copyConsumerId")} copiedLabel={t("copied")} density="compact" value={routine.consumerId} />}
         />
         <InfoRow label={t("sourceId")} description={<span className={styles.mono}>{routine.sourceId}</span>} value="" />
         <InfoRow
@@ -1735,23 +1667,6 @@ function sourceStatusText(value: string, t: RoutinesWords): string {
 function consumerStatusText(value: string, t: RoutinesWords): string {
   if (isActiveStatus(value)) return t("statusAvailable");
   return genericStatus(value, t);
-}
-
-function checkInfo(result: RoutineCheck | undefined, t: RoutinesWords): { value: string; description: string } {
-  if (!result) return { value: t("unverified"), description: t("unverifiedHint") };
-  switch (result.status) {
-    case "verified":
-      return {
-        value: t("verified"),
-        description: result.events.length > 0 ? t("registeredEvents", result.events.join(", ")) : t("verifiedNoEvents"),
-      };
-    case "inactive":
-      return { value: t("inactive"), description: t("inactiveGitHubHint") };
-    case "missing":
-      return { value: t("missing"), description: t("missingGitHubHint") };
-    case "unknown":
-      return { value: t("unknown"), description: t("unknownGitHubHint") };
-  }
 }
 
 function deliveryKind(delivery: RoutineDelivery): "delivered" | "failed" | "pending" {

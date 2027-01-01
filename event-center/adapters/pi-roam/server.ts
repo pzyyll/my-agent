@@ -1,24 +1,20 @@
 // Event Center on the Pi Roam server: one global API key (management scopes plus deliveries:consume), one
 // auto-provisioned Event Center consumer per Pi session or server plugin, and an SSE-driven delivery loop (with
 // explicit EVENT_CENTER_TRANSPORT=long-poll compatibility) back to the session. Every delivery client passes the
-// consumer id and reuses the global key; no per-consumer key is created.
-import { type Admit, type Admission, allow, contribute, defineFacet, deny, invalid, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+// consumer id and reuses the global key; no per-consumer key is created. Management tools come from the external
+// Event Center MCP server; this plugin registers no generic tools and serves no worker broker.
+import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { EventCenterClient, EventCenterError, EventConsumer, StreamRetryableError, StreamUnsupportedError, createAgentTools, type ConsumerTransport } from "@event-center/sdk";
+import { EventCenterClient, EventCenterError, EventConsumer, StreamRetryableError, StreamUnsupportedError, type ConsumerTransport } from "@event-center/sdk";
 import { serveAvailability } from "./availability.server.ts";
-import { EVENT_CENTER_SWITCHES, EventCenterAdmin, EventCenterToolsKind } from "./contract.ts";
-import { githubRegistrar } from "./github.server.ts";
+import { EVENT_CENTER_SWITCHES, EventCenterToolsKind } from "./contract.ts";
 import { eventCenterPlugin } from "./plugin.ts";
 import { serveProvider } from "./provider.server.ts";
 import { serveRoutines } from "./routines.server.ts";
-import type { SessionTools } from "./session-tools.server.ts";
 import { serveSettings } from "./settings.server.ts";
-import { getSubscription, manageSubscription, previewSubscription } from "./subscription-tools.server.ts";
-import { addGithubHookEvents, checkGithubHook } from "./hook-tools.server.ts";
-import { getEvent, listDeliveries, replayEvent } from "./delivery-tools.server.ts";
 
 type DeliveryEvent = { id: string; type: string; source_id: string; subject?: string; payload: Record<string, unknown>; occurred_at: string };
 type Target = {
@@ -87,16 +83,14 @@ function waitAbort(signal: AbortSignal): Promise<void> {
   });
 }
 
+// Legacy tool switches from earlier plugin versions stay readable and adjustable so upgraded installs keep their
+// stored choices valid. They no longer gate tools: the Event Center plugin offers none.
 const EventCenterSwitches = eventCenterPlugin.thingValue(EventCenterToolsKind, "switches", {
   ...switchesValue(EVENT_CENTER_SWITCHES),
   version: 2,
   // V2 only adds switch names. Every V1 disabled list is valid unchanged, including "manage".
   migrate: (old) => old as string[],
 });
-const TOOL_ALLOW: Admission<Record<string, never>> = allow({});
-const TOOL_DENY: Admission<Record<string, never>> = deny("event-center: management tools are available only to a session's worker");
-const admitWorker: Admit<typeof EventCenterAdmin, PiRoamPrincipal> = (_params, principal, self) =>
-  self.derive([], () => (principal.kind === "worker" ? TOOL_ALLOW : TOOL_DENY));
 
 export default defineFacet((host) => {
   let revision = new AbortController();
@@ -111,88 +105,6 @@ export default defineFacet((host) => {
   serveRoutines(host, settings);
   availabilityHub = serveAvailability(host, settings);
   serveToolSwitches(host, EventCenterToolsKind, EVENT_CENTER_SWITCHES, EventCenterSwitches);
-
-  host.serve(EventCenterAdmin, (_params, principal, _admitted) => {
-    if (principal.kind !== "worker") throw new Error("event-center: management tools are only available to a session worker");
-    const session = principal.session as unknown as string;
-    const sessionTools = async (ctx: Parameters<typeof settings.ensureConsumer>[0], github = false): Promise<SessionTools> => {
-      const consumer = await settings.ensureConsumer(ctx, session);
-      const config = await settings.connection(ctx, github ? ["token", "github"] : ["token"]);
-      if (!config.baseUrl || !config.admin) throw new Error("event-center: configure the Event Center URL and token in global settings first");
-      const client = new EventCenterClient({ baseUrl: config.baseUrl, apiKey: config.admin });
-      const tools = createAgentTools({
-        client,
-        registerGitHubWebhook: github ? githubRegistrar({ github: config.github, githubUrl: config.githubUrl }) : undefined,
-        consumerId: consumer.consumerId,
-      });
-      const ownedSubscription = async (subscription_id: string) => {
-        let current: any;
-        try {
-          current = await client.getSubscription(subscription_id);
-        } catch (error) {
-          if (error instanceof EventCenterError && error.status === 404) throw invalid("args", "subscription not found for this session");
-          throw error;
-        }
-        if (current?.consumer_id !== consumer.consumerId) throw invalid("args", "subscription not found for this session");
-        return current;
-      };
-      return {
-        client,
-        tools,
-        consumerId: consumer.consumerId,
-        ownedSubscription,
-        ...(github ? { github: { github: config.github, githubUrl: config.githubUrl } } : {}),
-      };
-    };
-    const filterObject = (filter: unknown): Record<string, unknown> | undefined => {
-      if (filter === undefined) return undefined;
-      if (filter === null || typeof filter !== "object" || Array.isArray(filter)) throw invalid("args", "filter must be an object");
-      return filter as Record<string, unknown>;
-    };
-    return {
-      listSources: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_list_sources(query ?? "", { page: page === true }),
-      watchGithubRepository: async (args, ctx) => {
-        const { filter, ...rest } = args;
-        const explicitFilter = filterObject(filter);
-        const { tools, consumerId } = await sessionTools(ctx, true);
-        return tools.events_watch_github_repository({ ...rest, ...(explicitFilter === undefined ? {} : { filter: explicitFilter }), consumer_id: consumerId, register: args.register ?? true });
-      },
-      watchGithubReleases: async (args, ctx) => {
-        const { tools, consumerId } = await sessionTools(ctx);
-        return tools.events_watch_github_releases({ ...args, consumer_id: consumerId });
-      },
-      createWebhook: async (args, ctx) => (await sessionTools(ctx)).tools.events_create_webhook(args),
-      listSubscriptions: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_list_subscriptions(query ?? "", { page: page === true }),
-      manageSubscription: async (args, ctx) => manageSubscription(args, await sessionTools(ctx)),
-      getSubscription: async (args, ctx) => getSubscription(args, await sessionTools(ctx)),
-      previewSubscription: async (args, ctx) => previewSubscription(args, await sessionTools(ctx)),
-      // The broker contract checks only the coarse JSON shape (simple keywords for the Go/Pi host); each handler
-      // re-validates its exact tool input before any lookup or write.
-      checkGithubHook: async (args, ctx) => checkGithubHook(args as Parameters<typeof checkGithubHook>[0], await sessionTools(ctx, true)),
-      addGithubHookEvents: async (args, ctx) => addGithubHookEvents(args as Parameters<typeof addGithubHookEvents>[0], await sessionTools(ctx, true)),
-      getEvent: async (args, ctx) => getEvent(args, await sessionTools(ctx)),
-      listDeliveries: async (args, ctx) => listDeliveries(args as Parameters<typeof listDeliveries>[0], await sessionTools(ctx)),
-      replayEvent: async (args, ctx) => replayEvent(args as Parameters<typeof replayEvent>[0], await sessionTools(ctx)),
-      subscribe: async ({ source_id, filter }, ctx) => {
-        const explicitFilter = filterObject(filter);
-        const { tools, consumerId } = await sessionTools(ctx);
-        return tools.events_subscribe({ consumer_id: consumerId, source_id, ...(explicitFilter === undefined ? {} : { filter: explicitFilter }) });
-      },
-      // Older workers expect a bare subscription, not the action envelope.
-      setSubscriptionConditions: async ({ subscription_id, conditions }, ctx) =>
-        (await manageSubscription({ action: "update", subscription_id, filter: { conditions } }, await sessionTools(ctx))).subscription,
-      setSubscriptionRules: async ({ subscription_id, rules }, ctx) =>
-        (await manageSubscription({ action: "update", subscription_id, filter: { rules } }, await sessionTools(ctx))).subscription,
-      unsubscribe: async ({ subscription_id }, ctx) => {
-        const deps = await sessionTools(ctx);
-        await deps.ownedSubscription(subscription_id);
-        return deps.tools.events_unsubscribe(subscription_id);
-      },
-      pause: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_pause(source_id),
-      resume: async ({ source_id }, ctx) => (await sessionTools(ctx)).tools.events_resume(source_id),
-      history: async ({ query, page }: { query?: string; page?: boolean }, ctx) => (await sessionTools(ctx)).tools.events_history(query ?? "", { page: page === true }),
-    };
-  }, { admit: admitWorker });
 
   contribute(host, eventCenterPlugin.id("consumer"), (routine) => {
     const runtime = routine.registry(ServerRuntime);
@@ -231,13 +143,19 @@ export default defineFacet((host) => {
                 console.warn(sanitizeConsumerError(error));
               },
               onEvent: async (ev) => {
-                await runtime.value.host.root(async (root) => {
-                  const control = await root.get(SessionControl, { session: cfg.session as never });
-                  await control.send(
-                    { text: formatEvent(ev as unknown as DeliveryEvent), author: AUTHOR, requestId: ev.id, whenBusy: "followUp" },
-                    root,
-                  );
-                }, ctx);
+                try {
+                  await runtime.value.host.root(async (root) => {
+                    const control = await root.get(SessionControl, { session: cfg.session as never });
+                    // ACK happens once submit accepts the input (accepted or queued for after the current run), not when
+                    // the agent finishes its task. A refused or stopped session throws and goes to the NACK/retry path.
+                    await control.send(
+                      { text: formatEvent(ev as unknown as DeliveryEvent), author: AUTHOR, requestId: ev.id, whenBusy: "followUp" },
+                      root,
+                    );
+                  }, ctx);
+                } catch {
+                  throw new Error("session_refused");
+                }
               },
             });
             return consumer.run().finally(() => report("disconnected"));

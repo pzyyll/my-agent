@@ -1,14 +1,13 @@
-// Data-only contracts shared by the server and worker facets: the native per-tool switches for Event Center management
-// tools and the server-side admin broker the worker tools call. The management credential never enters the worker.
-import { admin, arr, bool, int, unknown, method, obj, oneOf, opt, Server, str } from "@earendil-works/pi-roam/v1";
+// Data-only contracts shared by the server and web facets: the legacy per-tool switches kept for upgrade
+// compatibility and the global connection settings. The plugin no longer registers generic management tools or
+// serves a worker broker; agents call the external Event Center /mcp server. The management credential never enters
+// the worker.
+import { admin, bool, method, obj, oneOf, Server, str } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { eventCenterPlugin } from "./plugin.ts";
 import { messages } from "./messages.ts";
 
-// Broker parameter schemas stay on the simple builders the Go/Pi host builds contracts from. The session tool
-// handlers validate the exact action shapes, filters and path-like arguments on the server.
-
-/** Event Center tool switches in Settings order: the original ten keep their names so stored disabled choices stay valid. */
+/** Legacy Event Center tool switches in Settings order: stored choices stay valid after the plugin stops registering tools. */
 export const EVENT_CENTER_SWITCHES = [
   "list_sources",
   "watch_github_repository",
@@ -26,75 +25,11 @@ export const EVENT_CENTER_SWITCHES = [
   "replay_event",
 ] as const;
 
-/** The Event Center tools kind: one native switch per management tool, seeded in Pi. */
+/**
+ * The legacy Event Center tools kind: one native switch per retired tool, kept so upgraded installs remain readable
+ * and their stored disabled choices are not reset. It registers no tools and gates nothing.
+ */
 export const EventCenterToolsKind = eventCenterPlugin.thing("tools", toolSwitches(EVENT_CENTER_SWITCHES, "Event Center"));
-
-/** Worker-only broker: runs management tools with Vault credentials and the Event Center consumer owned by this session. */
-export const EventCenterAdmin = eventCenterPlugin.remote("admin", {
-  version: 1,
-  params: {},
-  hostAddress: () => Server(),
-  admission: obj({}),
-  methods: {
-    listSources: method(obj({ query: opt(str()), page: opt(bool()) }), unknown()),
-    watchGithubRepository: method(obj({
-      repository: str({ min: 1 }),
-      name: opt(str()),
-      register: opt(bool()),
-      consumer_id: opt(str()),
-      registerEvents: opt(arr(str())),
-      filter: opt(unknown()),
-    }), unknown()),
-    watchGithubReleases: method(obj({
-      repository: str({ min: 1 }),
-      name: opt(str()),
-      interval_seconds: opt(int({ min: 30, max: 86400 })),
-      include_prereleases: opt(bool()),
-      consumer_id: opt(str()),
-    }), unknown()),
-    createWebhook: method(obj({ name: str({ min: 1 }), verification_type: opt(oneOf("hmac_sha256", "bearer")) }), unknown()),
-    listSubscriptions: method(obj({ query: opt(str()), page: opt(bool()) }), unknown()),
-    manageSubscription: method(obj({
-      action: oneOf("create", "update", "pause", "resume"),
-      source_id: opt(unknown()),
-      subscription_id: opt(unknown()),
-      filter: opt(unknown()),
-    }), unknown()),
-    subscribe: method(obj({ source_id: str(), filter: opt(unknown()) }), unknown()),
-    setSubscriptionConditions: method(obj({ subscription_id: str(), conditions: arr(unknown()) }), unknown()),
-    setSubscriptionRules: method(obj({ subscription_id: str(), rules: arr(unknown()) }), unknown()),
-    getSubscription: method(obj({ subscription_id: str({ min: 1 }) }), unknown()),
-    previewSubscription: method(obj({
-      source_id: opt(unknown()),
-      subscription_id: opt(unknown()),
-      filter: opt(unknown()),
-      event_id: opt(unknown()),
-    }), unknown()),
-    checkGithubHook: method(obj({
-      source_id: str({ min: 1 }),
-      subscription_id: opt(unknown()),
-      events: opt(unknown()),
-    }), unknown()),
-    addGithubHookEvents: method(obj({ source_id: str({ min: 1 }), events: unknown() }), unknown()),
-    getEvent: method(obj({ event_id: str({ min: 1 }) }), unknown()),
-    listDeliveries: method(obj({
-      subscription_id: str({ min: 1 }),
-      event_id: opt(unknown()),
-      status: opt(unknown()),
-      limit: opt(unknown()),
-      cursor: opt(unknown()),
-    }), unknown()),
-    replayEvent: method(obj({
-      event_id: str({ min: 1 }),
-      subscription_id: str({ min: 1 }),
-      idempotency_key: unknown(),
-    }), unknown()),
-    unsubscribe: method(obj({ subscription_id: str() }), unknown()),
-    pause: method(obj({ source_id: str() }), unknown()),
-    resume: method(obj({ source_id: str() }), unknown()),
-    history: method(obj({ query: opt(str()), page: opt(bool()) }), unknown()),
-  },
-});
 
 export const EventCenterSettingsKind = eventCenterPlugin.thing("settings", {
   version: 1,
@@ -103,6 +38,8 @@ export const EventCenterSettingsKind = eventCenterPlugin.thing("settings", {
   ticks: { view: { label: messages.message("view"), atLeast: admin, for: "people", gives: [] } },
 });
 
+// The legacy "github" slot stays accepted so a credential saved by an older version can still be read or removed;
+// the slimmed plugin never reads it for GitHub requests and offers no entry for it.
 const connection = { baseUrl: str({ max: 2048 }) };
 const status = obj({ ...connection, configured: bool(), token: bool(), github: bool() });
 const slot = oneOf("token", "github");

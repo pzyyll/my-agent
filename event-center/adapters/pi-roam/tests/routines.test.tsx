@@ -11,7 +11,6 @@ import { SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
 import {
   EventCenterRoutines,
   type Routine,
-  type RoutineCheck,
   type RoutineDelivery,
   type RoutineDetail,
   type RoutineDirectory,
@@ -73,6 +72,7 @@ const snapshot = (over: Partial<RoutineSnapshot> = {}): RoutineSnapshot => ({
   configured: true,
   canEdit: true,
   stream: "connected",
+  consumerId: "consumer-72",
   items: [routine()],
   ...over,
 });
@@ -91,7 +91,6 @@ type Implementations = {
   list?: (session: string) => Promise<RoutineSnapshot> | RoutineSnapshot;
   directory?: (session: string) => Promise<RoutineDirectory> | RoutineDirectory;
   detail?: (session: string, subscriptionId: string) => Promise<RoutineDetail> | RoutineDetail;
-  check?: (session: string, subscriptionId: string) => Promise<RoutineCheck> | RoutineCheck;
   setEnabled?: (session: string, subscriptionId: string, enabled: boolean) => Promise<unknown> | unknown;
   remove?: (session: string, subscriptionId: string) => Promise<unknown> | unknown;
   authorize?: boolean;
@@ -102,7 +101,6 @@ async function openPanel(options: {
   snapshot?: RoutineSnapshot;
   directory?: RoutineDirectory;
   detail?: RoutineDetail;
-  check?: RoutineCheck;
   impl?: Implementations;
   language?: string;
   withFacet?: boolean;
@@ -152,10 +150,10 @@ async function openPanel(options: {
                       deliveries: [delivery()],
                     };
                   },
+                  // The remote contract keeps check for older pages; the current panel never calls it.
                   check: async ({ subscriptionId }: { subscriptionId: string }) => {
                     calls.push({ name: "check", session: params.session, args: { subscriptionId } });
-                    if (impl.check) return await impl.check(params.session, subscriptionId);
-                    return options.check ?? { status: "verified", events: ["issues", "pull_request", "release", "ping"] };
+                    return { status: "unknown", events: [] };
                   },
                   setEnabled: async ({ subscriptionId, enabled }: { subscriptionId: string; enabled: boolean }) => {
                     calls.push({ name: "setEnabled", session: params.session, args: { subscriptionId, enabled } });
@@ -555,9 +553,34 @@ test("readers see read-only switches and cannot remove", async (t) => {
   assert.equal(calls.filter((call) => call.name === "setEnabled" || call.name === "remove").length, 0);
 });
 
-test("detail loads without an error flash, shows identity and filters, and checks registration explicitly", async (t) => {
+test("session settings show the session's copyable Consumer ID for MCP targeting", async (t) => {
+  const { page, calls } = await openPanel();
+  t.after(() => page.close(context));
+  await see("pi-x-ide");
+  await see("consumer-72");
+  await see("Use this ID as consumer_id in Event Center MCP tools to subscribe this session.");
+  const copy = page.screen.getByRole("button", { name: "Copy Consumer ID" }) as HTMLButtonElement;
+  const writes: string[] = [];
+  document.documentElement.style.setProperty("--semantic-duration-confirmation", "1500ms");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { writes.push(value); } } });
+  await page.user.click(copy);
+  await waitFor(() => assert.deepEqual(writes, ["consumer-72"]));
+  assert.deepEqual(calls.map((call) => call.name), ["list"]);
+  assert.equal(JSON.stringify(calls), JSON.stringify(calls).includes("admin") ? "unexpected-key" : JSON.stringify(calls));
+  assert.deepEqual(page.errors, []);
+});
+
+test("an empty configured session still shows its copyable Consumer ID before any subscription exists", async (t) => {
+  const { page } = await openPanel({ snapshot: snapshot({ configured: true, items: [] }) });
+  t.after(() => page.close(context));
+  await see("No subscriptions in this session");
+  await see("consumer-72");
+  assert.ok(page.screen.getByRole("button", { name: "Copy Consumer ID" }));
+  assert.deepEqual(page.errors, []);
+});
+
+test("detail loads without an error flash, shows identity and filters, and reports the GitHub hook as not checked", async (t) => {
   const pendingDetail = deferred<RoutineDetail>();
-  const pendingCheck = deferred<RoutineCheck>();
   let detailCalls = 0;
   const { page, calls } = await openPanel({
     impl: {
@@ -566,7 +589,6 @@ test("detail loads without an error flash, shows identity and filters, and check
         if (detailCalls === 1) return pendingDetail.promise;
         return { routine: routine(), deliveries: [delivery()] };
       },
-      check: () => pendingCheck.promise,
     },
   });
   t.after(() => page.close(context));
@@ -581,21 +603,16 @@ test("detail loads without an error flash, shows identity and filters, and check
   await see("Enable subscription");
   await see("Turning this off stops new matches only; deliveries already queued can still be claimed.");
   await see("GitHub Webhook");
-  await see("Unverified");
-  await see("GitHub registration has not been read yet.");
+  await see("Not checked");
+  await see("Pi Roam does not read GitHub hook state. Use the Event Center skill to check or configure the webhook.");
   await see("Subscribed events");
   await see("All pull request activity");
   notSee("github.pull_request.*");
   notSee("Excluded actors");
   await see("SSE");
+  assert.equal(page.screen.queryByRole("button", { name: "Check connection" }), null, "the panel offers no GitHub hook check");
   assert.deepEqual(calls.filter((call) => call.name === "detail").length, 1);
-  const check = page.screen.getByRole("button", { name: "Check connection" }) as HTMLButtonElement;
-  await page.user.click(check);
-  await waitFor(() => assert.equal(isDisabled(check), true));
-  pendingCheck.resolve({ status: "verified", events: ["issues", "pull_request", "release", "ping"] });
-  await see("Check complete: verified.");
-  await see("Registered: issues, pull_request, release, ping");
-  await waitFor(() => assert.equal(isDisabled(check), false));
+  assert.deepEqual(calls.filter((call) => call.name === "check").length, 0);
   await page.user.click(page.screen.getByLabelText("Back"));
   await see("This session");
   await page.user.click(page.screen.getByText("pi-x-ide"));
@@ -604,31 +621,18 @@ test("detail loads without an error flash, shows identity and filters, and check
   assert.deepEqual(page.errors, []);
 });
 
-test("failed and missing checks never report success", async (t) => {
-  let attempt = 0;
-  const { page } = await openPanel({
-    impl: {
-      check: () => {
-        attempt++;
-        if (attempt === 1) return Promise.reject(new Error("github unavailable"));
-        return { status: "missing", events: [] };
-      },
-    },
-  });
+test("the panel never reports a GitHub hook as verified or missing without checking", async (t) => {
+  const { page, calls } = await openPanel();
   t.after(() => page.close(context));
   await openDetail(page);
-  const check = page.screen.getByRole("button", { name: "Check connection" }) as HTMLButtonElement;
-  await page.user.click(check);
-  await see("The check did not complete. Try again.");
-  await see("Unverified");
+  await see("Not checked");
+  await see("Event Center skill");
+  notSee("Verified");
+  notSee("Missing");
+  notSee("Unverified");
+  notSee("Check connection");
   notSee("Check complete: verified.");
-  await waitFor(() => assert.equal(isDisabled(check), false));
-  await page.user.click(check);
-  await see("Check result: missing.");
-  await see("No matching GitHub webhook was found.");
-  await see("Missing");
-  notSee("Check complete: verified.");
-  notSee("Registered:");
+  assert.deepEqual(calls.filter((call) => call.name === "check").length, 0);
   assert.deepEqual(page.errors, []);
 });
 
@@ -775,9 +779,8 @@ test("a failed initial load shows retry and a changed session shows only its own
   assert.deepEqual(panel.page.errors, []);
 });
 
-test("stale detail and check results from a previous subscription do not overwrite the active one", async (t) => {
+test("stale detail from a previous subscription does not overwrite the active one", async (t) => {
   const detailA = deferred<RoutineDetail>();
-  const checkA = deferred<RoutineCheck>();
   let detailCalls = 0;
   const { page, calls } = await openPanel({
     snapshot: snapshot({
@@ -798,7 +801,6 @@ test("stale detail and check results from a previous subscription do not overwri
           deliveries: [],
         };
       },
-      check: (_session, id) => (id === "sub-a" ? checkA.promise : { status: "missing", events: [] }),
     },
   });
   t.after(() => page.close(context));
@@ -814,10 +816,7 @@ test("stale detail and check results from a previous subscription do not overwri
   await new Promise((resolve) => setTimeout(resolve, 50));
   await see("routine-b");
   notSee("routine-a");
-  const check = page.screen.getByRole("button", { name: "Check connection" });
-  await page.user.click(check);
-  await see("Check result: missing.");
-  assert.deepEqual(calls.filter((call) => call.name === "check").length, 1);
+  assert.deepEqual(calls.filter((call) => call.name === "detail").length, 2);
   assert.deepEqual(page.errors, []);
 });
 

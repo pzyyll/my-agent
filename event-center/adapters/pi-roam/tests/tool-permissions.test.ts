@@ -1,6 +1,6 @@
-// Native switch behavior for the session management tools. These tests call the real
-// worker tools through a test harness against a local fake Event Center HTTP server that records every request, so a
-// denied call must leave zero external effects (no consumer provisioning, no subscription lookup, no hook or replay).
+// M5 boundary for legacy native switches: tools are no longer registered by the Event Center plugin, so a legacy
+// switches thing neither grants nor withholds anything and a call to an old tool name leaves zero external effects.
+// Stored switch choices stay readable and adjustable for upgrades (see switch-upgrade.test.ts).
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { agentTool, BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { builtInPlugin, ids, owner, TEST_MODEL_PROVIDER, testHarness, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
@@ -29,7 +29,7 @@ const listen = (s: Server) => new Promise<string>((resolve) => s.listen(0, "127.
 
 async function body(req: any) {
   const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk);
+  for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
 }
 
@@ -70,7 +70,10 @@ async function withSession(ecUrl: string, fn: (h: any, t: any) => Promise<void>)
   try {
     t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] }, context);
     const device = await t.host.root(async (root: any) => (await root.get(OneThing, { kind: ThisDevice.name })).thing.value, context);
-    h = await testHarness(t, { plugins: [ROOT, builtInPlugin("mentions")], location: { machine: device as never, folder: ids.folder(realpathSync(folder)) } }, context);
+    h = await testHarness(t, {
+      plugins: [ROOT, builtInPlugin("mentions")],
+      location: { machine: device as never, folder: ids.folder(realpathSync(folder)) },
+    }, context);
     await fn(h, t);
   } finally {
     await h?.close(context).catch(() => {});
@@ -88,99 +91,48 @@ async function runScript(h: any, code: string) {
   return JSON.parse(text.split("Output:\n")[1].trim());
 }
 
-const tool = (verb: string) => agentTool(EventCenterToolsKind.name, verb);
+const LEGACY_VERBS = [
+  "list_sources", "watch_github_repository", "watch_github_releases", "create_webhook", "list_subscriptions",
+  "manage_subscription", "unsubscribe", "pause", "resume", "history", "get_subscription", "preview_subscription",
+  "check_github_hook", "add_github_hook_events", "get_event", "list_deliveries", "replay_event",
+];
 
-async function holdSwitches(h: any, t: any, disabled: string[]) {
-  const store = await thingsStore(t.host, context);
-  const ownerPerson = await owner(t, context);
-  const thing = await store.make(
-    { kind: EventCenterToolsKind.name, name: "Event Center", workspace: h.workspace, input: { disabled }, by: { kind: "person", person: ownerPerson.person } },
-    context,
-  );
-  await h.held(thing as never, (held: any) => held.thing === thing, context);
-}
-
-test("enabled native switches let both writes reach their business checks without extra configuration", { timeout: 45000 }, async () => {
+test("legacy native switches neither register management tools nor let old tool calls reach Event Center or GitHub", { timeout: 45000 }, async () => {
   const ec = await startRecordingServer();
   try {
-    await withSession(ec.url, async (h) => {
-      const addTool = tool("add_github_hook_events");
-      const replayTool = tool("replay_event");
-      const allowed = await runScript(h, `
-        const out = {};
-        try { await tools.${addTool}({ source_id: "src-1", events: ["issues"] }); out.add = "unexpected"; }
-        catch (error) { out.add = String(error); }
-        try { await tools.${replayTool}({ event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "key-1" }); out.replay = "unexpected"; }
-        catch (error) { out.replay = String(error); }
-        return out;
-      `);
-      assert.ok(ec.state.requests.some((request) => request.path === "/api/v1/sources/src-1"));
-      assert.notEqual(allowed.replay, "unexpected");
-      assert.notEqual(allowed.add, "unexpected");
-      assert.ok(ec.state.requests.some((request) => request.path.startsWith("/api/v1/consumers")), "allowed call provisioned the session consumer");
-      assert.ok(ec.state.requests.some((request) => request.path === "/api/v1/subscriptions/sub-1"), "allowed replay reached the ownership lookup");
-    });
-  } finally {
-    ec.server.closeAllConnections();
-    ec.server.close();
-  }
-});
-
-test("native switches withhold new tools, reuse read switches and keep subscribe for manage_subscription", { timeout: 45000 }, async () => {
-  const ec = await startRecordingServer();
-  try {
-    await withSession(
-      ec.url,
-      async (h, t) => {
-        await holdSwitches(h, t, ["subscribe", "list_subscriptions", "history", "check_github_hook", "add_github_hook_events", "list_deliveries", "replay_event"]);
-        const calls: [string, Record<string, unknown>][] = [
-          ["manage_subscription", { action: "resume", subscription_id: "sub-1" }],
-          ["list_subscriptions", {}],
-          ["get_subscription", { subscription_id: "sub-1" }],
-          ["preview_subscription", { subscription_id: "sub-1" }],
-          ["history", {}],
-          ["get_event", { event_id: "evt-1" }],
-          ["check_github_hook", { source_id: "src-1" }],
-          ["add_github_hook_events", { source_id: "src-1", events: ["issues"] }],
-          ["list_deliveries", { subscription_id: "sub-1" }],
-          ["replay_event", { event_id: "evt-1", subscription_id: "sub-1", idempotency_key: "key-1" }],
-        ];
-        const lines = calls.map(([verb, args], index) =>
-          `try { await tools.${tool(verb)}(${JSON.stringify(args)}); out[${JSON.stringify(verb)}] = "unexpected"; } catch (error) { out[${JSON.stringify(verb)}] = String(error); }`,
+    for (const disabled of [[] as string[], ["subscribe", "history", "replay_event"]]) {
+      await withSession(ec.url, async (h, t) => {
+        const store = await thingsStore(t.host, context);
+        const boss = await owner(t, context);
+        // The legacy switches thing stays stored for upgrade compatibility, but the slimmed worker holds no tool
+        // switches part and registers nothing from it.
+        await store.make(
+          { kind: EventCenterToolsKind.name, name: "Event Center", workspace: h.workspace, input: { disabled }, by: { kind: "person", person: boss.person } },
+          context,
         );
-        const result = await runScript(h, `const out = {}; ${lines.join(" ")} return out;`);
-        for (const [verb] of calls) {
-          assert.notEqual(result[verb], "unexpected", `${verb} must be withheld when its switch is off`);
+        const names = LEGACY_VERBS.map((verb) => `event__center__tools__${verb}`);
+        const code = `
+          const out = {};
+          for (const name of ${JSON.stringify(names)}) {
+            let tool;
+            try { tool = tools[name]; } catch (error) { tool = undefined; }
+            if (typeof tool !== "function") { out[name] = "missing"; continue; }
+            try { await tool({}); out[name] = "called"; } catch (error) { out[name] = "refused"; }
+          }
+          return out;
+        `;
+        const result = await runScript(h, code);
+        for (const name of names) {
+          assert.notEqual(result[name], "called", `${name} must not be callable under legacy switches ${JSON.stringify(disabled)}`);
+          assert.notEqual(result[name], "refused", `${name} must not be registered by the plugin at all`);
+          assert.equal(result[name], "missing", `${name} is not offered`);
         }
-        assert.equal(ec.state.requests.length, 0, "withheld tools must not reach Event Center");
-        assert.equal(ec.state.consumers.length, 0);
-      },
-    );
-  } finally {
-    ec.server.closeAllConnections();
-    ec.server.close();
-  }
-});
-
-test("preview_subscription is withheld when either history or list_subscriptions is off", { timeout: 45000 }, async () => {
-  const ec = await startRecordingServer();
-  try {
-    for (const disabled of ["list_subscriptions", "history"]) {
-      await withSession(
-        ec.url,
-        async (h, t) => {
-          await holdSwitches(h, t, [disabled]);
-          const result = await runScript(h, `
-            const out = {};
-            try { await tools.${tool("preview_subscription")}({ subscription_id: "sub-1" }); out.preview = "unexpected"; }
-            catch (error) { out.preview = String(error); }
-            return out;
-          `);
-          assert.notEqual(result.preview, "unexpected", `preview_subscription must be withheld when ${disabled} is off`);
-        },
-      );
+        assert.equal(ec.state.requests.length, 0, "no old tool call reaches Event Center");
+        assert.equal(ec.state.consumers.length, 0, "no consumer is provisioned by old tool names");
+        const codemode = h.sections().get("codemode") ?? "";
+        assert.equal(codemode.includes("event__center__tools"), false, "no Event Center namespace is listed in code mode");
+      });
     }
-    assert.equal(ec.state.requests.length, 0, "a withheld preview must not reach Event Center");
   } finally {
     ec.server.closeAllConnections();
     ec.server.close();

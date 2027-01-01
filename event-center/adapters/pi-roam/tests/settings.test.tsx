@@ -24,14 +24,18 @@ async function openSettings(owner = true) {
   return { page, secrets, state: () => state };
 }
 
-test("owner saves only the URL and sees only token fields", async (t) => {
+test("owner saves only the URL and sees only the Event Center token field", async (t) => {
   const { page, state } = await openSettings(); t.after(() => page.close(context));
   const url = await page.screen.findByLabelText("Event Center URL");
   assert.equal(document.querySelector('input[type="password"]'), null);
   fireEvent.change(url, { target: { value: "https://events.example.org" } });
   await page.user.click(page.screen.getByText("Save settings"));
   await page.screen.findByLabelText("Event Center token");
-  await page.screen.findByLabelText("GitHub token (optional)");
+  // The slimmed plugin no longer offers a GitHub credential entry; the legacy Vault value stays untouched.
+  assert.equal(page.screen.queryByLabelText("GitHub token (optional)"), null);
+  assert.equal(page.screen.queryByText("GitHub token (optional)"), null);
+  assert.equal(document.body.textContent?.includes("GitHub token"), false);
+  assert.equal(page.screen.queryByText(/Set GitHub token|Replace GitHub token|Remove GitHub token/), null);
   assert.equal(document.querySelector('input[placeholder*="Session"]'), null);
   assert.equal(document.body.textContent?.includes("Owner approvals"), false);
   assert.equal(state().baseUrl, "https://events.example.org");
@@ -43,28 +47,25 @@ test("only the owner sees the form", async (t) => {
   await page.screen.findByText(/Only the owner/); assert.equal(document.querySelector("input"), null);
 });
 
-test("owner sets, replaces and removes the Event Center and GitHub tokens without echo", async (t) => {
+test("owner sets, replaces and removes the Event Center token without echo", async (t) => {
   const { page, secrets } = await openSettings(); t.after(() => page.close(context));
   fireEvent.change(await page.screen.findByLabelText("Event Center URL"), { target: { value: "https://events.example.org" } });
   await page.user.click(page.screen.getByText("Save settings"));
-  for (const [slot, label, actionLabel] of [["token", "Event Center token", "Event Center token"], ["github", "GitHub token (optional)", "GitHub token"]] as const) {
-    for (const verb of ["Set", "Replace"]) {
-      const input = await page.screen.findByLabelText(label) as HTMLInputElement;
-      assert.equal(input.type, "password"); assert.equal(input.value, "");
-      const value = `${slot}-${verb}-private`;
-      fireEvent.change(input, { target: { value } });
-      await page.user.click(page.screen.getByText(`${verb} ${actionLabel}`));
-      await page.screen.findByText(`Remove ${actionLabel}`);
-      assert.equal(secrets.get(slot), value);
-      assert.equal((page.screen.getByLabelText(label) as HTMLInputElement).value, "");
-      assert.ok(!document.body.innerHTML.includes(value));
-    }
-    if (slot === "token") assert.equal(!!page.screen.queryByLabelText("Event Center URL"), false);
+  for (const verb of ["Set", "Replace"]) {
+    const input = await page.screen.findByLabelText("Event Center token") as HTMLInputElement;
+    assert.equal(input.type, "password"); assert.equal(input.value, "");
+    const value = `token-${verb}-private`;
+    fireEvent.change(input, { target: { value } });
+    await page.user.click(page.screen.getByText(`${verb} Event Center token`));
+    await page.screen.findByText("Remove Event Center token");
+    assert.equal(secrets.get("token"), value);
+    assert.equal(secrets.has("github"), false);
+    assert.equal((page.screen.getByLabelText("Event Center token") as HTMLInputElement).value, "");
+    assert.ok(!document.body.innerHTML.includes(value));
+    assert.equal(!!page.screen.queryByLabelText("Event Center URL"), false);
   }
-  for (const [slot, label, actionLabel] of [["github", "GitHub token (optional)", "GitHub token"], ["token", "Event Center token", "Event Center token"]] as const) {
-    await page.user.click(page.screen.getByText(`Remove ${actionLabel}`));
-    await page.screen.findByText(`Set ${actionLabel}`); assert.equal(secrets.has(slot), false);
-  }
+  await page.user.click(page.screen.getByText("Remove Event Center token"));
+  await page.screen.findByText("Set Event Center token"); assert.equal(secrets.has("token"), false);
   assert.ok(page.screen.queryByLabelText("Event Center URL"));
   assert.deepEqual(page.errors, []);
 });
