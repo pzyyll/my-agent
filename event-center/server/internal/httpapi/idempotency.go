@@ -35,7 +35,7 @@ func idempotencyEligible(method, fullPath, rawPath string) bool {
 	if fullPath == "" {
 		return false
 	}
-	if strings.HasPrefix(rawPath, "/api/v1/deliveries") || strings.HasPrefix(rawPath, "/api/v1/auth/") {
+	if strings.HasPrefix(rawPath, "/api/v1/deliveries") || strings.HasPrefix(rawPath, "/api/v1/auth/") || strings.HasPrefix(rawPath, "/api/v1/receiver") {
 		return false
 	}
 	key := method + " " + fullPath
@@ -43,7 +43,8 @@ func idempotencyEligible(method, fullPath, rawPath string) bool {
 	case "POST /api/v1/sources",
 		"POST /api/v1/sources/:id/webhook/rotate-secret",
 		"POST /api/v1/keys",
-		"POST /api/v1/events/:id/replay":
+		"POST /api/v1/events/:id/replay",
+		"POST /api/v1/consumers/:id/connections":
 		return false
 	}
 	return true
@@ -51,6 +52,7 @@ func idempotencyEligible(method, fullPath, rawPath string) bool {
 
 var sensitiveResponseKeys = map[string]bool{
 	"webhook_secret": true, "secret": true, "key": true, "lease_token": true,
+	"connection_url": true, "token": true,
 	"totp_secret": true, "otpauth_uri": true, "recovery_codes": true,
 }
 

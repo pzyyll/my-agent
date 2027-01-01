@@ -766,6 +766,88 @@ paths:
           description: Consumer deleted
         "404":
           $ref: "#/components/responses/Problem"
+  /api/v1/consumers/{id}/connections:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: createConsumerConnection
+      tags: [consumers]
+      description: Issues a single-use consumer connection link valid for 10 minutes. Requires full management permissions; consumers:write alone is not sufficient because the link can obtain consume and delete access. The pairing code lives only in the connection_url fragment and is never returned by list operations. The response is marked Cache-Control no-store.
+      responses:
+        "201":
+          description: Connection created. The connection_url is a one-time secret and must not be cached, logged or placed in shared storage.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsumerConnectionCreated"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+    get:
+      operationId: listConsumerConnections
+      tags: [consumers]
+      description: Lists connection metadata for the consumer. Never returns pairing codes, connection links or receiver tokens.
+      responses:
+        "200":
+          description: Connections owned by the consumer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsumerConnectionList"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/consumers/{id}/connections/{connection_id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+      - $ref: "#/components/parameters/PathConnectionId"
+    delete:
+      operationId: revokeConsumerConnection
+      tags: [consumers]
+      description: Revokes a pending or active connection addressed by both consumer id and connection id. Does not delete subscriptions, deliveries or consumer data.
+      responses:
+        "204":
+          description: Connection revoked
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
   /api/v1/keys:
     get:
       operationId: listApiKeys
@@ -1200,6 +1282,437 @@ paths:
           $ref: "#/components/responses/Problem"
         "409":
           $ref: "#/components/responses/Problem"
+  /api/v1/receiver/pair:
+    post:
+      operationId: pairReceiver
+      tags: [receiver]
+      security: []
+      description: Exchanges a single-use pairing code for an independent receiver token. Expired, reused, revoked and disabled-consumer codes are rejected. This is the only operation that returns the long-term token. The response is marked Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReceiverPairRequest"
+      responses:
+        "200":
+          description: Pairing code accepted. The token is shown only here.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiverPairResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver:
+    get:
+      operationId: getReceiver
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Describes the consumer bound to the receiver token. Accepts only the independent receiver bearer token.
+      responses:
+        "200":
+          description: Bound consumer summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receiver"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/subscriptions:
+    get:
+      operationId: listReceiverSubscriptions
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Lists subscriptions owned by the bound consumer only.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Subscriptions owned by the bound consumer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionList"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/subscriptions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getReceiverSubscription
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Returns one subscription owned by the bound consumer. Other consumers' subscriptions and missing subscriptions both return 404.
+      responses:
+        "200":
+          description: Subscription detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: patchReceiverSubscription
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Pauses or resumes one subscription owned by the bound consumer. Only the enabled boolean is accepted; filter, scope or ownership changes are rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchReceiverSubscriptionRequest"
+      responses:
+        "200":
+          description: Subscription updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subscription"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteReceiverSubscription
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Deletes one subscription owned by the bound consumer and its deliveries only. Other consumers' subscriptions and missing subscriptions both return 404.
+      responses:
+        "204":
+          description: Subscription deleted
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/sources/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getReceiverSource
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Returns a safe source summary for a source linked to one of the bound consumer's subscriptions. Never includes metadata, webhook URLs, watcher configuration, credentials or errors.
+      responses:
+        "200":
+          description: Safe source summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiverSourceResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/deliveries:
+    get:
+      operationId: listReceiverDeliveries
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Lists safe delivery summaries for one subscription owned by the bound consumer. Other consumers' subscriptions and missing subscriptions both return 404. Never returns lease tokens or raw last_error.
+      parameters:
+        - name: subscription_id
+          in: query
+          required: true
+          description: Subscription whose deliveries are listed; must belong to the bound consumer.
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, leased, retry, acknowledged, dead_letter]
+        - name: event_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Safe delivery summaries owned by the bound consumer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiverDeliveryList"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/deliveries/{id}/ack:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: ackReceiver
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Acknowledges a leased delivery owned by the bound consumer. The lease token and ownership are verified; the response is a safe delivery summary without lease tokens or raw last_error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReceiverAckRequest"
+      responses:
+        "200":
+          description: Delivery acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiverDelivery"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/deliveries/{id}/nack:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    post:
+      operationId: nackReceiver
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Negative-acknowledges a leased delivery owned by the bound consumer, optionally with an error string. The lease token and ownership are verified; the response is a safe delivery summary without lease tokens or raw last_error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReceiverNackRequest"
+      responses:
+        "200":
+          description: Delivery scheduled for retry or dead-lettered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiverDelivery"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/events/{id}:
+    parameters:
+      - $ref: "#/components/parameters/PathId"
+    get:
+      operationId: getReceiverEvent
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Returns the UI event summary only when the event has a delivery to the bound consumer. Arbitrary source history returns 404.
+      responses:
+        "200":
+          description: Event summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReceiverEventSummary"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/stream:
+    get:
+      operationId: streamReceiver
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Server-sent events stream of delivery.available hints for the bound consumer. Reuses the existing SSE frames and heartbeat. Revocation closes an open stream before the next hint and at the latest within one heartbeat.
+      responses:
+        "200":
+          description: SSE availability stream
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            X-Accel-Buffering:
+              schema:
+                type: string
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+  /api/v1/receiver/claim:
+    post:
+      operationId: claimReceiver
+      tags: [receiver]
+      security:
+        - receiverAuth: []
+      description: Claims due deliveries for the bound consumer. The consumer comes from the receiver token; a consumer_id field is rejected. Lease tokens appear only on successfully claimed deliveries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReceiverClaimRequest"
+      responses:
+        "200":
+          description: Claimed deliveries (possibly empty after long poll)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClaimResponse"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
   /api/v1/audit-logs:
     get:
       operationId: listAuditLogs
@@ -1294,9 +1807,20 @@ components:
       type: apiKey
       in: cookie
       name: ec_admin_session
+    receiverAuth:
+      type: http
+      scheme: bearer
+      description: Independent per-connection receiver token returned only by POST /api/v1/receiver/pair. Management API keys, cookies and consumer_id parameters are not accepted on /api/v1/receiver routes.
   parameters:
     PathId:
       name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PathConnectionId:
+      name: connection_id
       in: path
       required: true
       schema:
@@ -2416,3 +2940,233 @@ components:
           type: string
         webauthn_rp_display_name:
           type: string
+    ConsumerConnectionStatus:
+      type: string
+      enum: [pending, active, expired, revoked]
+      description: Connection lifecycle state. pending awaits pairing; active is paired; expired passed its exchange deadline; revoked was cancelled.
+    ConsumerConnection:
+      type: object
+      required: [id, consumer_id, status, created_at, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        consumer_id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/ConsumerConnectionStatus"
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          description: Exchange deadline only; it does not limit the lifetime of an issued receiver token.
+        paired_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+    ConsumerConnectionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsumerConnection"
+    ConsumerConnectionCreated:
+      type: object
+      required: [id, consumer_id, connection_url, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        consumer_id:
+          type: string
+          format: uuid
+        connection_url:
+          type: string
+          format: uri
+          description: One-time pairing link formatted as <PublicBaseURL>/connect#<code>. The fragment is never sent in HTTP requests and is a secret.
+        expires_at:
+          type: string
+          format: date-time
+    ReceiverPairRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 512
+    ReceiverPairResponse:
+      type: object
+      required: [connection_id, consumer_id, token]
+      properties:
+        connection_id:
+          type: string
+          format: uuid
+        consumer_id:
+          type: string
+          format: uuid
+        token:
+          type: string
+          description: Long-term receiver bearer token. Returned only here; store it in a secret vault.
+    ReceiverStatus:
+      type: string
+      enum: [active, disabled]
+      description: Status of the consumer bound to the receiver token.
+    Receiver:
+      type: object
+      required: [connection_id, consumer_id, name, status]
+      properties:
+        connection_id:
+          type: string
+          format: uuid
+        consumer_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          $ref: "#/components/schemas/ReceiverStatus"
+    PatchReceiverSubscriptionRequest:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+          description: Pause (false) or resume (true) future matching deliveries. Does not change the filter, scope or ownership.
+    ReceiverSourceSummary:
+      type: object
+      description: Safe source summary. Deliberately omits metadata, webhook URLs, watcher configuration, credentials and errors.
+      required: [id, name, kind, provider, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [webhook, watcher]
+        provider:
+          type: string
+          enum: [github, generic]
+        external_id:
+          type: string
+        status:
+          type: string
+          enum: [active, paused, archived]
+    ReceiverSourceResponse:
+      type: object
+      required: [source]
+      properties:
+        source:
+          $ref: "#/components/schemas/ReceiverSourceSummary"
+    ReceiverDelivery:
+      type: object
+      description: Safe delivery summary without lease tokens or raw last_error.
+      required: [id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        subscription_id:
+          type: string
+          format: uuid
+        consumer_id:
+          type: string
+          format: uuid
+        event_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, leased, retry, acknowledged, dead_letter]
+        attempt_count:
+          type: integer
+        max_attempts:
+          type: integer
+        next_attempt_at:
+          type: string
+          format: date-time
+        lease_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        acked_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ReceiverDeliveryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReceiverDelivery"
+        next_cursor:
+          type: string
+    ReceiverEventSummary:
+      type: object
+      required: [id, type, occurred_at, received_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+        subject:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        received_at:
+          type: string
+          format: date-time
+    ReceiverClaimRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        wait_seconds:
+          type: integer
+          minimum: 0
+          maximum: 60
+    ReceiverAckRequest:
+      type: object
+      required: [lease_token]
+      additionalProperties: false
+      properties:
+        lease_token:
+          type: string
+          minLength: 1
+    ReceiverNackRequest:
+      type: object
+      required: [lease_token]
+      additionalProperties: false
+      properties:
+        lease_token:
+          type: string
+          minLength: 1
+        error:
+          type: string
+          maxLength: 1000

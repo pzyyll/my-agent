@@ -127,6 +127,10 @@ func (l *rateLimiters) keyMiddleware() gin.HandlerFunc {
 		var key string
 		switch {
 		case strings.HasPrefix(path, "/api/v1/") || isMCPPath(path):
+			if receiver, ok := auth.ReceiverFrom(c.Request.Context()); ok {
+				limiter, key = l.api, "receiver:"+receiver.ConnectionID.String()
+				break
+			}
 			principal, ok := auth.PrincipalFrom(c.Request.Context())
 			if !ok {
 				if isUnauthAuthRateLimited(path) && l.auth != nil {
@@ -172,7 +176,8 @@ func isUnauthAuthRateLimited(path string) bool {
 	case "/api/v1/auth/login",
 		"/api/v1/auth/setup",
 		"/api/v1/auth/passkey/login/begin",
-		"/api/v1/auth/passkey/login/finish":
+		"/api/v1/auth/passkey/login/finish",
+		receiverPairPath:
 		return true
 	}
 	return false

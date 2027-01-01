@@ -13,11 +13,10 @@ import (
 
 // newRequestValidationMiddleware enforces the OpenAPI contract at runtime with kin-openapi. It runs after
 // authentication and per-key rate limiting, so unauthenticated API requests still receive 401 before schema details
-// are disclosed. The raw body is preserved for webhook HMAC verification and for idempotency hashing.
+// are disclosed. The raw body is preserved for webhook HMAC verification and for idempotency hashing. Existing API
+// endpoints honor RequestValidationEnabled; the independent receiver surface is always validated because it issues
+// credentials and grants limited self-management, so an empty or unknown-field body must never skip required fields.
 func newRequestValidationMiddleware(cfg config.Config) gin.HandlerFunc {
-	if !cfg.RequestValidationEnabled {
-		return func(c *gin.Context) { c.Next() }
-	}
 	swagger, err := gen.GetSwagger()
 	if err != nil {
 		panic("event-center: embedded OpenAPI contract is unreadable: " + err.Error())
@@ -37,6 +36,10 @@ func newRequestValidationMiddleware(cfg config.Config) gin.HandlerFunc {
 			if status == http.StatusNotFound {
 				title = "Not Found"
 			}
+			// Receiver validation errors must never echo submitted codes or tokens.
+			if isReceiverPath(c.Request.URL.Path) && status == http.StatusBadRequest {
+				message = "invalid request"
+			}
 			writeProblem(c, status, "invalid_request", title, message)
 		},
 	})
@@ -44,6 +47,10 @@ func newRequestValidationMiddleware(cfg config.Config) gin.HandlerFunc {
 		// Global middleware also runs for NoRoute. Leave unknown paths to Gin's normal 404 handling.
 		// /mcp is an MCP JSON-RPC endpoint with its own schema validation, not a REST route.
 		if c.FullPath() == "" || isMCPPath(c.Request.URL.Path) {
+			c.Next()
+			return
+		}
+		if !cfg.RequestValidationEnabled && !isReceiverPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}

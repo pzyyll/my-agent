@@ -204,6 +204,29 @@ export class EventCenterClient {
   createConsumer(input: { name: string }): Promise<Consumer> {
     return this.finish<Consumer>(createConsumerOperation({ client: this.api, body: input }));
   }
+  async createConsumerConnection(consumerId: string): Promise<{ id: string; consumer_id: string; connection_url: string; expires_at: string }> {
+    if (typeof consumerId !== "string" || consumerId.length === 0) {
+      throw new TypeError("event-center: createConsumerConnection requires a consumerId");
+    }
+    return this.post(`/api/v1/consumers/${encodeURIComponent(consumerId)}/connections`);
+  }
+  async listConsumerConnections(consumerId: string): Promise<{
+    items: Array<{ id: string; consumer_id: string; status: string; created_at: string; expires_at: string; paired_at?: string; revoked_at?: string }>;
+  }> {
+    if (typeof consumerId !== "string" || consumerId.length === 0) {
+      throw new TypeError("event-center: listConsumerConnections requires a consumerId");
+    }
+    return this.get(`/api/v1/consumers/${encodeURIComponent(consumerId)}/connections`);
+  }
+  async revokeConsumerConnection(consumerId: string, connectionId: string): Promise<void> {
+    if (typeof consumerId !== "string" || consumerId.length === 0) {
+      throw new TypeError("event-center: revokeConsumerConnection requires a consumerId");
+    }
+    if (typeof connectionId !== "string" || connectionId.length === 0) {
+      throw new TypeError("event-center: revokeConsumerConnection requires a connectionId");
+    }
+    return this.delete(`/api/v1/consumers/${encodeURIComponent(consumerId)}/connections/${encodeURIComponent(connectionId)}`);
+  }
   createApiKey(input: CreateApiKeyRequest): Promise<ApiKeyCreated> {
     return this.finish<ApiKeyCreated>(
       createApiKeyOperation({ client: this.api, body: input }),

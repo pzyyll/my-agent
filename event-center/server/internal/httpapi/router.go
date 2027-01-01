@@ -50,11 +50,14 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	})
 	limiters := newRateLimiters(srv.cfg)
 	r.Use(limiters.globalMiddleware())
+	r.Use(noStoreSensitiveMiddleware())
 	r.Use(authMiddleware())
 	r.Use(limiters.keyMiddleware())
 	r.Use(managementMiddleware(srv))
 	r.Use(hookBodyMiddleware(srv.cfg.BodyLimitBytes, srv.metrics))
 	r.Use(mcpBodyLimitMiddleware(srv.cfg.BodyLimitBytes))
+	r.Use(receiverBodyLimitMiddleware(srv.cfg.BodyLimitBytes))
+	r.Use(connectionBodyGuardMiddleware())
 	r.Use(newRequestValidationMiddleware(srv.cfg))
 	registerRoutes(r, srv)
 	return r
@@ -125,6 +128,38 @@ func requestLogger(logger *zap.Logger) gin.HandlerFunc {
 	}
 }
 
+// receiverBodyLimitMiddleware bounds body reads on the independent receiver surface, including the public pair
+// endpoint, before schema validation or strict binding. It returns the same RFC 9457 problem shape as other limits.
+func receiverBodyLimitMiddleware(limit int64) gin.HandlerFunc {
+	if limit <= 0 {
+		limit = 1 << 20
+	}
+	return func(c *gin.Context) {
+		if !isReceiverPath(c.Request.URL.Path) || c.Request.Body == nil || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+			c.Next()
+			return
+		}
+		if c.Request.ContentLength > limit {
+			writeProblem(c, http.StatusRequestEntityTooLarge, "payload_too_large", "Payload Too Large", "request body exceeds limit")
+			c.Abort()
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
+		if err != nil {
+			writeProblem(c, http.StatusBadRequest, "bad_request", "Bad Request", "could not read request body")
+			c.Abort()
+			return
+		}
+		if int64(len(body)) > limit {
+			writeProblem(c, http.StatusRequestEntityTooLarge, "payload_too_large", "Payload Too Large", "request body exceeds limit")
+			c.Abort()
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Next()
+	}
+}
+
 // hookBodyMiddleware reads the raw webhook body (bounded by the configured limit) so signatures can be verified.
 func hookBodyMiddleware(limit int64, metrics *observability.Metrics) gin.HandlerFunc {
 	if limit <= 0 {
@@ -157,45 +192,48 @@ func hookBodyMiddleware(limit int64, metrics *observability.Metrics) gin.Handler
 }
 
 var scopeByRoute = map[string]string{
-	"GET /api/v1/sources":                            "sources:read",
-	"POST /api/v1/sources":                           "sources:write",
-	"GET /api/v1/sources/:id":                        "sources:read",
-	"PATCH /api/v1/sources/:id":                      "sources:write",
-	"DELETE /api/v1/sources/:id":                     "sources:write",
-	"GET /api/v1/sources/:id/webhook":                "sources:read",
-	"POST /api/v1/sources/:id/webhook/rotate-secret": "sources:write",
-	"POST /api/v1/sources/:id/webhook/verify":        "sources:write",
-	"GET /api/v1/sources/:id/watcher":                "sources:read",
-	"PATCH /api/v1/sources/:id/watcher":              "sources:write",
-	"POST /api/v1/sources/:id/watcher/check":         "sources:write",
-	"GET /api/v1/consumers":                          "consumers:read",
-	"POST /api/v1/consumers":                         "consumers:write",
-	"GET /api/v1/consumers/:id":                      "consumers:read",
-	"PATCH /api/v1/consumers/:id":                    "consumers:write",
-	"DELETE /api/v1/consumers/:id":                   "consumers:write",
-	"GET /api/v1/keys":                               "keys:manage",
-	"POST /api/v1/keys":                              "keys:manage",
-	"DELETE /api/v1/keys/:id":                        "keys:manage",
-	"DELETE /api/v1/keys/:id/permanent":              "keys:manage",
-	"GET /api/v1/audit-logs":                         "audit:read",
-	"GET /api/v1/overview":                           "events:read",
-	"GET /api/v1/settings":                           "settings:read",
-	"GET /api/v1/subscriptions":                      "subscriptions:read",
-	"POST /api/v1/subscriptions":                     "subscriptions:write",
-	"POST /api/v1/subscriptions/preview":             "subscriptions:read",
-	"GET /api/v1/subscriptions/:id":                  "subscriptions:read",
-	"PATCH /api/v1/subscriptions/:id":                "subscriptions:write",
-	"DELETE /api/v1/subscriptions/:id":               "subscriptions:write",
-	"GET /api/v1/events":                             "events:read",
-	"GET /api/v1/events/:id":                         "events:read",
-	"GET /api/v1/events/:id/raw":                     "events:read",
-	"POST /api/v1/events/:id/replay":                 "deliveries:replay",
-	"GET /api/v1/deliveries":                         "events:read",
-	"POST /api/v1/deliveries/claim":                  "deliveries:consume",
-	"GET /api/v1/deliveries/stream":                  "deliveries:consume",
-	"POST /api/v1/deliveries/:id/ack":                "deliveries:consume",
-	"POST /api/v1/deliveries/:id/nack":               "deliveries:consume",
-	"POST /api/v1/deliveries/:id/replay":             "deliveries:replay",
+	"GET /api/v1/sources":                                     "sources:read",
+	"POST /api/v1/sources":                                    "sources:write",
+	"GET /api/v1/sources/:id":                                 "sources:read",
+	"PATCH /api/v1/sources/:id":                               "sources:write",
+	"DELETE /api/v1/sources/:id":                              "sources:write",
+	"GET /api/v1/sources/:id/webhook":                         "sources:read",
+	"POST /api/v1/sources/:id/webhook/rotate-secret":          "sources:write",
+	"POST /api/v1/sources/:id/webhook/verify":                 "sources:write",
+	"GET /api/v1/sources/:id/watcher":                         "sources:read",
+	"PATCH /api/v1/sources/:id/watcher":                       "sources:write",
+	"POST /api/v1/sources/:id/watcher/check":                  "sources:write",
+	"GET /api/v1/consumers":                                   "consumers:read",
+	"POST /api/v1/consumers":                                  "consumers:write",
+	"GET /api/v1/consumers/:id":                               "consumers:read",
+	"PATCH /api/v1/consumers/:id":                             "consumers:write",
+	"DELETE /api/v1/consumers/:id":                            "consumers:write",
+	"POST /api/v1/consumers/:id/connections":                  "consumers:write",
+	"GET /api/v1/consumers/:id/connections":                   "consumers:read",
+	"DELETE /api/v1/consumers/:id/connections/:connection_id": "consumers:write",
+	"GET /api/v1/keys":                                        "keys:manage",
+	"POST /api/v1/keys":                                       "keys:manage",
+	"DELETE /api/v1/keys/:id":                                 "keys:manage",
+	"DELETE /api/v1/keys/:id/permanent":                       "keys:manage",
+	"GET /api/v1/audit-logs":                                  "audit:read",
+	"GET /api/v1/overview":                                    "events:read",
+	"GET /api/v1/settings":                                    "settings:read",
+	"GET /api/v1/subscriptions":                               "subscriptions:read",
+	"POST /api/v1/subscriptions":                              "subscriptions:write",
+	"POST /api/v1/subscriptions/preview":                      "subscriptions:read",
+	"GET /api/v1/subscriptions/:id":                           "subscriptions:read",
+	"PATCH /api/v1/subscriptions/:id":                         "subscriptions:write",
+	"DELETE /api/v1/subscriptions/:id":                        "subscriptions:write",
+	"GET /api/v1/events":                                      "events:read",
+	"GET /api/v1/events/:id":                                  "events:read",
+	"GET /api/v1/events/:id/raw":                              "events:read",
+	"POST /api/v1/events/:id/replay":                          "deliveries:replay",
+	"GET /api/v1/deliveries":                                  "events:read",
+	"POST /api/v1/deliveries/claim":                           "deliveries:consume",
+	"GET /api/v1/deliveries/stream":                           "deliveries:consume",
+	"POST /api/v1/deliveries/:id/ack":                         "deliveries:consume",
+	"POST /api/v1/deliveries/:id/nack":                        "deliveries:consume",
+	"POST /api/v1/deliveries/:id/replay":                      "deliveries:replay",
 }
 
 var publicAuthRoutes = map[string]bool{
@@ -254,6 +292,24 @@ func allowedOriginsFrom(srv *Server) map[string]bool {
 
 func isWriteMethod(method string) bool {
 	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
+const receiverPairPath = "/api/v1/receiver/pair"
+
+// isReceiverPath reports whether path belongs to the independent receiver surface.
+func isReceiverPath(path string) bool {
+	return path == "/api/v1/receiver" || strings.HasPrefix(path, "/api/v1/receiver/")
+}
+
+// noStoreSensitiveMiddleware marks receiver traffic and connection issuance as non-cacheable, including errors.
+func noStoreSensitiveMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		p := c.Request.URL.Path
+		if isReceiverPath(p) || (c.Request.Method == http.MethodPost && strings.HasPrefix(p, "/api/v1/consumers/") && strings.HasSuffix(p, "/connections")) {
+			c.Header("Cache-Control", "no-store")
+		}
+		c.Next()
+	}
 }
 
 func checkSameOrigin(c *gin.Context, srv *Server, requireHeader bool) bool {
@@ -319,6 +375,41 @@ func authMiddleware() gin.HandlerFunc {
 			return
 		}
 		if !strings.HasPrefix(path, "/api/v1/") {
+			c.Next()
+			return
+		}
+		if isReceiverPath(path) {
+			if path == receiverPairPath {
+				// The one-time pairing code is the credential; cookies and other headers are ignored.
+				c.Next()
+				return
+			}
+			var srv *Server
+			if v, ok := c.Get("server"); ok {
+				srv, _ = v.(*Server)
+			}
+			header := c.GetHeader("Authorization")
+			if !strings.HasPrefix(header, "Bearer ") {
+				c.Header("WWW-Authenticate", "Bearer")
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "receiver bearer token required")
+				c.Abort()
+				return
+			}
+			token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+			if srv == nil || srv.store == nil {
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "authentication is not configured")
+				c.Abort()
+				return
+			}
+			principal, err := auth.AuthenticateReceiver(c.Request.Context(), srv.store, token)
+			if err != nil {
+				c.Header("WWW-Authenticate", "Bearer")
+				writeProblem(c, http.StatusUnauthorized, "unauthorized", "Unauthorized", "invalid or revoked receiver token")
+				c.Abort()
+				return
+			}
+			c.Request = c.Request.WithContext(auth.WithReceiver(c.Request.Context(), principal))
+			c.Set("receiver", principal)
 			c.Next()
 			return
 		}
@@ -445,7 +536,11 @@ func authenticateFromGin(c *gin.Context) func(context.Context, string) (auth.Pri
 func registerRoutes(r *gin.Engine, srv *Server) {
 	strict := gen.NewStrictHandlerWithOptions(srv, nil, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
-			writeProblem(c, http.StatusBadRequest, "bad_request", "Bad Request", err.Error())
+			detail := err.Error()
+			if isReceiverPath(c.Request.URL.Path) {
+				detail = "invalid request"
+			}
+			writeProblem(c, http.StatusBadRequest, "bad_request", "Bad Request", detail)
 		},
 		HandlerErrorFunc: func(c *gin.Context, err error) {
 			srv.logger().Error("handler_failed", zap.String("request_id", c.GetString("request_id")), zap.String("error", err.Error()))

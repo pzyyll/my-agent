@@ -70,23 +70,51 @@ function combineSignals(parent: AbortSignal, child: AbortSignal): { signal: Abor
   };
 }
 
-export async function* openAvailabilityStream(params: {
-  baseUrl: string;
-  apiKey?: string;
-  consumerId: string;
+type EventStreamParams = {
+  url: string;
+  expectedOrigin: string;
+  headers: Record<string, string>;
   fetchImpl: typeof fetch;
   signal: AbortSignal;
   options?: StreamOptions;
-}): AsyncGenerator<AvailabilityEvent, void, void> {
-  const consumerId = params.consumerId.trim();
-  if (!consumerId) throw new MissingConsumerIdError("watchAvailability");
+  secrets?: readonly string[];
+};
+
+function redactStreamText(text: string, secrets: readonly string[] | undefined): string {
+  if (!secrets) return text;
+  let out = text;
+  for (const secret of secrets) {
+    if (secret) out = out.split(secret).join("[redacted]");
+  }
+  return out;
+}
+
+function redactStreamValue(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === "string") return redactStreamText(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => redactStreamValue(item, secrets));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[redactStreamText(key, secrets)] = redactStreamValue(item, secrets);
+    }
+    return out;
+  }
+  return value;
+}
+
+function streamOrigin(baseUrl: string): string {
+  try {
+    return new URL(baseUrl.replace(/\/+$/, "")).origin;
+  } catch {
+    return "";
+  }
+}
+
+async function* openEventStream(params: EventStreamParams): AsyncGenerator<AvailabilityEvent, void, void> {
   const maxFrameBytes = params.options?.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
   const heartbeatTimeoutMs = params.options?.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
   const timeoutAc = new AbortController();
   const { signal, dispose } = combineSignals(params.signal, timeoutAc.signal);
-
-  const headers: Record<string, string> = { Accept: "text/event-stream" };
-  if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const resetWatchdog = () => {
@@ -100,14 +128,21 @@ export async function* openAvailabilityStream(params: {
 
   try {
     resetWatchdog();
-    const url = `${params.baseUrl.replace(/\/+$/, "")}/api/v1/deliveries/stream?consumer_id=${encodeURIComponent(consumerId)}`;
-    const resp = await params.fetchImpl(url, {
+    const resp = await params.fetchImpl(params.url, {
       method: "GET",
-      headers,
-      redirect: "error",
+      headers: params.headers,
+      redirect: "manual",
       signal,
     });
-    if (resp.redirected || (resp.status >= 300 && resp.status < 400)) {
+    let crossOrigin = false;
+    if (resp.url) {
+      try {
+        crossOrigin = new URL(resp.url).origin !== params.expectedOrigin;
+      } catch {
+        crossOrigin = true;
+      }
+    }
+    if (resp.redirected || resp.type === "opaqueredirect" || (resp.status >= 300 && resp.status < 400) || crossOrigin) {
       throw new EventCenterError(resp.status, { status: resp.status, detail: "refusing redirect on authenticated SSE stream" });
     }
     if (!resp.ok) {
@@ -119,13 +154,14 @@ export async function* openAvailabilityStream(params: {
         if (text) {
           const parsed = JSON.parse(text);
           if (parsed && typeof parsed === "object") {
-            problem = parsed as Record<string, unknown>;
+            problem = (params.secrets ? redactStreamValue(parsed, params.secrets) : parsed) as Record<string, unknown>;
             if (typeof problem.detail === "string" && problem.detail) detail = problem.detail;
           }
         }
       } catch {
         // Leave default detail when body is not JSON.
       }
+      detail = redactStreamText(detail, params.secrets);
       if (resp.status === 404 || resp.status === 405) {
         throw new StreamUnsupportedError(resp.status, detail);
       }
@@ -226,4 +262,52 @@ export async function* openAvailabilityStream(params: {
     if (timer !== undefined) clearTimeout(timer);
     dispose();
   }
+}
+
+export async function* openAvailabilityStream(params: {
+  baseUrl: string;
+  apiKey?: string;
+  consumerId: string;
+  fetchImpl: typeof fetch;
+  signal: AbortSignal;
+  options?: StreamOptions;
+}): AsyncGenerator<AvailabilityEvent, void, void> {
+  const consumerId = params.consumerId.trim();
+  if (!consumerId) throw new MissingConsumerIdError("watchAvailability");
+  const baseUrl = params.baseUrl.replace(/\/+$/, "");
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  if (params.apiKey) headers.Authorization = `Bearer ${params.apiKey}`;
+  yield* openEventStream({
+    url: `${baseUrl}/api/v1/deliveries/stream?consumer_id=${encodeURIComponent(consumerId)}`,
+    expectedOrigin: streamOrigin(baseUrl),
+    headers,
+    fetchImpl: params.fetchImpl,
+    signal: params.signal,
+    ...(params.options ? { options: params.options } : {}),
+    ...(params.apiKey ? { secrets: [params.apiKey] } : {}),
+  });
+}
+
+export async function* openReceiverStream(params: {
+  baseUrl: string;
+  token: string;
+  fetchImpl: typeof fetch;
+  signal: AbortSignal;
+  options?: StreamOptions;
+}): AsyncGenerator<AvailabilityEvent, void, void> {
+  const baseUrl = params.baseUrl.replace(/\/+$/, "");
+  const url = new URL(`${baseUrl}/api/v1/receiver/stream`);
+  const headers: Record<string, string> = {
+    Accept: "text/event-stream",
+    Authorization: `Bearer ${params.token}`,
+  };
+  yield* openEventStream({
+    url: url.toString(),
+    expectedOrigin: url.origin,
+    headers,
+    fetchImpl: params.fetchImpl,
+    signal: params.signal,
+    ...(params.options ? { options: params.options } : {}),
+    secrets: [params.token],
+  });
 }

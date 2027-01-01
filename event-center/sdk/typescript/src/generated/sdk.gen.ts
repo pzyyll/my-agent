@@ -2,7 +2,7 @@
 
 import { client } from './client.gen.ts';
 import type { Client, ClientMeta, Options as Options2, RequestResult, ServerSentEventsResult, TDataShape } from './client/index.ts';
-import type { AckDeliveryData, AckDeliveryErrors, AckDeliveryResponses, BeginPasskeyLoginData, BeginPasskeyLoginErrors, BeginPasskeyLoginResponses, BeginPasskeyMfaData, BeginPasskeyMfaErrors, BeginPasskeyMfaResponses, BeginPasskeyRegistrationData, BeginPasskeyRegistrationErrors, BeginPasskeyRegistrationResponses, BeginTotpEnrollmentData, BeginTotpEnrollmentErrors, BeginTotpEnrollmentResponses, ChangeAdminPasswordData, ChangeAdminPasswordErrors, ChangeAdminPasswordResponses, CheckWatcherData, CheckWatcherErrors, CheckWatcherResponses, ClaimDeliveriesData, ClaimDeliveriesErrors, ClaimDeliveriesResponses, ConfirmTotpEnrollmentData, ConfirmTotpEnrollmentErrors, ConfirmTotpEnrollmentResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateConsumerData, CreateConsumerErrors, CreateConsumerResponses, CreateSourceData, CreateSourceErrors, CreateSourceResponses, CreateSubscriptionData, CreateSubscriptionErrors, CreateSubscriptionResponses, DeleteApiKeyData, DeleteApiKeyErrors, DeleteApiKeyResponses, DeleteConsumerData, DeleteConsumerErrors, DeleteConsumerResponses, DeletePasskeyData, DeletePasskeyErrors, DeletePasskeyResponses, DeleteSourceData, DeleteSourceErrors, DeleteSourceResponses, DeleteSubscriptionData, DeleteSubscriptionErrors, DeleteSubscriptionResponses, DisableTotpMfaData, DisableTotpMfaErrors, DisableTotpMfaResponses, FinishPasskeyLoginData, FinishPasskeyLoginErrors, FinishPasskeyLoginResponses, FinishPasskeyMfaData, FinishPasskeyMfaErrors, FinishPasskeyMfaResponses, FinishPasskeyRegistrationData, FinishPasskeyRegistrationErrors, FinishPasskeyRegistrationResponses, GetAuthMeData, GetAuthMeErrors, GetAuthMeResponses, GetConsumerData, GetConsumerErrors, GetConsumerResponses, GetEventData, GetEventErrors, GetEventRawData, GetEventRawErrors, GetEventRawResponses, GetEventResponses, GetHealthzData, GetHealthzResponses, GetOverviewData, GetOverviewResponses, GetReadyzData, GetReadyzErrors, GetReadyzResponses, GetSettingsData, GetSettingsResponses, GetSetupStatusData, GetSetupStatusResponses, GetSourceData, GetSourceErrors, GetSourceResponses, GetSourceWebhookData, GetSourceWebhookErrors, GetSourceWebhookResponses, GetSubscriptionData, GetSubscriptionErrors, GetSubscriptionResponses, GetWatcherData, GetWatcherErrors, GetWatcherResponses, ListAdminSessionsData, ListAdminSessionsErrors, ListAdminSessionsResponses, ListApiKeysData, ListApiKeysResponses, ListAuditLogsData, ListAuditLogsResponses, ListConsumersData, ListConsumersResponses, ListDeliveriesData, ListDeliveriesResponses, ListEventsData, ListEventsResponses, ListPasskeysData, ListPasskeysErrors, ListPasskeysResponses, ListSourcesData, ListSourcesErrors, ListSourcesResponses, ListSubscriptionsData, ListSubscriptionsResponses, LoginAdminData, LoginAdminErrors, LoginAdminResponses, LogoutAdminData, LogoutAdminErrors, LogoutAdminResponses, NackDeliveryData, NackDeliveryErrors, NackDeliveryResponses, PatchConsumerData, PatchConsumerErrors, PatchConsumerResponses, PatchSourceData, PatchSourceErrors, PatchSourceResponses, PatchSubscriptionData, PatchSubscriptionErrors, PatchSubscriptionResponses, PatchWatcherData, PatchWatcherErrors, PatchWatcherResponses, PreviewSubscriptionData, PreviewSubscriptionErrors, PreviewSubscriptionResponses, ReceiveWebhookData, ReceiveWebhookErrors, ReceiveWebhookResponses, RegenerateRecoveryCodesData, RegenerateRecoveryCodesErrors, RegenerateRecoveryCodesResponses, ReplayDeliveryData, ReplayDeliveryErrors, ReplayDeliveryResponses, ReplayEventData, ReplayEventErrors, ReplayEventResponses, RevokeAdminSessionData, RevokeAdminSessionErrors, RevokeAdminSessionResponses, RevokeApiKeyData, RevokeApiKeyErrors, RevokeApiKeyResponses, RevokeOtherAdminSessionsData, RevokeOtherAdminSessionsErrors, RevokeOtherAdminSessionsResponses, RotateWebhookSecretData, RotateWebhookSecretErrors, RotateWebhookSecretResponses, SetupAdminData, SetupAdminErrors, SetupAdminResponses, StreamDeliveriesData, StreamDeliveriesErrors, StreamDeliveriesResponse, StreamDeliveriesResponses, VerifyRecoveryCodeMfaData, VerifyRecoveryCodeMfaErrors, VerifyRecoveryCodeMfaResponses, VerifyTotpMfaData, VerifyTotpMfaErrors, VerifyTotpMfaResponses, VerifyWebhookData, VerifyWebhookErrors, VerifyWebhookResponses } from './types.gen.ts';
+import type { AckDeliveryData, AckDeliveryErrors, AckDeliveryResponses, AckReceiverData, AckReceiverErrors, AckReceiverResponses, BeginPasskeyLoginData, BeginPasskeyLoginErrors, BeginPasskeyLoginResponses, BeginPasskeyMfaData, BeginPasskeyMfaErrors, BeginPasskeyMfaResponses, BeginPasskeyRegistrationData, BeginPasskeyRegistrationErrors, BeginPasskeyRegistrationResponses, BeginTotpEnrollmentData, BeginTotpEnrollmentErrors, BeginTotpEnrollmentResponses, ChangeAdminPasswordData, ChangeAdminPasswordErrors, ChangeAdminPasswordResponses, CheckWatcherData, CheckWatcherErrors, CheckWatcherResponses, ClaimDeliveriesData, ClaimDeliveriesErrors, ClaimDeliveriesResponses, ClaimReceiverData, ClaimReceiverErrors, ClaimReceiverResponses, ConfirmTotpEnrollmentData, ConfirmTotpEnrollmentErrors, ConfirmTotpEnrollmentResponses, CreateApiKeyData, CreateApiKeyErrors, CreateApiKeyResponses, CreateConsumerConnectionData, CreateConsumerConnectionErrors, CreateConsumerConnectionResponses, CreateConsumerData, CreateConsumerErrors, CreateConsumerResponses, CreateSourceData, CreateSourceErrors, CreateSourceResponses, CreateSubscriptionData, CreateSubscriptionErrors, CreateSubscriptionResponses, DeleteApiKeyData, DeleteApiKeyErrors, DeleteApiKeyResponses, DeleteConsumerData, DeleteConsumerErrors, DeleteConsumerResponses, DeletePasskeyData, DeletePasskeyErrors, DeletePasskeyResponses, DeleteReceiverSubscriptionData, DeleteReceiverSubscriptionErrors, DeleteReceiverSubscriptionResponses, DeleteSourceData, DeleteSourceErrors, DeleteSourceResponses, DeleteSubscriptionData, DeleteSubscriptionErrors, DeleteSubscriptionResponses, DisableTotpMfaData, DisableTotpMfaErrors, DisableTotpMfaResponses, FinishPasskeyLoginData, FinishPasskeyLoginErrors, FinishPasskeyLoginResponses, FinishPasskeyMfaData, FinishPasskeyMfaErrors, FinishPasskeyMfaResponses, FinishPasskeyRegistrationData, FinishPasskeyRegistrationErrors, FinishPasskeyRegistrationResponses, GetAuthMeData, GetAuthMeErrors, GetAuthMeResponses, GetConsumerData, GetConsumerErrors, GetConsumerResponses, GetEventData, GetEventErrors, GetEventRawData, GetEventRawErrors, GetEventRawResponses, GetEventResponses, GetHealthzData, GetHealthzResponses, GetOverviewData, GetOverviewResponses, GetReadyzData, GetReadyzErrors, GetReadyzResponses, GetReceiverData, GetReceiverErrors, GetReceiverEventData, GetReceiverEventErrors, GetReceiverEventResponses, GetReceiverResponses, GetReceiverSourceData, GetReceiverSourceErrors, GetReceiverSourceResponses, GetReceiverSubscriptionData, GetReceiverSubscriptionErrors, GetReceiverSubscriptionResponses, GetSettingsData, GetSettingsResponses, GetSetupStatusData, GetSetupStatusResponses, GetSourceData, GetSourceErrors, GetSourceResponses, GetSourceWebhookData, GetSourceWebhookErrors, GetSourceWebhookResponses, GetSubscriptionData, GetSubscriptionErrors, GetSubscriptionResponses, GetWatcherData, GetWatcherErrors, GetWatcherResponses, ListAdminSessionsData, ListAdminSessionsErrors, ListAdminSessionsResponses, ListApiKeysData, ListApiKeysResponses, ListAuditLogsData, ListAuditLogsResponses, ListConsumerConnectionsData, ListConsumerConnectionsErrors, ListConsumerConnectionsResponses, ListConsumersData, ListConsumersResponses, ListDeliveriesData, ListDeliveriesResponses, ListEventsData, ListEventsResponses, ListPasskeysData, ListPasskeysErrors, ListPasskeysResponses, ListReceiverDeliveriesData, ListReceiverDeliveriesErrors, ListReceiverDeliveriesResponses, ListReceiverSubscriptionsData, ListReceiverSubscriptionsErrors, ListReceiverSubscriptionsResponses, ListSourcesData, ListSourcesErrors, ListSourcesResponses, ListSubscriptionsData, ListSubscriptionsResponses, LoginAdminData, LoginAdminErrors, LoginAdminResponses, LogoutAdminData, LogoutAdminErrors, LogoutAdminResponses, NackDeliveryData, NackDeliveryErrors, NackDeliveryResponses, NackReceiverData, NackReceiverErrors, NackReceiverResponses, PairReceiverData, PairReceiverErrors, PairReceiverResponses, PatchConsumerData, PatchConsumerErrors, PatchConsumerResponses, PatchReceiverSubscriptionData, PatchReceiverSubscriptionErrors, PatchReceiverSubscriptionResponses, PatchSourceData, PatchSourceErrors, PatchSourceResponses, PatchSubscriptionData, PatchSubscriptionErrors, PatchSubscriptionResponses, PatchWatcherData, PatchWatcherErrors, PatchWatcherResponses, PreviewSubscriptionData, PreviewSubscriptionErrors, PreviewSubscriptionResponses, ReceiveWebhookData, ReceiveWebhookErrors, ReceiveWebhookResponses, RegenerateRecoveryCodesData, RegenerateRecoveryCodesErrors, RegenerateRecoveryCodesResponses, ReplayDeliveryData, ReplayDeliveryErrors, ReplayDeliveryResponses, ReplayEventData, ReplayEventErrors, ReplayEventResponses, RevokeAdminSessionData, RevokeAdminSessionErrors, RevokeAdminSessionResponses, RevokeApiKeyData, RevokeApiKeyErrors, RevokeApiKeyResponses, RevokeConsumerConnectionData, RevokeConsumerConnectionErrors, RevokeConsumerConnectionResponses, RevokeOtherAdminSessionsData, RevokeOtherAdminSessionsErrors, RevokeOtherAdminSessionsResponses, RotateWebhookSecretData, RotateWebhookSecretErrors, RotateWebhookSecretResponses, SetupAdminData, SetupAdminErrors, SetupAdminResponses, StreamDeliveriesData, StreamDeliveriesErrors, StreamDeliveriesResponse, StreamDeliveriesResponses, StreamReceiverData, StreamReceiverErrors, StreamReceiverResponse, StreamReceiverResponses, VerifyRecoveryCodeMfaData, VerifyRecoveryCodeMfaErrors, VerifyRecoveryCodeMfaResponses, VerifyTotpMfaData, VerifyTotpMfaErrors, VerifyTotpMfaResponses, VerifyWebhookData, VerifyWebhookErrors, VerifyWebhookResponses } from './types.gen.ts';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -277,13 +277,21 @@ export const finishPasskeyLogin = <ThrowOnError extends boolean = false>(options
 });
 
 export const listSources = <ThrowOnError extends boolean = false>(options?: Options<ListSourcesData, ThrowOnError>): RequestResult<ListSourcesResponses, ListSourcesErrors, ThrowOnError> => (options?.client ?? client).get<ListSourcesResponses, ListSourcesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources',
     ...options
 });
 
 export const createSource = <ThrowOnError extends boolean = false>(options: Options<CreateSourceData, ThrowOnError>): RequestResult<CreateSourceResponses, CreateSourceErrors, ThrowOnError> => (options.client ?? client).post<CreateSourceResponses, CreateSourceErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources',
     ...options,
     headers: {
@@ -293,19 +301,31 @@ export const createSource = <ThrowOnError extends boolean = false>(options: Opti
 });
 
 export const deleteSource = <ThrowOnError extends boolean = false>(options: Options<DeleteSourceData, ThrowOnError>): RequestResult<DeleteSourceResponses, DeleteSourceErrors, ThrowOnError> => (options.client ?? client).delete<DeleteSourceResponses, DeleteSourceErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}',
     ...options
 });
 
 export const getSource = <ThrowOnError extends boolean = false>(options: Options<GetSourceData, ThrowOnError>): RequestResult<GetSourceResponses, GetSourceErrors, ThrowOnError> => (options.client ?? client).get<GetSourceResponses, GetSourceErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}',
     ...options
 });
 
 export const patchSource = <ThrowOnError extends boolean = false>(options: Options<PatchSourceData, ThrowOnError>): RequestResult<PatchSourceResponses, PatchSourceErrors, ThrowOnError> => (options.client ?? client).patch<PatchSourceResponses, PatchSourceErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}',
     ...options,
     headers: {
@@ -315,31 +335,51 @@ export const patchSource = <ThrowOnError extends boolean = false>(options: Optio
 });
 
 export const getSourceWebhook = <ThrowOnError extends boolean = false>(options: Options<GetSourceWebhookData, ThrowOnError>): RequestResult<GetSourceWebhookResponses, GetSourceWebhookErrors, ThrowOnError> => (options.client ?? client).get<GetSourceWebhookResponses, GetSourceWebhookErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}/webhook',
     ...options
 });
 
 export const rotateWebhookSecret = <ThrowOnError extends boolean = false>(options: Options<RotateWebhookSecretData, ThrowOnError>): RequestResult<RotateWebhookSecretResponses, RotateWebhookSecretErrors, ThrowOnError> => (options.client ?? client).post<RotateWebhookSecretResponses, RotateWebhookSecretErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}/webhook/rotate-secret',
     ...options
 });
 
 export const verifyWebhook = <ThrowOnError extends boolean = false>(options: Options<VerifyWebhookData, ThrowOnError>): RequestResult<VerifyWebhookResponses, VerifyWebhookErrors, ThrowOnError> => (options.client ?? client).post<VerifyWebhookResponses, VerifyWebhookErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}/webhook/verify',
     ...options
 });
 
 export const getWatcher = <ThrowOnError extends boolean = false>(options: Options<GetWatcherData, ThrowOnError>): RequestResult<GetWatcherResponses, GetWatcherErrors, ThrowOnError> => (options.client ?? client).get<GetWatcherResponses, GetWatcherErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}/watcher',
     ...options
 });
 
 export const patchWatcher = <ThrowOnError extends boolean = false>(options: Options<PatchWatcherData, ThrowOnError>): RequestResult<PatchWatcherResponses, PatchWatcherErrors, ThrowOnError> => (options.client ?? client).patch<PatchWatcherResponses, PatchWatcherErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}/watcher',
     ...options,
     headers: {
@@ -349,19 +389,31 @@ export const patchWatcher = <ThrowOnError extends boolean = false>(options: Opti
 });
 
 export const checkWatcher = <ThrowOnError extends boolean = false>(options: Options<CheckWatcherData, ThrowOnError>): RequestResult<CheckWatcherResponses, CheckWatcherErrors, ThrowOnError> => (options.client ?? client).post<CheckWatcherResponses, CheckWatcherErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/sources/{id}/watcher/check',
     ...options
 });
 
 export const listConsumers = <ThrowOnError extends boolean = false>(options?: Options<ListConsumersData, ThrowOnError>): RequestResult<ListConsumersResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListConsumersResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/consumers',
     ...options
 });
 
 export const createConsumer = <ThrowOnError extends boolean = false>(options: Options<CreateConsumerData, ThrowOnError>): RequestResult<CreateConsumerResponses, CreateConsumerErrors, ThrowOnError> => (options.client ?? client).post<CreateConsumerResponses, CreateConsumerErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/consumers',
     ...options,
     headers: {
@@ -374,19 +426,31 @@ export const createConsumer = <ThrowOnError extends boolean = false>(options: Op
  * Deletes a consumer and cascades deletion to its subscriptions and deliveries.
  */
 export const deleteConsumer = <ThrowOnError extends boolean = false>(options: Options<DeleteConsumerData, ThrowOnError>): RequestResult<DeleteConsumerResponses, DeleteConsumerErrors, ThrowOnError> => (options.client ?? client).delete<DeleteConsumerResponses, DeleteConsumerErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/consumers/{id}',
     ...options
 });
 
 export const getConsumer = <ThrowOnError extends boolean = false>(options: Options<GetConsumerData, ThrowOnError>): RequestResult<GetConsumerResponses, GetConsumerErrors, ThrowOnError> => (options.client ?? client).get<GetConsumerResponses, GetConsumerErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/consumers/{id}',
     ...options
 });
 
 export const patchConsumer = <ThrowOnError extends boolean = false>(options: Options<PatchConsumerData, ThrowOnError>): RequestResult<PatchConsumerResponses, PatchConsumerErrors, ThrowOnError> => (options.client ?? client).patch<PatchConsumerResponses, PatchConsumerErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/consumers/{id}',
     ...options,
     headers: {
@@ -395,14 +459,61 @@ export const patchConsumer = <ThrowOnError extends boolean = false>(options: Opt
     }
 });
 
+/**
+ * Lists connection metadata for the consumer. Never returns pairing codes, connection links or receiver tokens.
+ */
+export const listConsumerConnections = <ThrowOnError extends boolean = false>(options: Options<ListConsumerConnectionsData, ThrowOnError>): RequestResult<ListConsumerConnectionsResponses, ListConsumerConnectionsErrors, ThrowOnError> => (options.client ?? client).get<ListConsumerConnectionsResponses, ListConsumerConnectionsErrors, ThrowOnError>({
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/consumers/{id}/connections',
+    ...options
+});
+
+/**
+ * Issues a single-use consumer connection link valid for 10 minutes. Requires full management permissions; consumers:write alone is not sufficient because the link can obtain consume and delete access. The pairing code lives only in the connection_url fragment and is never returned by list operations. The response is marked Cache-Control no-store.
+ */
+export const createConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<CreateConsumerConnectionData, ThrowOnError>): RequestResult<CreateConsumerConnectionResponses, CreateConsumerConnectionErrors, ThrowOnError> => (options.client ?? client).post<CreateConsumerConnectionResponses, CreateConsumerConnectionErrors, ThrowOnError>({
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/consumers/{id}/connections',
+    ...options
+});
+
+/**
+ * Revokes a pending or active connection addressed by both consumer id and connection id. Does not delete subscriptions, deliveries or consumer data.
+ */
+export const revokeConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<RevokeConsumerConnectionData, ThrowOnError>): RequestResult<RevokeConsumerConnectionResponses, RevokeConsumerConnectionErrors, ThrowOnError> => (options.client ?? client).delete<RevokeConsumerConnectionResponses, RevokeConsumerConnectionErrors, ThrowOnError>({
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/consumers/{id}/connections/{connection_id}',
+    ...options
+});
+
 export const listApiKeys = <ThrowOnError extends boolean = false>(options?: Options<ListApiKeysData, ThrowOnError>): RequestResult<ListApiKeysResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListApiKeysResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/keys',
     ...options
 });
 
 export const createApiKey = <ThrowOnError extends boolean = false>(options: Options<CreateApiKeyData, ThrowOnError>): RequestResult<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError> => (options.client ?? client).post<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/keys',
     ...options,
     headers: {
@@ -415,7 +526,11 @@ export const createApiKey = <ThrowOnError extends boolean = false>(options: Opti
  * Revokes an API key. The row remains until it is permanently deleted.
  */
 export const revokeApiKey = <ThrowOnError extends boolean = false>(options: Options<RevokeApiKeyData, ThrowOnError>): RequestResult<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError> => (options.client ?? client).delete<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/keys/{id}',
     ...options
 });
@@ -424,19 +539,31 @@ export const revokeApiKey = <ThrowOnError extends boolean = false>(options: Opti
  * Permanently deletes an API key that has already been revoked. An active key is rejected.
  */
 export const deleteApiKey = <ThrowOnError extends boolean = false>(options: Options<DeleteApiKeyData, ThrowOnError>): RequestResult<DeleteApiKeyResponses, DeleteApiKeyErrors, ThrowOnError> => (options.client ?? client).delete<DeleteApiKeyResponses, DeleteApiKeyErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/keys/{id}/permanent',
     ...options
 });
 
 export const listSubscriptions = <ThrowOnError extends boolean = false>(options?: Options<ListSubscriptionsData, ThrowOnError>): RequestResult<ListSubscriptionsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListSubscriptionsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/subscriptions',
     ...options
 });
 
 export const createSubscription = <ThrowOnError extends boolean = false>(options: Options<CreateSubscriptionData, ThrowOnError>): RequestResult<CreateSubscriptionResponses, CreateSubscriptionErrors, ThrowOnError> => (options.client ?? client).post<CreateSubscriptionResponses, CreateSubscriptionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/subscriptions',
     ...options,
     headers: {
@@ -449,7 +576,11 @@ export const createSubscription = <ThrowOnError extends boolean = false>(options
  * Evaluate a candidate GitHub webhook filter against stored source events without writing subscriptions or deliveries. Samples at most the latest 50 source events in descending receive order, or only the specified event when event_id is provided. Requires a subscription management scope.
  */
 export const previewSubscription = <ThrowOnError extends boolean = false>(options: Options<PreviewSubscriptionData, ThrowOnError>): RequestResult<PreviewSubscriptionResponses, PreviewSubscriptionErrors, ThrowOnError> => (options.client ?? client).post<PreviewSubscriptionResponses, PreviewSubscriptionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/subscriptions/preview',
     ...options,
     headers: {
@@ -459,19 +590,31 @@ export const previewSubscription = <ThrowOnError extends boolean = false>(option
 });
 
 export const deleteSubscription = <ThrowOnError extends boolean = false>(options: Options<DeleteSubscriptionData, ThrowOnError>): RequestResult<DeleteSubscriptionResponses, DeleteSubscriptionErrors, ThrowOnError> => (options.client ?? client).delete<DeleteSubscriptionResponses, DeleteSubscriptionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/subscriptions/{id}',
     ...options
 });
 
 export const getSubscription = <ThrowOnError extends boolean = false>(options: Options<GetSubscriptionData, ThrowOnError>): RequestResult<GetSubscriptionResponses, GetSubscriptionErrors, ThrowOnError> => (options.client ?? client).get<GetSubscriptionResponses, GetSubscriptionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/subscriptions/{id}',
     ...options
 });
 
 export const patchSubscription = <ThrowOnError extends boolean = false>(options: Options<PatchSubscriptionData, ThrowOnError>): RequestResult<PatchSubscriptionResponses, PatchSubscriptionErrors, ThrowOnError> => (options.client ?? client).patch<PatchSubscriptionResponses, PatchSubscriptionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/subscriptions/{id}',
     ...options,
     headers: {
@@ -481,13 +624,21 @@ export const patchSubscription = <ThrowOnError extends boolean = false>(options:
 });
 
 export const listEvents = <ThrowOnError extends boolean = false>(options?: Options<ListEventsData, ThrowOnError>): RequestResult<ListEventsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListEventsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/events',
     ...options
 });
 
 export const getEvent = <ThrowOnError extends boolean = false>(options: Options<GetEventData, ThrowOnError>): RequestResult<GetEventResponses, GetEventErrors, ThrowOnError> => (options.client ?? client).get<GetEventResponses, GetEventErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/events/{id}',
     ...options
 });
@@ -496,7 +647,11 @@ export const getEvent = <ThrowOnError extends boolean = false>(options: Options<
  * Download the exact GitHub webhook body for an event within the 30-day receive-based retention window. Requires administrator access; reads are audited without content.
  */
 export const getEventRaw = <ThrowOnError extends boolean = false>(options: Options<GetEventRawData, ThrowOnError>): RequestResult<GetEventRawResponses, GetEventRawErrors, ThrowOnError> => (options.client ?? client).get<GetEventRawResponses, GetEventRawErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/events/{id}/raw',
     ...options
 });
@@ -505,7 +660,11 @@ export const getEventRaw = <ThrowOnError extends boolean = false>(options: Optio
  * Replay one stored GitHub webhook event to one active, matching subscription. Requires administrator access and an Idempotency-Key. Does not require the original raw webhook body.
  */
 export const replayEvent = <ThrowOnError extends boolean = false>(options: Options<ReplayEventData, ThrowOnError>): RequestResult<ReplayEventResponses, ReplayEventErrors, ThrowOnError> => (options.client ?? client).post<ReplayEventResponses, ReplayEventErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/events/{id}/replay',
     ...options,
     headers: {
@@ -515,7 +674,11 @@ export const replayEvent = <ThrowOnError extends boolean = false>(options: Optio
 });
 
 export const listDeliveries = <ThrowOnError extends boolean = false>(options?: Options<ListDeliveriesData, ThrowOnError>): RequestResult<ListDeliveriesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListDeliveriesResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/deliveries',
     ...options
 });
@@ -524,7 +687,11 @@ export const listDeliveries = <ThrowOnError extends boolean = false>(options?: O
  * Claims due deliveries for the selected consumer. Requires the deliveries:consume scope.
  */
 export const claimDeliveries = <ThrowOnError extends boolean = false>(options: Options<ClaimDeliveriesData, ThrowOnError>): RequestResult<ClaimDeliveriesResponses, ClaimDeliveriesErrors, ThrowOnError> => (options.client ?? client).post<ClaimDeliveriesResponses, ClaimDeliveriesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/deliveries/claim',
     ...options,
     headers: {
@@ -537,13 +704,21 @@ export const claimDeliveries = <ThrowOnError extends boolean = false>(options: O
  * Server-sent events stream emitting delivery.available hints for the selected consumer. Requires the deliveries:consume scope.
  */
 export const streamDeliveries = <ThrowOnError extends boolean = false>(options: Options<StreamDeliveriesData, ThrowOnError, StreamDeliveriesResponse>): Promise<ServerSentEventsResult<StreamDeliveriesResponses>> => (options.client ?? client).sse.get<StreamDeliveriesResponses, StreamDeliveriesErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/deliveries/stream',
     ...options
 });
 
 export const ackDelivery = <ThrowOnError extends boolean = false>(options: Options<AckDeliveryData, ThrowOnError>): RequestResult<AckDeliveryResponses, AckDeliveryErrors, ThrowOnError> => (options.client ?? client).post<AckDeliveryResponses, AckDeliveryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/deliveries/{id}/ack',
     ...options,
     headers: {
@@ -553,7 +728,11 @@ export const ackDelivery = <ThrowOnError extends boolean = false>(options: Optio
 });
 
 export const nackDelivery = <ThrowOnError extends boolean = false>(options: Options<NackDeliveryData, ThrowOnError>): RequestResult<NackDeliveryResponses, NackDeliveryErrors, ThrowOnError> => (options.client ?? client).post<NackDeliveryResponses, NackDeliveryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/deliveries/{id}/nack',
     ...options,
     headers: {
@@ -563,25 +742,225 @@ export const nackDelivery = <ThrowOnError extends boolean = false>(options: Opti
 });
 
 export const replayDelivery = <ThrowOnError extends boolean = false>(options: Options<ReplayDeliveryData, ThrowOnError>): RequestResult<ReplayDeliveryResponses, ReplayDeliveryErrors, ThrowOnError> => (options.client ?? client).post<ReplayDeliveryResponses, ReplayDeliveryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/deliveries/{id}/replay',
     ...options
 });
 
+/**
+ * Exchanges a single-use pairing code for an independent receiver token. Expired, reused, revoked and disabled-consumer codes are rejected. This is the only operation that returns the long-term token. The response is marked Cache-Control no-store.
+ */
+export const pairReceiver = <ThrowOnError extends boolean = false>(options: Options<PairReceiverData, ThrowOnError>): RequestResult<PairReceiverResponses, PairReceiverErrors, ThrowOnError> => (options.client ?? client).post<PairReceiverResponses, PairReceiverErrors, ThrowOnError>({
+    url: '/api/v1/receiver/pair',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Describes the consumer bound to the receiver token. Accepts only the independent receiver bearer token.
+ */
+export const getReceiver = <ThrowOnError extends boolean = false>(options?: Options<GetReceiverData, ThrowOnError>): RequestResult<GetReceiverResponses, GetReceiverErrors, ThrowOnError> => (options?.client ?? client).get<GetReceiverResponses, GetReceiverErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver',
+    ...options
+});
+
+/**
+ * Lists subscriptions owned by the bound consumer only.
+ */
+export const listReceiverSubscriptions = <ThrowOnError extends boolean = false>(options?: Options<ListReceiverSubscriptionsData, ThrowOnError>): RequestResult<ListReceiverSubscriptionsResponses, ListReceiverSubscriptionsErrors, ThrowOnError> => (options?.client ?? client).get<ListReceiverSubscriptionsResponses, ListReceiverSubscriptionsErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/subscriptions',
+    ...options
+});
+
+/**
+ * Deletes one subscription owned by the bound consumer and its deliveries only. Other consumers' subscriptions and missing subscriptions both return 404.
+ */
+export const deleteReceiverSubscription = <ThrowOnError extends boolean = false>(options: Options<DeleteReceiverSubscriptionData, ThrowOnError>): RequestResult<DeleteReceiverSubscriptionResponses, DeleteReceiverSubscriptionErrors, ThrowOnError> => (options.client ?? client).delete<DeleteReceiverSubscriptionResponses, DeleteReceiverSubscriptionErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/subscriptions/{id}',
+    ...options
+});
+
+/**
+ * Returns one subscription owned by the bound consumer. Other consumers' subscriptions and missing subscriptions both return 404.
+ */
+export const getReceiverSubscription = <ThrowOnError extends boolean = false>(options: Options<GetReceiverSubscriptionData, ThrowOnError>): RequestResult<GetReceiverSubscriptionResponses, GetReceiverSubscriptionErrors, ThrowOnError> => (options.client ?? client).get<GetReceiverSubscriptionResponses, GetReceiverSubscriptionErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/subscriptions/{id}',
+    ...options
+});
+
+/**
+ * Pauses or resumes one subscription owned by the bound consumer. Only the enabled boolean is accepted; filter, scope or ownership changes are rejected.
+ */
+export const patchReceiverSubscription = <ThrowOnError extends boolean = false>(options: Options<PatchReceiverSubscriptionData, ThrowOnError>): RequestResult<PatchReceiverSubscriptionResponses, PatchReceiverSubscriptionErrors, ThrowOnError> => (options.client ?? client).patch<PatchReceiverSubscriptionResponses, PatchReceiverSubscriptionErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/subscriptions/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Returns a safe source summary for a source linked to one of the bound consumer's subscriptions. Never includes metadata, webhook URLs, watcher configuration, credentials or errors.
+ */
+export const getReceiverSource = <ThrowOnError extends boolean = false>(options: Options<GetReceiverSourceData, ThrowOnError>): RequestResult<GetReceiverSourceResponses, GetReceiverSourceErrors, ThrowOnError> => (options.client ?? client).get<GetReceiverSourceResponses, GetReceiverSourceErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/sources/{id}',
+    ...options
+});
+
+/**
+ * Lists safe delivery summaries for one subscription owned by the bound consumer. Other consumers' subscriptions and missing subscriptions both return 404. Never returns lease tokens or raw last_error.
+ */
+export const listReceiverDeliveries = <ThrowOnError extends boolean = false>(options: Options<ListReceiverDeliveriesData, ThrowOnError>): RequestResult<ListReceiverDeliveriesResponses, ListReceiverDeliveriesErrors, ThrowOnError> => (options.client ?? client).get<ListReceiverDeliveriesResponses, ListReceiverDeliveriesErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/deliveries',
+    ...options
+});
+
+/**
+ * Acknowledges a leased delivery owned by the bound consumer. The lease token and ownership are verified; the response is a safe delivery summary without lease tokens or raw last_error.
+ */
+export const ackReceiver = <ThrowOnError extends boolean = false>(options: Options<AckReceiverData, ThrowOnError>): RequestResult<AckReceiverResponses, AckReceiverErrors, ThrowOnError> => (options.client ?? client).post<AckReceiverResponses, AckReceiverErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/deliveries/{id}/ack',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Negative-acknowledges a leased delivery owned by the bound consumer, optionally with an error string. The lease token and ownership are verified; the response is a safe delivery summary without lease tokens or raw last_error.
+ */
+export const nackReceiver = <ThrowOnError extends boolean = false>(options: Options<NackReceiverData, ThrowOnError>): RequestResult<NackReceiverResponses, NackReceiverErrors, ThrowOnError> => (options.client ?? client).post<NackReceiverResponses, NackReceiverErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/deliveries/{id}/nack',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Returns the UI event summary only when the event has a delivery to the bound consumer. Arbitrary source history returns 404.
+ */
+export const getReceiverEvent = <ThrowOnError extends boolean = false>(options: Options<GetReceiverEventData, ThrowOnError>): RequestResult<GetReceiverEventResponses, GetReceiverEventErrors, ThrowOnError> => (options.client ?? client).get<GetReceiverEventResponses, GetReceiverEventErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/events/{id}',
+    ...options
+});
+
+/**
+ * Server-sent events stream of delivery.available hints for the bound consumer. Reuses the existing SSE frames and heartbeat. Revocation closes an open stream before the next hint and at the latest within one heartbeat.
+ */
+export const streamReceiver = <ThrowOnError extends boolean = false>(options?: Options<StreamReceiverData, ThrowOnError, StreamReceiverResponse>): Promise<ServerSentEventsResult<StreamReceiverResponses>> => (options?.client ?? client).sse.get<StreamReceiverResponses, StreamReceiverErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/stream',
+    ...options
+});
+
+/**
+ * Claims due deliveries for the bound consumer. The consumer comes from the receiver token; a consumer_id field is rejected. Lease tokens appear only on successfully claimed deliveries.
+ */
+export const claimReceiver = <ThrowOnError extends boolean = false>(options: Options<ClaimReceiverData, ThrowOnError>): RequestResult<ClaimReceiverResponses, ClaimReceiverErrors, ThrowOnError> => (options.client ?? client).post<ClaimReceiverResponses, ClaimReceiverErrors, ThrowOnError>({
+    security: [{
+            key: 'receiverAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/api/v1/receiver/claim',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
 export const listAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<ListAuditLogsData, ThrowOnError>): RequestResult<ListAuditLogsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListAuditLogsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/audit-logs',
     ...options
 });
 
 export const getOverview = <ThrowOnError extends boolean = false>(options?: Options<GetOverviewData, ThrowOnError>): RequestResult<GetOverviewResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetOverviewResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/overview',
     ...options
 });
 
 export const getSettings = <ThrowOnError extends boolean = false>(options?: Options<GetSettingsData, ThrowOnError>): RequestResult<GetSettingsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetSettingsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'bearerAuth',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/api/v1/settings',
     ...options
 });

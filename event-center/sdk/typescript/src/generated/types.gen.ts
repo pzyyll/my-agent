@@ -568,7 +568,134 @@ export type SystemSettings = {
     webauthn_rp_display_name: string;
 };
 
+/**
+ * Connection lifecycle state. pending awaits pairing; active is paired; expired passed its exchange deadline; revoked was cancelled.
+ */
+export type ConsumerConnectionStatus = 'pending' | 'active' | 'expired' | 'revoked';
+
+export type ConsumerConnection = {
+    id: string;
+    consumer_id: string;
+    status: ConsumerConnectionStatus;
+    created_at: string;
+    /**
+     * Exchange deadline only; it does not limit the lifetime of an issued receiver token.
+     */
+    expires_at: string;
+    paired_at?: string | null;
+    revoked_at?: string | null;
+};
+
+export type ConsumerConnectionList = {
+    items: Array<ConsumerConnection>;
+};
+
+export type ConsumerConnectionCreated = {
+    id: string;
+    consumer_id: string;
+    /**
+     * One-time pairing link formatted as <PublicBaseURL>/connect#<code>. The fragment is never sent in HTTP requests and is a secret.
+     */
+    connection_url: string;
+    expires_at: string;
+};
+
+export type ReceiverPairRequest = {
+    code: string;
+};
+
+export type ReceiverPairResponse = {
+    connection_id: string;
+    consumer_id: string;
+    /**
+     * Long-term receiver bearer token. Returned only here; store it in a secret vault.
+     */
+    token: string;
+};
+
+/**
+ * Status of the consumer bound to the receiver token.
+ */
+export type ReceiverStatus = 'active' | 'disabled';
+
+export type Receiver = {
+    connection_id: string;
+    consumer_id: string;
+    name: string;
+    status: ReceiverStatus;
+};
+
+export type PatchReceiverSubscriptionRequest = {
+    /**
+     * Pause (false) or resume (true) future matching deliveries. Does not change the filter, scope or ownership.
+     */
+    enabled: boolean;
+};
+
+/**
+ * Safe source summary. Deliberately omits metadata, webhook URLs, watcher configuration, credentials and errors.
+ */
+export type ReceiverSourceSummary = {
+    id: string;
+    name: string;
+    kind: 'webhook' | 'watcher';
+    provider: 'github' | 'generic';
+    external_id?: string;
+    status: 'active' | 'paused' | 'archived';
+};
+
+export type ReceiverSourceResponse = {
+    source: ReceiverSourceSummary;
+};
+
+/**
+ * Safe delivery summary without lease tokens or raw last_error.
+ */
+export type ReceiverDelivery = {
+    id: string;
+    subscription_id: string;
+    consumer_id: string;
+    event_id: string;
+    status: 'pending' | 'leased' | 'retry' | 'acknowledged' | 'dead_letter';
+    attempt_count: number;
+    max_attempts: number;
+    next_attempt_at: string;
+    lease_expires_at?: string | null;
+    acked_at?: string | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export type ReceiverDeliveryList = {
+    items: Array<ReceiverDelivery>;
+    next_cursor?: string;
+};
+
+export type ReceiverEventSummary = {
+    id: string;
+    type: string;
+    subject?: string;
+    occurred_at: string;
+    received_at: string;
+};
+
+export type ReceiverClaimRequest = {
+    limit?: number;
+    wait_seconds?: number;
+};
+
+export type ReceiverAckRequest = {
+    lease_token: string;
+};
+
+export type ReceiverNackRequest = {
+    lease_token: string;
+    error?: string;
+};
+
 export type PathId = string;
+
+export type PathConnectionId = string;
 
 export type IdempotencyKey = string;
 
@@ -1684,6 +1811,160 @@ export type PatchConsumerResponses = {
 
 export type PatchConsumerResponse = PatchConsumerResponses[keyof PatchConsumerResponses];
 
+export type ListConsumerConnectionsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/consumers/{id}/connections';
+};
+
+export type ListConsumerConnectionsErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type ListConsumerConnectionsError = ListConsumerConnectionsErrors[keyof ListConsumerConnectionsErrors];
+
+export type ListConsumerConnectionsResponses = {
+    /**
+     * Connections owned by the consumer
+     */
+    200: ConsumerConnectionList;
+};
+
+export type ListConsumerConnectionsResponse = ListConsumerConnectionsResponses[keyof ListConsumerConnectionsResponses];
+
+export type CreateConsumerConnectionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/consumers/{id}/connections';
+};
+
+export type CreateConsumerConnectionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type CreateConsumerConnectionError = CreateConsumerConnectionErrors[keyof CreateConsumerConnectionErrors];
+
+export type CreateConsumerConnectionResponses = {
+    /**
+     * Connection created. The connection_url is a one-time secret and must not be cached, logged or placed in shared storage.
+     */
+    201: ConsumerConnectionCreated;
+};
+
+export type CreateConsumerConnectionResponse = CreateConsumerConnectionResponses[keyof CreateConsumerConnectionResponses];
+
+export type RevokeConsumerConnectionData = {
+    body?: never;
+    path: {
+        id: string;
+        connection_id: string;
+    };
+    query?: never;
+    url: '/api/v1/consumers/{id}/connections/{connection_id}';
+};
+
+export type RevokeConsumerConnectionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type RevokeConsumerConnectionError = RevokeConsumerConnectionErrors[keyof RevokeConsumerConnectionErrors];
+
+export type RevokeConsumerConnectionResponses = {
+    /**
+     * Connection revoked
+     */
+    204: void;
+};
+
+export type RevokeConsumerConnectionResponse = RevokeConsumerConnectionResponses[keyof RevokeConsumerConnectionResponses];
+
 export type ListApiKeysData = {
     body?: never;
     path?: never;
@@ -2291,6 +2572,669 @@ export type ReplayDeliveryResponses = {
 };
 
 export type ReplayDeliveryResponse = ReplayDeliveryResponses[keyof ReplayDeliveryResponses];
+
+export type PairReceiverData = {
+    body: ReceiverPairRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/receiver/pair';
+};
+
+export type PairReceiverErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type PairReceiverError = PairReceiverErrors[keyof PairReceiverErrors];
+
+export type PairReceiverResponses = {
+    /**
+     * Pairing code accepted. The token is shown only here.
+     */
+    200: ReceiverPairResponse;
+};
+
+export type PairReceiverResponse = PairReceiverResponses[keyof PairReceiverResponses];
+
+export type GetReceiverData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/receiver';
+};
+
+export type GetReceiverErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type GetReceiverError = GetReceiverErrors[keyof GetReceiverErrors];
+
+export type GetReceiverResponses = {
+    /**
+     * Bound consumer summary
+     */
+    200: Receiver;
+};
+
+export type GetReceiverResponse = GetReceiverResponses[keyof GetReceiverResponses];
+
+export type ListReceiverSubscriptionsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        cursor?: string;
+    };
+    url: '/api/v1/receiver/subscriptions';
+};
+
+export type ListReceiverSubscriptionsErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type ListReceiverSubscriptionsError = ListReceiverSubscriptionsErrors[keyof ListReceiverSubscriptionsErrors];
+
+export type ListReceiverSubscriptionsResponses = {
+    /**
+     * Subscriptions owned by the bound consumer
+     */
+    200: SubscriptionList;
+};
+
+export type ListReceiverSubscriptionsResponse = ListReceiverSubscriptionsResponses[keyof ListReceiverSubscriptionsResponses];
+
+export type DeleteReceiverSubscriptionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/receiver/subscriptions/{id}';
+};
+
+export type DeleteReceiverSubscriptionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type DeleteReceiverSubscriptionError = DeleteReceiverSubscriptionErrors[keyof DeleteReceiverSubscriptionErrors];
+
+export type DeleteReceiverSubscriptionResponses = {
+    /**
+     * Subscription deleted
+     */
+    204: void;
+};
+
+export type DeleteReceiverSubscriptionResponse = DeleteReceiverSubscriptionResponses[keyof DeleteReceiverSubscriptionResponses];
+
+export type GetReceiverSubscriptionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/receiver/subscriptions/{id}';
+};
+
+export type GetReceiverSubscriptionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type GetReceiverSubscriptionError = GetReceiverSubscriptionErrors[keyof GetReceiverSubscriptionErrors];
+
+export type GetReceiverSubscriptionResponses = {
+    /**
+     * Subscription detail
+     */
+    200: Subscription;
+};
+
+export type GetReceiverSubscriptionResponse = GetReceiverSubscriptionResponses[keyof GetReceiverSubscriptionResponses];
+
+export type PatchReceiverSubscriptionData = {
+    body: PatchReceiverSubscriptionRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/receiver/subscriptions/{id}';
+};
+
+export type PatchReceiverSubscriptionErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type PatchReceiverSubscriptionError = PatchReceiverSubscriptionErrors[keyof PatchReceiverSubscriptionErrors];
+
+export type PatchReceiverSubscriptionResponses = {
+    /**
+     * Subscription updated
+     */
+    200: Subscription;
+};
+
+export type PatchReceiverSubscriptionResponse = PatchReceiverSubscriptionResponses[keyof PatchReceiverSubscriptionResponses];
+
+export type GetReceiverSourceData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/receiver/sources/{id}';
+};
+
+export type GetReceiverSourceErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type GetReceiverSourceError = GetReceiverSourceErrors[keyof GetReceiverSourceErrors];
+
+export type GetReceiverSourceResponses = {
+    /**
+     * Safe source summary
+     */
+    200: ReceiverSourceResponse;
+};
+
+export type GetReceiverSourceResponse = GetReceiverSourceResponses[keyof GetReceiverSourceResponses];
+
+export type ListReceiverDeliveriesData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Subscription whose deliveries are listed; must belong to the bound consumer.
+         */
+        subscription_id: string;
+        limit?: number;
+        cursor?: string;
+        status?: 'pending' | 'leased' | 'retry' | 'acknowledged' | 'dead_letter';
+        event_id?: string;
+    };
+    url: '/api/v1/receiver/deliveries';
+};
+
+export type ListReceiverDeliveriesErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type ListReceiverDeliveriesError = ListReceiverDeliveriesErrors[keyof ListReceiverDeliveriesErrors];
+
+export type ListReceiverDeliveriesResponses = {
+    /**
+     * Safe delivery summaries owned by the bound consumer
+     */
+    200: ReceiverDeliveryList;
+};
+
+export type ListReceiverDeliveriesResponse = ListReceiverDeliveriesResponses[keyof ListReceiverDeliveriesResponses];
+
+export type AckReceiverData = {
+    body: ReceiverAckRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/receiver/deliveries/{id}/ack';
+};
+
+export type AckReceiverErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type AckReceiverError = AckReceiverErrors[keyof AckReceiverErrors];
+
+export type AckReceiverResponses = {
+    /**
+     * Delivery acknowledged
+     */
+    200: ReceiverDelivery;
+};
+
+export type AckReceiverResponse = AckReceiverResponses[keyof AckReceiverResponses];
+
+export type NackReceiverData = {
+    body: ReceiverNackRequest;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/receiver/deliveries/{id}/nack';
+};
+
+export type NackReceiverErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type NackReceiverError = NackReceiverErrors[keyof NackReceiverErrors];
+
+export type NackReceiverResponses = {
+    /**
+     * Delivery scheduled for retry or dead-lettered
+     */
+    200: ReceiverDelivery;
+};
+
+export type NackReceiverResponse = NackReceiverResponses[keyof NackReceiverResponses];
+
+export type GetReceiverEventData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/receiver/events/{id}';
+};
+
+export type GetReceiverEventErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type GetReceiverEventError = GetReceiverEventErrors[keyof GetReceiverEventErrors];
+
+export type GetReceiverEventResponses = {
+    /**
+     * Event summary
+     */
+    200: ReceiverEventSummary;
+};
+
+export type GetReceiverEventResponse = GetReceiverEventResponses[keyof GetReceiverEventResponses];
+
+export type StreamReceiverData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/receiver/stream';
+};
+
+export type StreamReceiverErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type StreamReceiverError = StreamReceiverErrors[keyof StreamReceiverErrors];
+
+export type StreamReceiverResponses = {
+    /**
+     * SSE availability stream
+     */
+    200: string;
+};
+
+export type StreamReceiverResponse = StreamReceiverResponses[keyof StreamReceiverResponses];
+
+export type ClaimReceiverData = {
+    body: ReceiverClaimRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/receiver/claim';
+};
+
+export type ClaimReceiverErrors = {
+    /**
+     * RFC 9457 Problem Details
+     */
+    400: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    401: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    403: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    429: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    503: Problem;
+};
+
+export type ClaimReceiverError = ClaimReceiverErrors[keyof ClaimReceiverErrors];
+
+export type ClaimReceiverResponses = {
+    /**
+     * Claimed deliveries (possibly empty after long poll)
+     */
+    200: ClaimResponse;
+};
+
+export type ClaimReceiverResponse = ClaimReceiverResponses[keyof ClaimReceiverResponses];
 
 export type ListAuditLogsData = {
     body?: never;

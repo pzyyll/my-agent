@@ -156,19 +156,7 @@ func (s *Server) ClaimDeliveries(ctx context.Context, req gen.ClaimDeliveriesReq
 			}
 		}
 		if len(claimed) > 0 || !time.Now().Before(deadline) {
-			items := make([]gen.ClaimedDelivery, 0, len(claimed))
-			for _, c := range claimed {
-				var exp time.Time
-				if c.Delivery.LeaseExpiresAt != nil {
-					exp = *c.Delivery.LeaseExpiresAt
-				}
-				token := ""
-				if c.Delivery.LeaseToken != nil {
-					token = *c.Delivery.LeaseToken
-				}
-				items = append(items, gen.ClaimedDelivery{DeliveryId: uid(c.Delivery.ID), LeaseToken: token, LeaseExpiresAt: exp, Event: eventAPI(c.Event)})
-			}
-			return gen.ClaimDeliveries200JSONResponse(gen.ClaimResponse{Items: items}), nil
+			return gen.ClaimDeliveries200JSONResponse(gen.ClaimResponse{Items: claimedItemsAPI(claimed)}), nil
 		}
 		// Sleep briefly without holding any database transaction or connection.
 		timer := time.NewTimer(150 * time.Millisecond)

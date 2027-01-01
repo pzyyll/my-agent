@@ -108,6 +108,64 @@ func (r sseStreamResponse) VisitStreamDeliveriesResponse(w http.ResponseWriter) 
 	}
 }
 
+// receiverSSEStreamResponse streams delivery.available hints to a paired receiver connection. It re-checks the
+// connection before every hint and before every heartbeat, so a revoked or disabled binding closes the stream at the
+// next hint or at the latest within one heartbeat.
+type receiverSSEStreamResponse struct {
+	ctx          context.Context
+	connectionID uuid.UUID
+	sub          *StreamSub
+	check        func(context.Context, uuid.UUID) error
+}
+
+func (r receiverSSEStreamResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+	defer r.sub.Unsubscribe()
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return io.ErrUnexpectedEOF
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store, no-transform")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	writeTimeout := r.sub.hub.writeTimeout
+	if err := writeSSEFrame(w, flusher, sseOpeningFrame, writeTimeout); err != nil {
+		return nil
+	}
+	active := func() bool {
+		vctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
+		defer cancel()
+		return r.check(vctx, r.connectionID) == nil
+	}
+	hb := time.NewTicker(r.sub.HeartbeatInterval())
+	defer hb.Stop()
+	for {
+		select {
+		case <-r.ctx.Done():
+			return nil
+		case <-r.sub.Closed():
+			return nil
+		case <-r.sub.Hints():
+			if !active() {
+				return nil
+			}
+			if err := writeSSEFrame(w, flusher, sseHintFrame, writeTimeout); err != nil {
+				return nil
+			}
+			r.sub.hub.RecordHintSent()
+		case <-hb.C:
+			if !active() {
+				return nil
+			}
+			if err := writeSSEFrame(w, flusher, sseHeartbeatFrame, writeTimeout); err != nil {
+				return nil
+			}
+		}
+	}
+}
+
 func writeSSEFrame(w http.ResponseWriter, flusher http.Flusher, frame string, timeout time.Duration) error {
 	rc := http.NewResponseController(w)
 	if timeout > 0 {

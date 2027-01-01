@@ -103,6 +103,30 @@ func (e ConsumerStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConsumerConnectionStatus.
+const (
+	ConsumerConnectionStatusActive  ConsumerConnectionStatus = "active"
+	ConsumerConnectionStatusExpired ConsumerConnectionStatus = "expired"
+	ConsumerConnectionStatusPending ConsumerConnectionStatus = "pending"
+	ConsumerConnectionStatusRevoked ConsumerConnectionStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the ConsumerConnectionStatus enum.
+func (e ConsumerConnectionStatus) Valid() bool {
+	switch e {
+	case ConsumerConnectionStatusActive:
+		return true
+	case ConsumerConnectionStatusExpired:
+		return true
+	case ConsumerConnectionStatusPending:
+		return true
+	case ConsumerConnectionStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateSourceRequestKind.
 const (
 	CreateSourceRequestKindWatcher CreateSourceRequestKind = "watcher"
@@ -226,6 +250,108 @@ func (e PatchSourceRequestStatus) Valid() bool {
 	case PatchSourceRequestStatusActive:
 		return true
 	case PatchSourceRequestStatusPaused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReceiverDeliveryStatus.
+const (
+	ReceiverDeliveryStatusAcknowledged ReceiverDeliveryStatus = "acknowledged"
+	ReceiverDeliveryStatusDeadLetter   ReceiverDeliveryStatus = "dead_letter"
+	ReceiverDeliveryStatusLeased       ReceiverDeliveryStatus = "leased"
+	ReceiverDeliveryStatusPending      ReceiverDeliveryStatus = "pending"
+	ReceiverDeliveryStatusRetry        ReceiverDeliveryStatus = "retry"
+)
+
+// Valid indicates whether the value is a known member of the ReceiverDeliveryStatus enum.
+func (e ReceiverDeliveryStatus) Valid() bool {
+	switch e {
+	case ReceiverDeliveryStatusAcknowledged:
+		return true
+	case ReceiverDeliveryStatusDeadLetter:
+		return true
+	case ReceiverDeliveryStatusLeased:
+		return true
+	case ReceiverDeliveryStatusPending:
+		return true
+	case ReceiverDeliveryStatusRetry:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReceiverSourceSummaryKind.
+const (
+	ReceiverSourceSummaryKindWatcher ReceiverSourceSummaryKind = "watcher"
+	ReceiverSourceSummaryKindWebhook ReceiverSourceSummaryKind = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the ReceiverSourceSummaryKind enum.
+func (e ReceiverSourceSummaryKind) Valid() bool {
+	switch e {
+	case ReceiverSourceSummaryKindWatcher:
+		return true
+	case ReceiverSourceSummaryKindWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReceiverSourceSummaryProvider.
+const (
+	ReceiverSourceSummaryProviderGeneric ReceiverSourceSummaryProvider = "generic"
+	ReceiverSourceSummaryProviderGithub  ReceiverSourceSummaryProvider = "github"
+)
+
+// Valid indicates whether the value is a known member of the ReceiverSourceSummaryProvider enum.
+func (e ReceiverSourceSummaryProvider) Valid() bool {
+	switch e {
+	case ReceiverSourceSummaryProviderGeneric:
+		return true
+	case ReceiverSourceSummaryProviderGithub:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReceiverSourceSummaryStatus.
+const (
+	ReceiverSourceSummaryStatusActive   ReceiverSourceSummaryStatus = "active"
+	ReceiverSourceSummaryStatusArchived ReceiverSourceSummaryStatus = "archived"
+	ReceiverSourceSummaryStatusPaused   ReceiverSourceSummaryStatus = "paused"
+)
+
+// Valid indicates whether the value is a known member of the ReceiverSourceSummaryStatus enum.
+func (e ReceiverSourceSummaryStatus) Valid() bool {
+	switch e {
+	case ReceiverSourceSummaryStatusActive:
+		return true
+	case ReceiverSourceSummaryStatusArchived:
+		return true
+	case ReceiverSourceSummaryStatusPaused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReceiverStatus.
+const (
+	ReceiverStatusActive   ReceiverStatus = "active"
+	ReceiverStatusDisabled ReceiverStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the ReceiverStatus enum.
+func (e ReceiverStatus) Valid() bool {
+	switch e {
+	case ReceiverStatusActive:
+		return true
+	case ReceiverStatusDisabled:
 		return true
 	default:
 		return false
@@ -400,6 +526,33 @@ func (e ListDeliveriesParamsStatus) Valid() bool {
 	case ListDeliveriesParamsStatusPending:
 		return true
 	case ListDeliveriesParamsStatusRetry:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListReceiverDeliveriesParamsStatus.
+const (
+	ListReceiverDeliveriesParamsStatusAcknowledged ListReceiverDeliveriesParamsStatus = "acknowledged"
+	ListReceiverDeliveriesParamsStatusDeadLetter   ListReceiverDeliveriesParamsStatus = "dead_letter"
+	ListReceiverDeliveriesParamsStatusLeased       ListReceiverDeliveriesParamsStatus = "leased"
+	ListReceiverDeliveriesParamsStatusPending      ListReceiverDeliveriesParamsStatus = "pending"
+	ListReceiverDeliveriesParamsStatusRetry        ListReceiverDeliveriesParamsStatus = "retry"
+)
+
+// Valid indicates whether the value is a known member of the ListReceiverDeliveriesParamsStatus enum.
+func (e ListReceiverDeliveriesParamsStatus) Valid() bool {
+	switch e {
+	case ListReceiverDeliveriesParamsStatusAcknowledged:
+		return true
+	case ListReceiverDeliveriesParamsStatusDeadLetter:
+		return true
+	case ListReceiverDeliveriesParamsStatusLeased:
+		return true
+	case ListReceiverDeliveriesParamsStatusPending:
+		return true
+	case ListReceiverDeliveriesParamsStatusRetry:
 		return true
 	default:
 		return false
@@ -594,6 +747,38 @@ type Consumer struct {
 
 // ConsumerStatus defines model for Consumer.Status.
 type ConsumerStatus string
+
+// ConsumerConnection defines model for ConsumerConnection.
+type ConsumerConnection struct {
+	ConsumerId openapi_types.UUID `json:"consumer_id"`
+	CreatedAt  time.Time          `json:"created_at"`
+
+	// ExpiresAt Exchange deadline only; it does not limit the lifetime of an issued receiver token.
+	ExpiresAt time.Time          `json:"expires_at"`
+	Id        openapi_types.UUID `json:"id"`
+	PairedAt  *time.Time         `json:"paired_at"`
+	RevokedAt *time.Time         `json:"revoked_at"`
+
+	// Status Connection lifecycle state. pending awaits pairing; active is paired; expired passed its exchange deadline; revoked was cancelled.
+	Status ConsumerConnectionStatus `json:"status"`
+}
+
+// ConsumerConnectionCreated defines model for ConsumerConnectionCreated.
+type ConsumerConnectionCreated struct {
+	// ConnectionUrl One-time pairing link formatted as <PublicBaseURL>/connect#<code>. The fragment is never sent in HTTP requests and is a secret.
+	ConnectionUrl string             `json:"connection_url"`
+	ConsumerId    openapi_types.UUID `json:"consumer_id"`
+	ExpiresAt     time.Time          `json:"expires_at"`
+	Id            openapi_types.UUID `json:"id"`
+}
+
+// ConsumerConnectionList defines model for ConsumerConnectionList.
+type ConsumerConnectionList struct {
+	Items []ConsumerConnection `json:"items"`
+}
+
+// ConsumerConnectionStatus Connection lifecycle state. pending awaits pairing; active is paired; expired passed its exchange deadline; revoked was cancelled.
+type ConsumerConnectionStatus string
 
 // ConsumerList defines model for ConsumerList.
 type ConsumerList struct {
@@ -808,6 +993,12 @@ type PatchConsumerRequest struct {
 // PatchConsumerRequestStatus defines model for PatchConsumerRequest.Status.
 type PatchConsumerRequestStatus string
 
+// PatchReceiverSubscriptionRequest defines model for PatchReceiverSubscriptionRequest.
+type PatchReceiverSubscriptionRequest struct {
+	// Enabled Pause (false) or resume (true) future matching deliveries. Does not change the filter, scope or ownership.
+	Enabled bool `json:"enabled"`
+}
+
 // PatchSourceRequest defines model for PatchSourceRequest.
 type PatchSourceRequest struct {
 	Metadata *JsonObject               `json:"metadata,omitempty"`
@@ -860,6 +1051,109 @@ type Problem struct {
 	Title     string  `json:"title"`
 	Type      string  `json:"type"`
 }
+
+// Receiver defines model for Receiver.
+type Receiver struct {
+	ConnectionId openapi_types.UUID `json:"connection_id"`
+	ConsumerId   openapi_types.UUID `json:"consumer_id"`
+	Name         string             `json:"name"`
+
+	// Status Status of the consumer bound to the receiver token.
+	Status ReceiverStatus `json:"status"`
+}
+
+// ReceiverAckRequest defines model for ReceiverAckRequest.
+type ReceiverAckRequest struct {
+	LeaseToken string `json:"lease_token"`
+}
+
+// ReceiverClaimRequest defines model for ReceiverClaimRequest.
+type ReceiverClaimRequest struct {
+	Limit       *int `json:"limit,omitempty"`
+	WaitSeconds *int `json:"wait_seconds,omitempty"`
+}
+
+// ReceiverDelivery Safe delivery summary without lease tokens or raw last_error.
+type ReceiverDelivery struct {
+	AckedAt        *time.Time             `json:"acked_at"`
+	AttemptCount   int                    `json:"attempt_count"`
+	ConsumerId     openapi_types.UUID     `json:"consumer_id"`
+	CreatedAt      time.Time              `json:"created_at"`
+	EventId        openapi_types.UUID     `json:"event_id"`
+	Id             openapi_types.UUID     `json:"id"`
+	LeaseExpiresAt *time.Time             `json:"lease_expires_at"`
+	MaxAttempts    int                    `json:"max_attempts"`
+	NextAttemptAt  time.Time              `json:"next_attempt_at"`
+	Status         ReceiverDeliveryStatus `json:"status"`
+	SubscriptionId openapi_types.UUID     `json:"subscription_id"`
+	UpdatedAt      time.Time              `json:"updated_at"`
+}
+
+// ReceiverDeliveryStatus defines model for ReceiverDelivery.Status.
+type ReceiverDeliveryStatus string
+
+// ReceiverDeliveryList defines model for ReceiverDeliveryList.
+type ReceiverDeliveryList struct {
+	Items      []ReceiverDelivery `json:"items"`
+	NextCursor *string            `json:"next_cursor,omitempty"`
+}
+
+// ReceiverEventSummary defines model for ReceiverEventSummary.
+type ReceiverEventSummary struct {
+	Id         openapi_types.UUID `json:"id"`
+	OccurredAt time.Time          `json:"occurred_at"`
+	ReceivedAt time.Time          `json:"received_at"`
+	Subject    *string            `json:"subject,omitempty"`
+	Type       string             `json:"type"`
+}
+
+// ReceiverNackRequest defines model for ReceiverNackRequest.
+type ReceiverNackRequest struct {
+	Error      *string `json:"error,omitempty"`
+	LeaseToken string  `json:"lease_token"`
+}
+
+// ReceiverPairRequest defines model for ReceiverPairRequest.
+type ReceiverPairRequest struct {
+	Code string `json:"code"`
+}
+
+// ReceiverPairResponse defines model for ReceiverPairResponse.
+type ReceiverPairResponse struct {
+	ConnectionId openapi_types.UUID `json:"connection_id"`
+	ConsumerId   openapi_types.UUID `json:"consumer_id"`
+
+	// Token Long-term receiver bearer token. Returned only here; store it in a secret vault.
+	Token string `json:"token"`
+}
+
+// ReceiverSourceResponse defines model for ReceiverSourceResponse.
+type ReceiverSourceResponse struct {
+	// Source Safe source summary. Deliberately omits metadata, webhook URLs, watcher configuration, credentials and errors.
+	Source ReceiverSourceSummary `json:"source"`
+}
+
+// ReceiverSourceSummary Safe source summary. Deliberately omits metadata, webhook URLs, watcher configuration, credentials and errors.
+type ReceiverSourceSummary struct {
+	ExternalId *string                       `json:"external_id,omitempty"`
+	Id         openapi_types.UUID            `json:"id"`
+	Kind       ReceiverSourceSummaryKind     `json:"kind"`
+	Name       string                        `json:"name"`
+	Provider   ReceiverSourceSummaryProvider `json:"provider"`
+	Status     ReceiverSourceSummaryStatus   `json:"status"`
+}
+
+// ReceiverSourceSummaryKind defines model for ReceiverSourceSummary.Kind.
+type ReceiverSourceSummaryKind string
+
+// ReceiverSourceSummaryProvider defines model for ReceiverSourceSummary.Provider.
+type ReceiverSourceSummaryProvider string
+
+// ReceiverSourceSummaryStatus defines model for ReceiverSourceSummary.Status.
+type ReceiverSourceSummaryStatus string
+
+// ReceiverStatus Status of the consumer bound to the receiver token.
+type ReceiverStatus string
 
 // RecoveryCodesResponse defines model for RecoveryCodesResponse.
 type RecoveryCodesResponse struct {
@@ -1128,6 +1422,9 @@ type IdempotencyKey = string
 // Limit defines model for Limit.
 type Limit = int
 
+// PathConnectionId defines model for PathConnectionId.
+type PathConnectionId = openapi_types.UUID
+
 // PathId defines model for PathId.
 type PathId = openapi_types.UUID
 
@@ -1183,6 +1480,25 @@ type ReplayEventParams struct {
 
 // ListApiKeysParams defines parameters for ListApiKeys.
 type ListApiKeysParams struct {
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListReceiverDeliveriesParams defines parameters for ListReceiverDeliveries.
+type ListReceiverDeliveriesParams struct {
+	// SubscriptionId Subscription whose deliveries are listed; must belong to the bound consumer.
+	SubscriptionId openapi_types.UUID                  `form:"subscription_id" json:"subscription_id"`
+	Limit          *Limit                              `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor         *Cursor                             `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Status         *ListReceiverDeliveriesParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	EventId        *openapi_types.UUID                 `form:"event_id,omitempty" json:"event_id,omitempty"`
+}
+
+// ListReceiverDeliveriesParamsStatus defines parameters for ListReceiverDeliveries.
+type ListReceiverDeliveriesParamsStatus string
+
+// ListReceiverSubscriptionsParams defines parameters for ListReceiverSubscriptions.
+type ListReceiverSubscriptionsParams struct {
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
@@ -1281,6 +1597,21 @@ type ReplayEventJSONRequestBody = ReplayEventRequest
 
 // CreateApiKeyJSONRequestBody defines body for CreateApiKey for application/json ContentType.
 type CreateApiKeyJSONRequestBody = CreateAPIKeyRequest
+
+// ClaimReceiverJSONRequestBody defines body for ClaimReceiver for application/json ContentType.
+type ClaimReceiverJSONRequestBody = ReceiverClaimRequest
+
+// AckReceiverJSONRequestBody defines body for AckReceiver for application/json ContentType.
+type AckReceiverJSONRequestBody = ReceiverAckRequest
+
+// NackReceiverJSONRequestBody defines body for NackReceiver for application/json ContentType.
+type NackReceiverJSONRequestBody = ReceiverNackRequest
+
+// PairReceiverJSONRequestBody defines body for PairReceiver for application/json ContentType.
+type PairReceiverJSONRequestBody = ReceiverPairRequest
+
+// PatchReceiverSubscriptionJSONRequestBody defines body for PatchReceiverSubscription for application/json ContentType.
+type PatchReceiverSubscriptionJSONRequestBody = PatchReceiverSubscriptionRequest
 
 // CreateSourceJSONRequestBody defines body for CreateSource for application/json ContentType.
 type CreateSourceJSONRequestBody = CreateSourceRequest
@@ -1513,6 +1844,15 @@ type ServerInterface interface {
 	// (PATCH /api/v1/consumers/{id})
 	PatchConsumer(c *gin.Context, id PathId)
 
+	// (GET /api/v1/consumers/{id}/connections)
+	ListConsumerConnections(c *gin.Context, id PathId)
+
+	// (POST /api/v1/consumers/{id}/connections)
+	CreateConsumerConnection(c *gin.Context, id PathId)
+
+	// (DELETE /api/v1/consumers/{id}/connections/{connection_id})
+	RevokeConsumerConnection(c *gin.Context, id PathId, connectionId PathConnectionId)
+
 	// (GET /api/v1/deliveries)
 	ListDeliveries(c *gin.Context, params ListDeliveriesParams)
 
@@ -1557,6 +1897,45 @@ type ServerInterface interface {
 
 	// (GET /api/v1/overview)
 	GetOverview(c *gin.Context)
+
+	// (GET /api/v1/receiver)
+	GetReceiver(c *gin.Context)
+
+	// (POST /api/v1/receiver/claim)
+	ClaimReceiver(c *gin.Context)
+
+	// (GET /api/v1/receiver/deliveries)
+	ListReceiverDeliveries(c *gin.Context, params ListReceiverDeliveriesParams)
+
+	// (POST /api/v1/receiver/deliveries/{id}/ack)
+	AckReceiver(c *gin.Context, id PathId)
+
+	// (POST /api/v1/receiver/deliveries/{id}/nack)
+	NackReceiver(c *gin.Context, id PathId)
+
+	// (GET /api/v1/receiver/events/{id})
+	GetReceiverEvent(c *gin.Context, id PathId)
+
+	// (POST /api/v1/receiver/pair)
+	PairReceiver(c *gin.Context)
+
+	// (GET /api/v1/receiver/sources/{id})
+	GetReceiverSource(c *gin.Context, id PathId)
+
+	// (GET /api/v1/receiver/stream)
+	StreamReceiver(c *gin.Context)
+
+	// (GET /api/v1/receiver/subscriptions)
+	ListReceiverSubscriptions(c *gin.Context, params ListReceiverSubscriptionsParams)
+
+	// (DELETE /api/v1/receiver/subscriptions/{id})
+	DeleteReceiverSubscription(c *gin.Context, id PathId)
+
+	// (GET /api/v1/receiver/subscriptions/{id})
+	GetReceiverSubscription(c *gin.Context, id PathId)
+
+	// (PATCH /api/v1/receiver/subscriptions/{id})
+	PatchReceiverSubscription(c *gin.Context, id PathId)
 
 	// (GET /api/v1/settings)
 	GetSettings(c *gin.Context)
@@ -2155,6 +2534,90 @@ func (siw *ServerInterfaceWrapper) PatchConsumer(c *gin.Context) {
 	siw.Handler.PatchConsumer(c, id)
 }
 
+// ListConsumerConnections operation middleware
+func (siw *ServerInterfaceWrapper) ListConsumerConnections(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListConsumerConnections(c, id)
+}
+
+// CreateConsumerConnection operation middleware
+func (siw *ServerInterfaceWrapper) CreateConsumerConnection(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateConsumerConnection(c, id)
+}
+
+// RevokeConsumerConnection operation middleware
+func (siw *ServerInterfaceWrapper) RevokeConsumerConnection(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "connection_id" -------------
+	var connectionId PathConnectionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connection_id", c.Param("connection_id"), &connectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter connection_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RevokeConsumerConnection(c, id, connectionId)
+}
+
 // ListDeliveries operation middleware
 func (siw *ServerInterfaceWrapper) ListDeliveries(c *gin.Context) {
 
@@ -2591,6 +3054,327 @@ func (siw *ServerInterfaceWrapper) GetOverview(c *gin.Context) {
 	}
 
 	siw.Handler.GetOverview(c)
+}
+
+// GetReceiver operation middleware
+func (siw *ServerInterfaceWrapper) GetReceiver(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetReceiver(c)
+}
+
+// ClaimReceiver operation middleware
+func (siw *ServerInterfaceWrapper) ClaimReceiver(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ClaimReceiver(c)
+}
+
+// ListReceiverDeliveries operation middleware
+func (siw *ServerInterfaceWrapper) ListReceiverDeliveries(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReceiverDeliveriesParams
+
+	// ------------- Required query parameter "subscription_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "subscription_id", c.Request.URL.Query(), &params.SubscriptionId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter subscription_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", c.Request.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "event_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "event_id", c.Request.URL.Query(), &params.EventId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter event_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListReceiverDeliveries(c, params)
+}
+
+// AckReceiver operation middleware
+func (siw *ServerInterfaceWrapper) AckReceiver(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.AckReceiver(c, id)
+}
+
+// NackReceiver operation middleware
+func (siw *ServerInterfaceWrapper) NackReceiver(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.NackReceiver(c, id)
+}
+
+// GetReceiverEvent operation middleware
+func (siw *ServerInterfaceWrapper) GetReceiverEvent(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetReceiverEvent(c, id)
+}
+
+// PairReceiver operation middleware
+func (siw *ServerInterfaceWrapper) PairReceiver(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PairReceiver(c)
+}
+
+// GetReceiverSource operation middleware
+func (siw *ServerInterfaceWrapper) GetReceiverSource(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetReceiverSource(c, id)
+}
+
+// StreamReceiver operation middleware
+func (siw *ServerInterfaceWrapper) StreamReceiver(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.StreamReceiver(c)
+}
+
+// ListReceiverSubscriptions operation middleware
+func (siw *ServerInterfaceWrapper) ListReceiverSubscriptions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReceiverSubscriptionsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", c.Request.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter cursor: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListReceiverSubscriptions(c, params)
+}
+
+// DeleteReceiverSubscription operation middleware
+func (siw *ServerInterfaceWrapper) DeleteReceiverSubscription(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteReceiverSubscription(c, id)
+}
+
+// GetReceiverSubscription operation middleware
+func (siw *ServerInterfaceWrapper) GetReceiverSubscription(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetReceiverSubscription(c, id)
+}
+
+// PatchReceiverSubscription operation middleware
+func (siw *ServerInterfaceWrapper) PatchReceiverSubscription(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id PathId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PatchReceiverSubscription(c, id)
 }
 
 // GetSettings operation middleware
@@ -3220,6 +4004,9 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.DELETE(options.BaseURL+"/api/v1/consumers/:id", wrapper.DeleteConsumer)
 	router.GET(options.BaseURL+"/api/v1/consumers/:id", wrapper.GetConsumer)
 	router.PATCH(options.BaseURL+"/api/v1/consumers/:id", wrapper.PatchConsumer)
+	router.GET(options.BaseURL+"/api/v1/consumers/:id/connections", wrapper.ListConsumerConnections)
+	router.POST(options.BaseURL+"/api/v1/consumers/:id/connections", wrapper.CreateConsumerConnection)
+	router.DELETE(options.BaseURL+"/api/v1/consumers/:id/connections/:connection_id", wrapper.RevokeConsumerConnection)
 	router.GET(options.BaseURL+"/api/v1/keys", wrapper.ListApiKeys)
 	router.POST(options.BaseURL+"/api/v1/keys", wrapper.CreateApiKey)
 	router.DELETE(options.BaseURL+"/api/v1/keys/:id", wrapper.RevokeApiKey)
@@ -3240,6 +4027,19 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/api/v1/deliveries/:id/ack", wrapper.AckDelivery)
 	router.POST(options.BaseURL+"/api/v1/deliveries/:id/nack", wrapper.NackDelivery)
 	router.POST(options.BaseURL+"/api/v1/deliveries/:id/replay", wrapper.ReplayDelivery)
+	router.POST(options.BaseURL+"/api/v1/receiver/pair", wrapper.PairReceiver)
+	router.GET(options.BaseURL+"/api/v1/receiver", wrapper.GetReceiver)
+	router.GET(options.BaseURL+"/api/v1/receiver/subscriptions", wrapper.ListReceiverSubscriptions)
+	router.DELETE(options.BaseURL+"/api/v1/receiver/subscriptions/:id", wrapper.DeleteReceiverSubscription)
+	router.GET(options.BaseURL+"/api/v1/receiver/subscriptions/:id", wrapper.GetReceiverSubscription)
+	router.PATCH(options.BaseURL+"/api/v1/receiver/subscriptions/:id", wrapper.PatchReceiverSubscription)
+	router.GET(options.BaseURL+"/api/v1/receiver/sources/:id", wrapper.GetReceiverSource)
+	router.GET(options.BaseURL+"/api/v1/receiver/deliveries", wrapper.ListReceiverDeliveries)
+	router.POST(options.BaseURL+"/api/v1/receiver/deliveries/:id/ack", wrapper.AckReceiver)
+	router.POST(options.BaseURL+"/api/v1/receiver/deliveries/:id/nack", wrapper.NackReceiver)
+	router.GET(options.BaseURL+"/api/v1/receiver/events/:id", wrapper.GetReceiverEvent)
+	router.GET(options.BaseURL+"/api/v1/receiver/stream", wrapper.StreamReceiver)
+	router.POST(options.BaseURL+"/api/v1/receiver/claim", wrapper.ClaimReceiver)
 	router.GET(options.BaseURL+"/api/v1/audit-logs", wrapper.ListAuditLogs)
 	router.GET(options.BaseURL+"/api/v1/overview", wrapper.GetOverview)
 	router.GET(options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
@@ -4574,6 +5374,383 @@ func (response PatchConsumer404ApplicationProblemPlusJSONResponse) VisitPatchCon
 	return err
 }
 
+type ListConsumerConnectionsRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type ListConsumerConnectionsResponseObject interface {
+	VisitListConsumerConnectionsResponse(w http.ResponseWriter) error
+}
+
+type ListConsumerConnections200JSONResponse ConsumerConnectionList
+
+func (response ListConsumerConnections200JSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConsumerConnections400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ListConsumerConnections400ApplicationProblemPlusJSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConsumerConnections401ApplicationProblemPlusJSONResponse Problem
+
+func (response ListConsumerConnections401ApplicationProblemPlusJSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConsumerConnections403ApplicationProblemPlusJSONResponse Problem
+
+func (response ListConsumerConnections403ApplicationProblemPlusJSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConsumerConnections404ApplicationProblemPlusJSONResponse Problem
+
+func (response ListConsumerConnections404ApplicationProblemPlusJSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConsumerConnections409ApplicationProblemPlusJSONResponse Problem
+
+func (response ListConsumerConnections409ApplicationProblemPlusJSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConsumerConnections429ApplicationProblemPlusJSONResponse Problem
+
+func (response ListConsumerConnections429ApplicationProblemPlusJSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListConsumerConnections503ApplicationProblemPlusJSONResponse Problem
+
+func (response ListConsumerConnections503ApplicationProblemPlusJSONResponse) VisitListConsumerConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnectionRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type CreateConsumerConnectionResponseObject interface {
+	VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error
+}
+
+type CreateConsumerConnection201ResponseHeaders struct {
+	CacheControl *string
+}
+
+type CreateConsumerConnection201JSONResponse struct {
+	Body    ConsumerConnectionCreated
+	Headers CreateConsumerConnection201ResponseHeaders
+}
+
+func (response CreateConsumerConnection201JSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.CacheControl != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", *response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Cache-Control: %w", err)
+			}
+			w.Header().Set("Cache-Control", v)
+		}
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnection400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response CreateConsumerConnection400ApplicationProblemPlusJSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnection401ApplicationProblemPlusJSONResponse Problem
+
+func (response CreateConsumerConnection401ApplicationProblemPlusJSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnection403ApplicationProblemPlusJSONResponse Problem
+
+func (response CreateConsumerConnection403ApplicationProblemPlusJSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnection404ApplicationProblemPlusJSONResponse Problem
+
+func (response CreateConsumerConnection404ApplicationProblemPlusJSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnection409ApplicationProblemPlusJSONResponse Problem
+
+func (response CreateConsumerConnection409ApplicationProblemPlusJSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnection429ApplicationProblemPlusJSONResponse Problem
+
+func (response CreateConsumerConnection429ApplicationProblemPlusJSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConsumerConnection503ApplicationProblemPlusJSONResponse Problem
+
+func (response CreateConsumerConnection503ApplicationProblemPlusJSONResponse) VisitCreateConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsumerConnectionRequestObject struct {
+	Id           PathId           `json:"id"`
+	ConnectionId PathConnectionId `json:"connection_id"`
+}
+
+type RevokeConsumerConnectionResponseObject interface {
+	VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error
+}
+
+type RevokeConsumerConnection204Response struct {
+}
+
+func (response RevokeConsumerConnection204Response) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RevokeConsumerConnection400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeConsumerConnection400ApplicationProblemPlusJSONResponse) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsumerConnection401ApplicationProblemPlusJSONResponse Problem
+
+func (response RevokeConsumerConnection401ApplicationProblemPlusJSONResponse) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsumerConnection403ApplicationProblemPlusJSONResponse Problem
+
+func (response RevokeConsumerConnection403ApplicationProblemPlusJSONResponse) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsumerConnection404ApplicationProblemPlusJSONResponse Problem
+
+func (response RevokeConsumerConnection404ApplicationProblemPlusJSONResponse) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsumerConnection409ApplicationProblemPlusJSONResponse Problem
+
+func (response RevokeConsumerConnection409ApplicationProblemPlusJSONResponse) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsumerConnection429ApplicationProblemPlusJSONResponse Problem
+
+func (response RevokeConsumerConnection429ApplicationProblemPlusJSONResponse) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsumerConnection503ApplicationProblemPlusJSONResponse Problem
+
+func (response RevokeConsumerConnection503ApplicationProblemPlusJSONResponse) VisitRevokeConsumerConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListDeliveriesRequestObject struct {
 	Params ListDeliveriesParams
 }
@@ -5388,6 +6565,1656 @@ func (response GetOverview200JSONResponse) VisitGetOverviewResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverRequestObject struct {
+}
+
+type GetReceiverResponseObject interface {
+	VisitGetReceiverResponse(w http.ResponseWriter) error
+}
+
+type GetReceiver200JSONResponse Receiver
+
+func (response GetReceiver200JSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiver400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetReceiver400ApplicationProblemPlusJSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiver401ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiver401ApplicationProblemPlusJSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiver403ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiver403ApplicationProblemPlusJSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiver404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiver404ApplicationProblemPlusJSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiver409ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiver409ApplicationProblemPlusJSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiver429ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiver429ApplicationProblemPlusJSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiver503ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiver503ApplicationProblemPlusJSONResponse) VisitGetReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiverRequestObject struct {
+	Body *ClaimReceiverJSONRequestBody
+}
+
+type ClaimReceiverResponseObject interface {
+	VisitClaimReceiverResponse(w http.ResponseWriter) error
+}
+
+type ClaimReceiver200JSONResponse ClaimResponse
+
+func (response ClaimReceiver200JSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiver400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ClaimReceiver400ApplicationProblemPlusJSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiver401ApplicationProblemPlusJSONResponse Problem
+
+func (response ClaimReceiver401ApplicationProblemPlusJSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiver403ApplicationProblemPlusJSONResponse Problem
+
+func (response ClaimReceiver403ApplicationProblemPlusJSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiver404ApplicationProblemPlusJSONResponse Problem
+
+func (response ClaimReceiver404ApplicationProblemPlusJSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiver409ApplicationProblemPlusJSONResponse Problem
+
+func (response ClaimReceiver409ApplicationProblemPlusJSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiver429ApplicationProblemPlusJSONResponse Problem
+
+func (response ClaimReceiver429ApplicationProblemPlusJSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimReceiver503ApplicationProblemPlusJSONResponse Problem
+
+func (response ClaimReceiver503ApplicationProblemPlusJSONResponse) VisitClaimReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveriesRequestObject struct {
+	Params ListReceiverDeliveriesParams
+}
+
+type ListReceiverDeliveriesResponseObject interface {
+	VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error
+}
+
+type ListReceiverDeliveries200JSONResponse ReceiverDeliveryList
+
+func (response ListReceiverDeliveries200JSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveries400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ListReceiverDeliveries400ApplicationProblemPlusJSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveries401ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverDeliveries401ApplicationProblemPlusJSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveries403ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverDeliveries403ApplicationProblemPlusJSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveries404ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverDeliveries404ApplicationProblemPlusJSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveries409ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverDeliveries409ApplicationProblemPlusJSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveries429ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverDeliveries429ApplicationProblemPlusJSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverDeliveries503ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverDeliveries503ApplicationProblemPlusJSONResponse) VisitListReceiverDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiverRequestObject struct {
+	Id   PathId `json:"id"`
+	Body *AckReceiverJSONRequestBody
+}
+
+type AckReceiverResponseObject interface {
+	VisitAckReceiverResponse(w http.ResponseWriter) error
+}
+
+type AckReceiver200JSONResponse ReceiverDelivery
+
+func (response AckReceiver200JSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiver400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response AckReceiver400ApplicationProblemPlusJSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiver401ApplicationProblemPlusJSONResponse Problem
+
+func (response AckReceiver401ApplicationProblemPlusJSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiver403ApplicationProblemPlusJSONResponse Problem
+
+func (response AckReceiver403ApplicationProblemPlusJSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiver404ApplicationProblemPlusJSONResponse Problem
+
+func (response AckReceiver404ApplicationProblemPlusJSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiver409ApplicationProblemPlusJSONResponse Problem
+
+func (response AckReceiver409ApplicationProblemPlusJSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiver429ApplicationProblemPlusJSONResponse Problem
+
+func (response AckReceiver429ApplicationProblemPlusJSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AckReceiver503ApplicationProblemPlusJSONResponse Problem
+
+func (response AckReceiver503ApplicationProblemPlusJSONResponse) VisitAckReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiverRequestObject struct {
+	Id   PathId `json:"id"`
+	Body *NackReceiverJSONRequestBody
+}
+
+type NackReceiverResponseObject interface {
+	VisitNackReceiverResponse(w http.ResponseWriter) error
+}
+
+type NackReceiver200JSONResponse ReceiverDelivery
+
+func (response NackReceiver200JSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiver400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response NackReceiver400ApplicationProblemPlusJSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiver401ApplicationProblemPlusJSONResponse Problem
+
+func (response NackReceiver401ApplicationProblemPlusJSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiver403ApplicationProblemPlusJSONResponse Problem
+
+func (response NackReceiver403ApplicationProblemPlusJSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiver404ApplicationProblemPlusJSONResponse Problem
+
+func (response NackReceiver404ApplicationProblemPlusJSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiver409ApplicationProblemPlusJSONResponse Problem
+
+func (response NackReceiver409ApplicationProblemPlusJSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiver429ApplicationProblemPlusJSONResponse Problem
+
+func (response NackReceiver429ApplicationProblemPlusJSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type NackReceiver503ApplicationProblemPlusJSONResponse Problem
+
+func (response NackReceiver503ApplicationProblemPlusJSONResponse) VisitNackReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEventRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type GetReceiverEventResponseObject interface {
+	VisitGetReceiverEventResponse(w http.ResponseWriter) error
+}
+
+type GetReceiverEvent200JSONResponse ReceiverEventSummary
+
+func (response GetReceiverEvent200JSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEvent400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetReceiverEvent400ApplicationProblemPlusJSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEvent401ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverEvent401ApplicationProblemPlusJSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEvent403ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverEvent403ApplicationProblemPlusJSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEvent404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverEvent404ApplicationProblemPlusJSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEvent409ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverEvent409ApplicationProblemPlusJSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEvent429ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverEvent429ApplicationProblemPlusJSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverEvent503ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverEvent503ApplicationProblemPlusJSONResponse) VisitGetReceiverEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiverRequestObject struct {
+	Body *PairReceiverJSONRequestBody
+}
+
+type PairReceiverResponseObject interface {
+	VisitPairReceiverResponse(w http.ResponseWriter) error
+}
+
+type PairReceiver200ResponseHeaders struct {
+	CacheControl *string
+}
+
+type PairReceiver200JSONResponse struct {
+	Body    ReceiverPairResponse
+	Headers PairReceiver200ResponseHeaders
+}
+
+func (response PairReceiver200JSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.CacheControl != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", *response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Cache-Control: %w", err)
+			}
+			w.Header().Set("Cache-Control", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiver400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response PairReceiver400ApplicationProblemPlusJSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiver401ApplicationProblemPlusJSONResponse Problem
+
+func (response PairReceiver401ApplicationProblemPlusJSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiver403ApplicationProblemPlusJSONResponse Problem
+
+func (response PairReceiver403ApplicationProblemPlusJSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiver404ApplicationProblemPlusJSONResponse Problem
+
+func (response PairReceiver404ApplicationProblemPlusJSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiver409ApplicationProblemPlusJSONResponse Problem
+
+func (response PairReceiver409ApplicationProblemPlusJSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiver429ApplicationProblemPlusJSONResponse Problem
+
+func (response PairReceiver429ApplicationProblemPlusJSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PairReceiver503ApplicationProblemPlusJSONResponse Problem
+
+func (response PairReceiver503ApplicationProblemPlusJSONResponse) VisitPairReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSourceRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type GetReceiverSourceResponseObject interface {
+	VisitGetReceiverSourceResponse(w http.ResponseWriter) error
+}
+
+type GetReceiverSource200JSONResponse ReceiverSourceResponse
+
+func (response GetReceiverSource200JSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSource400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetReceiverSource400ApplicationProblemPlusJSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSource401ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSource401ApplicationProblemPlusJSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSource403ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSource403ApplicationProblemPlusJSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSource404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSource404ApplicationProblemPlusJSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSource409ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSource409ApplicationProblemPlusJSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSource429ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSource429ApplicationProblemPlusJSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSource503ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSource503ApplicationProblemPlusJSONResponse) VisitGetReceiverSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamReceiverRequestObject struct {
+}
+
+type StreamReceiverResponseObject interface {
+	VisitStreamReceiverResponse(w http.ResponseWriter) error
+}
+
+type StreamReceiver200ResponseHeaders struct {
+	CacheControl    *string
+	XAccelBuffering *string
+}
+
+type StreamReceiver200TexteventStreamResponse struct {
+	Body          io.Reader
+	Headers       StreamReceiver200ResponseHeaders
+	ContentLength int64
+}
+
+func (response StreamReceiver200TexteventStreamResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.CacheControl != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", *response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Cache-Control: %w", err)
+			}
+			w.Header().Set("Cache-Control", v)
+		}
+	}
+	if response.Headers.XAccelBuffering != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Accel-Buffering", *response.Headers.XAccelBuffering, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Accel-Buffering: %w", err)
+			}
+			w.Header().Set("X-Accel-Buffering", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type StreamReceiver400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response StreamReceiver400ApplicationProblemPlusJSONResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamReceiver401ApplicationProblemPlusJSONResponse Problem
+
+func (response StreamReceiver401ApplicationProblemPlusJSONResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamReceiver403ApplicationProblemPlusJSONResponse Problem
+
+func (response StreamReceiver403ApplicationProblemPlusJSONResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamReceiver404ApplicationProblemPlusJSONResponse Problem
+
+func (response StreamReceiver404ApplicationProblemPlusJSONResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamReceiver409ApplicationProblemPlusJSONResponse Problem
+
+func (response StreamReceiver409ApplicationProblemPlusJSONResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamReceiver429ApplicationProblemPlusJSONResponse Problem
+
+func (response StreamReceiver429ApplicationProblemPlusJSONResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamReceiver503ApplicationProblemPlusJSONResponse Problem
+
+func (response StreamReceiver503ApplicationProblemPlusJSONResponse) VisitStreamReceiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptionsRequestObject struct {
+	Params ListReceiverSubscriptionsParams
+}
+
+type ListReceiverSubscriptionsResponseObject interface {
+	VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error
+}
+
+type ListReceiverSubscriptions200JSONResponse SubscriptionList
+
+func (response ListReceiverSubscriptions200JSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptions400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ListReceiverSubscriptions400ApplicationProblemPlusJSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptions401ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverSubscriptions401ApplicationProblemPlusJSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptions403ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverSubscriptions403ApplicationProblemPlusJSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptions404ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverSubscriptions404ApplicationProblemPlusJSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptions409ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverSubscriptions409ApplicationProblemPlusJSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptions429ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverSubscriptions429ApplicationProblemPlusJSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReceiverSubscriptions503ApplicationProblemPlusJSONResponse Problem
+
+func (response ListReceiverSubscriptions503ApplicationProblemPlusJSONResponse) VisitListReceiverSubscriptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReceiverSubscriptionRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type DeleteReceiverSubscriptionResponseObject interface {
+	VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type DeleteReceiverSubscription204Response struct {
+}
+
+func (response DeleteReceiverSubscription204Response) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteReceiverSubscription400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteReceiverSubscription400ApplicationProblemPlusJSONResponse) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReceiverSubscription401ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteReceiverSubscription401ApplicationProblemPlusJSONResponse) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReceiverSubscription403ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteReceiverSubscription403ApplicationProblemPlusJSONResponse) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReceiverSubscription404ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteReceiverSubscription404ApplicationProblemPlusJSONResponse) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReceiverSubscription409ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteReceiverSubscription409ApplicationProblemPlusJSONResponse) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReceiverSubscription429ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteReceiverSubscription429ApplicationProblemPlusJSONResponse) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReceiverSubscription503ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteReceiverSubscription503ApplicationProblemPlusJSONResponse) VisitDeleteReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscriptionRequestObject struct {
+	Id PathId `json:"id"`
+}
+
+type GetReceiverSubscriptionResponseObject interface {
+	VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type GetReceiverSubscription200JSONResponse Subscription
+
+func (response GetReceiverSubscription200JSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscription400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetReceiverSubscription400ApplicationProblemPlusJSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscription401ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSubscription401ApplicationProblemPlusJSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscription403ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSubscription403ApplicationProblemPlusJSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscription404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSubscription404ApplicationProblemPlusJSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscription409ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSubscription409ApplicationProblemPlusJSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscription429ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSubscription429ApplicationProblemPlusJSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReceiverSubscription503ApplicationProblemPlusJSONResponse Problem
+
+func (response GetReceiverSubscription503ApplicationProblemPlusJSONResponse) VisitGetReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscriptionRequestObject struct {
+	Id   PathId `json:"id"`
+	Body *PatchReceiverSubscriptionJSONRequestBody
+}
+
+type PatchReceiverSubscriptionResponseObject interface {
+	VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type PatchReceiverSubscription200JSONResponse Subscription
+
+func (response PatchReceiverSubscription200JSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscription400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response PatchReceiverSubscription400ApplicationProblemPlusJSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscription401ApplicationProblemPlusJSONResponse Problem
+
+func (response PatchReceiverSubscription401ApplicationProblemPlusJSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscription403ApplicationProblemPlusJSONResponse Problem
+
+func (response PatchReceiverSubscription403ApplicationProblemPlusJSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscription404ApplicationProblemPlusJSONResponse Problem
+
+func (response PatchReceiverSubscription404ApplicationProblemPlusJSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscription409ApplicationProblemPlusJSONResponse Problem
+
+func (response PatchReceiverSubscription409ApplicationProblemPlusJSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscription429ApplicationProblemPlusJSONResponse Problem
+
+func (response PatchReceiverSubscription429ApplicationProblemPlusJSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchReceiverSubscription503ApplicationProblemPlusJSONResponse Problem
+
+func (response PatchReceiverSubscription503ApplicationProblemPlusJSONResponse) VisitPatchReceiverSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -6417,6 +9244,15 @@ type StrictServerInterface interface {
 	// (PATCH /api/v1/consumers/{id})
 	PatchConsumer(ctx context.Context, request PatchConsumerRequestObject) (PatchConsumerResponseObject, error)
 
+	// (GET /api/v1/consumers/{id}/connections)
+	ListConsumerConnections(ctx context.Context, request ListConsumerConnectionsRequestObject) (ListConsumerConnectionsResponseObject, error)
+
+	// (POST /api/v1/consumers/{id}/connections)
+	CreateConsumerConnection(ctx context.Context, request CreateConsumerConnectionRequestObject) (CreateConsumerConnectionResponseObject, error)
+
+	// (DELETE /api/v1/consumers/{id}/connections/{connection_id})
+	RevokeConsumerConnection(ctx context.Context, request RevokeConsumerConnectionRequestObject) (RevokeConsumerConnectionResponseObject, error)
+
 	// (GET /api/v1/deliveries)
 	ListDeliveries(ctx context.Context, request ListDeliveriesRequestObject) (ListDeliveriesResponseObject, error)
 
@@ -6461,6 +9297,45 @@ type StrictServerInterface interface {
 
 	// (GET /api/v1/overview)
 	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
+
+	// (GET /api/v1/receiver)
+	GetReceiver(ctx context.Context, request GetReceiverRequestObject) (GetReceiverResponseObject, error)
+
+	// (POST /api/v1/receiver/claim)
+	ClaimReceiver(ctx context.Context, request ClaimReceiverRequestObject) (ClaimReceiverResponseObject, error)
+
+	// (GET /api/v1/receiver/deliveries)
+	ListReceiverDeliveries(ctx context.Context, request ListReceiverDeliveriesRequestObject) (ListReceiverDeliveriesResponseObject, error)
+
+	// (POST /api/v1/receiver/deliveries/{id}/ack)
+	AckReceiver(ctx context.Context, request AckReceiverRequestObject) (AckReceiverResponseObject, error)
+
+	// (POST /api/v1/receiver/deliveries/{id}/nack)
+	NackReceiver(ctx context.Context, request NackReceiverRequestObject) (NackReceiverResponseObject, error)
+
+	// (GET /api/v1/receiver/events/{id})
+	GetReceiverEvent(ctx context.Context, request GetReceiverEventRequestObject) (GetReceiverEventResponseObject, error)
+
+	// (POST /api/v1/receiver/pair)
+	PairReceiver(ctx context.Context, request PairReceiverRequestObject) (PairReceiverResponseObject, error)
+
+	// (GET /api/v1/receiver/sources/{id})
+	GetReceiverSource(ctx context.Context, request GetReceiverSourceRequestObject) (GetReceiverSourceResponseObject, error)
+
+	// (GET /api/v1/receiver/stream)
+	StreamReceiver(ctx context.Context, request StreamReceiverRequestObject) (StreamReceiverResponseObject, error)
+
+	// (GET /api/v1/receiver/subscriptions)
+	ListReceiverSubscriptions(ctx context.Context, request ListReceiverSubscriptionsRequestObject) (ListReceiverSubscriptionsResponseObject, error)
+
+	// (DELETE /api/v1/receiver/subscriptions/{id})
+	DeleteReceiverSubscription(ctx context.Context, request DeleteReceiverSubscriptionRequestObject) (DeleteReceiverSubscriptionResponseObject, error)
+
+	// (GET /api/v1/receiver/subscriptions/{id})
+	GetReceiverSubscription(ctx context.Context, request GetReceiverSubscriptionRequestObject) (GetReceiverSubscriptionResponseObject, error)
+
+	// (PATCH /api/v1/receiver/subscriptions/{id})
+	PatchReceiverSubscription(ctx context.Context, request PatchReceiverSubscriptionRequestObject) (PatchReceiverSubscriptionResponseObject, error)
 
 	// (GET /api/v1/settings)
 	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
@@ -7574,6 +10449,85 @@ func (sh *strictHandler) PatchConsumer(ctx *gin.Context, id PathId) {
 	}
 }
 
+// ListConsumerConnections operation middleware
+func (sh *strictHandler) ListConsumerConnections(ctx *gin.Context, id PathId) {
+	var request ListConsumerConnectionsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ListConsumerConnections(ctx, request.(ListConsumerConnectionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListConsumerConnections")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListConsumerConnectionsResponseObject); ok {
+		if err := validResponse.VisitListConsumerConnectionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateConsumerConnection operation middleware
+func (sh *strictHandler) CreateConsumerConnection(ctx *gin.Context, id PathId) {
+	var request CreateConsumerConnectionRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.CreateConsumerConnection(ctx, request.(CreateConsumerConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateConsumerConnection")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateConsumerConnectionResponseObject); ok {
+		if err := validResponse.VisitCreateConsumerConnectionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeConsumerConnection operation middleware
+func (sh *strictHandler) RevokeConsumerConnection(ctx *gin.Context, id PathId, connectionId PathConnectionId) {
+	var request RevokeConsumerConnectionRequestObject
+
+	request.Id = id
+	request.ConnectionId = connectionId
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.RevokeConsumerConnection(ctx, request.(RevokeConsumerConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeConsumerConnection")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RevokeConsumerConnectionResponseObject); ok {
+		if err := validResponse.VisitRevokeConsumerConnectionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListDeliveries operation middleware
 func (sh *strictHandler) ListDeliveries(ctx *gin.Context, params ListDeliveriesParams) {
 	var request ListDeliveriesRequestObject
@@ -8042,6 +10996,426 @@ func (sh *strictHandler) GetOverview(ctx *gin.Context) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(GetOverviewResponseObject); ok {
 		if err := validResponse.VisitGetOverviewResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetReceiver operation middleware
+func (sh *strictHandler) GetReceiver(ctx *gin.Context) {
+	var request GetReceiverRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetReceiver(ctx, request.(GetReceiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetReceiver")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetReceiverResponseObject); ok {
+		if err := validResponse.VisitGetReceiverResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClaimReceiver operation middleware
+func (sh *strictHandler) ClaimReceiver(ctx *gin.Context) {
+	var request ClaimReceiverRequestObject
+
+	var body ClaimReceiverJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ClaimReceiver(ctx, request.(ClaimReceiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClaimReceiver")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ClaimReceiverResponseObject); ok {
+		if err := validResponse.VisitClaimReceiverResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReceiverDeliveries operation middleware
+func (sh *strictHandler) ListReceiverDeliveries(ctx *gin.Context, params ListReceiverDeliveriesParams) {
+	var request ListReceiverDeliveriesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ListReceiverDeliveries(ctx, request.(ListReceiverDeliveriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReceiverDeliveries")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListReceiverDeliveriesResponseObject); ok {
+		if err := validResponse.VisitListReceiverDeliveriesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AckReceiver operation middleware
+func (sh *strictHandler) AckReceiver(ctx *gin.Context, id PathId) {
+	var request AckReceiverRequestObject
+
+	request.Id = id
+
+	var body AckReceiverJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.AckReceiver(ctx, request.(AckReceiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AckReceiver")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(AckReceiverResponseObject); ok {
+		if err := validResponse.VisitAckReceiverResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// NackReceiver operation middleware
+func (sh *strictHandler) NackReceiver(ctx *gin.Context, id PathId) {
+	var request NackReceiverRequestObject
+
+	request.Id = id
+
+	var body NackReceiverJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.NackReceiver(ctx, request.(NackReceiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "NackReceiver")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(NackReceiverResponseObject); ok {
+		if err := validResponse.VisitNackReceiverResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetReceiverEvent operation middleware
+func (sh *strictHandler) GetReceiverEvent(ctx *gin.Context, id PathId) {
+	var request GetReceiverEventRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetReceiverEvent(ctx, request.(GetReceiverEventRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetReceiverEvent")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetReceiverEventResponseObject); ok {
+		if err := validResponse.VisitGetReceiverEventResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PairReceiver operation middleware
+func (sh *strictHandler) PairReceiver(ctx *gin.Context) {
+	var request PairReceiverRequestObject
+
+	var body PairReceiverJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.PairReceiver(ctx, request.(PairReceiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PairReceiver")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(PairReceiverResponseObject); ok {
+		if err := validResponse.VisitPairReceiverResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetReceiverSource operation middleware
+func (sh *strictHandler) GetReceiverSource(ctx *gin.Context, id PathId) {
+	var request GetReceiverSourceRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetReceiverSource(ctx, request.(GetReceiverSourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetReceiverSource")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetReceiverSourceResponseObject); ok {
+		if err := validResponse.VisitGetReceiverSourceResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StreamReceiver operation middleware
+func (sh *strictHandler) StreamReceiver(ctx *gin.Context) {
+	var request StreamReceiverRequestObject
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.StreamReceiver(ctx, request.(StreamReceiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StreamReceiver")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(StreamReceiverResponseObject); ok {
+		if err := validResponse.VisitStreamReceiverResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReceiverSubscriptions operation middleware
+func (sh *strictHandler) ListReceiverSubscriptions(ctx *gin.Context, params ListReceiverSubscriptionsParams) {
+	var request ListReceiverSubscriptionsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.ListReceiverSubscriptions(ctx, request.(ListReceiverSubscriptionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReceiverSubscriptions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListReceiverSubscriptionsResponseObject); ok {
+		if err := validResponse.VisitListReceiverSubscriptionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteReceiverSubscription operation middleware
+func (sh *strictHandler) DeleteReceiverSubscription(ctx *gin.Context, id PathId) {
+	var request DeleteReceiverSubscriptionRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.DeleteReceiverSubscription(ctx, request.(DeleteReceiverSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteReceiverSubscription")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteReceiverSubscriptionResponseObject); ok {
+		if err := validResponse.VisitDeleteReceiverSubscriptionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetReceiverSubscription operation middleware
+func (sh *strictHandler) GetReceiverSubscription(ctx *gin.Context, id PathId) {
+	var request GetReceiverSubscriptionRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.GetReceiverSubscription(ctx, request.(GetReceiverSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetReceiverSubscription")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetReceiverSubscriptionResponseObject); ok {
+		if err := validResponse.VisitGetReceiverSubscriptionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PatchReceiverSubscription operation middleware
+func (sh *strictHandler) PatchReceiverSubscription(ctx *gin.Context, id PathId) {
+	var request PatchReceiverSubscriptionRequestObject
+
+	request.Id = id
+
+	var body PatchReceiverSubscriptionJSONRequestBody
+	var err error
+	// A request validator built on kin-openapi's openapi3filter with
+	// KeepValidatedValue leaves the value it validated on the body. Bind
+	// that value, matching member names exactly, so the handler receives
+	// what was validated instead of a second, case-insensitive decode.
+	if vb, ok := ctx.Request.Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+		err = ctx.ShouldBindJSON(&body)
+	} else if binding.Validator != nil {
+		// ShouldBindJSON runs the struct validator after decoding; keep that.
+		err = binding.Validator.ValidateStruct(&body)
+	}
+	if err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request any) (any, error) {
+		return sh.ssi.PatchReceiverSubscription(ctx, request.(PatchReceiverSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PatchReceiverSubscription")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(PatchReceiverSubscriptionResponseObject); ok {
+		if err := validResponse.VisitPatchReceiverSubscriptionResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -8718,145 +12092,182 @@ func (sh *strictHandler) GetReadyz(ctx *gin.Context) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"qn+o9is0palM8oSRN7oPY3Ci4nT/OwA=",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

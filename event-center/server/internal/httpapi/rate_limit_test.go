@@ -32,6 +32,7 @@ func limitedEngine(cfg config.Config) *gin.Engine {
 	r.Use(limiters.keyMiddleware())
 	r.GET("/healthz", func(c *gin.Context) { c.Status(200) })
 	r.GET("/api/v1/value", func(c *gin.Context) { c.Status(200) })
+	r.POST("/api/v1/receiver/pair", func(c *gin.Context) { c.Status(200) })
 	r.POST("/hooks/:id", func(c *gin.Context) { c.Status(202) })
 	return r
 }
@@ -109,6 +110,62 @@ func TestRateLimitDisabledByConfig(t *testing.T) {
 		if rec := hit(r, "GET", "/api/v1/value", uuid.NewString()); rec.Code != 200 {
 			t.Fatalf("disabled limiter request %d = %d", i, rec.Code)
 		}
+	}
+}
+
+func TestRateLimitPairRequest(t *testing.T) {
+	cfg := limitedConfig()
+	cfg.RateLimitAuthPerMinute = 60
+	cfg.RateLimitAuthBurst = 2
+	r := limitedEngine(cfg)
+	for i := 0; i < 2; i++ {
+		if rec := hit(r, "POST", "/api/v1/receiver/pair", ""); rec.Code != 200 {
+			t.Fatalf("allowed pair request %d = %d", i, rec.Code)
+		}
+	}
+	rec := hit(r, "POST", "/api/v1/receiver/pair", "")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("pair burst overflow = %d, want 429", rec.Code)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("429 pair response missing Retry-After")
+	}
+}
+
+func TestRateLimitReceiverByConnection(t *testing.T) {
+	cfg := limitedConfig()
+	gin.SetMode(gin.TestMode)
+	limited := gin.New()
+	limiters := newRateLimiters(cfg)
+	limited.Use(limiters.globalMiddleware())
+	limited.Use(func(c *gin.Context) {
+		if raw := c.GetHeader("X-Connection-ID"); raw != "" {
+			p := auth.ReceiverPrincipal{ConnectionID: uuid.MustParse(raw), ConsumerID: uuid.New()}
+			c.Request = c.Request.WithContext(auth.WithReceiver(c.Request.Context(), p))
+		}
+		c.Next()
+	})
+	limited.Use(limiters.keyMiddleware())
+	limited.GET("/api/v1/receiver", func(c *gin.Context) { c.Status(200) })
+	connA := uuid.NewString()
+	connB := uuid.NewString()
+	req := func(conn string) int {
+		r := httptest.NewRequest("GET", "/api/v1/receiver", nil)
+		r.Header.Set("X-Connection-ID", conn)
+		rec := httptest.NewRecorder()
+		limited.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	for i := 0; i < 2; i++ {
+		if code := req(connA); code != 200 {
+			t.Fatalf("allowed receiver request %d = %d", i, code)
+		}
+	}
+	if code := req(connA); code != http.StatusTooManyRequests {
+		t.Fatalf("receiver connection burst overflow = %d, want 429", code)
+	}
+	if code := req(connB); code != 200 {
+		t.Fatalf("other receiver connection inherited bucket: %d", code)
 	}
 }
 

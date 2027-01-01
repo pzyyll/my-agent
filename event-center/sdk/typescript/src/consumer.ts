@@ -1,14 +1,23 @@
 // At-least-once consumer loop. Defaults to HTTPS SSE availability hints triggering immediate wait_seconds=0 drains.
 // Explicit transport: "long-poll" remains available for compatibility with legacy installations.
-import { EventCenterError, type ClaimedDelivery, type EventCenterClient } from "./client.ts";
+import { EventCenterError, type ClaimedDelivery, type ClaimResponse, type Delivery } from "./client.ts";
 import { MissingConsumerIdError } from "./errors.ts";
-import { StreamRetryableError, StreamUnsupportedError } from "./stream.ts";
+import { StreamRetryableError, StreamUnsupportedError, type AvailabilityEvent, type StreamOptions } from "./stream.ts";
 
 export type EventHandler = (event: ClaimedDelivery["event"], delivery: ClaimedDelivery, signal: AbortSignal) => Promise<void>;
 export type ConsumerTransport = "sse" | "long-poll";
 export type ConsumerState = "connecting" | "connected" | "reconnecting" | "disconnected";
+
+/** Delivery operations shared by management-key clients and scoped ReceiverClient instances. */
+export type ConsumerClient = {
+  claim(input: { limit?: number; wait_seconds?: number }, signal?: AbortSignal): Promise<ClaimResponse>;
+  ack(deliveryId: string, leaseToken: string, signal?: AbortSignal): Promise<Delivery>;
+  nack(deliveryId: string, leaseToken: string, error?: string, signal?: AbortSignal): Promise<Delivery>;
+  watchAvailability(signal: AbortSignal, options?: StreamOptions): AsyncIterable<AvailabilityEvent>;
+};
+
 export type ConsumerOptions = {
-  client: EventCenterClient;
+  client: ConsumerClient;
   onEvent: EventHandler;
   limit?: number;
   waitSeconds?: number;

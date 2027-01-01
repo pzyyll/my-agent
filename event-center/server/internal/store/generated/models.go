@@ -106,6 +106,19 @@ type Consumer struct {
 	UpdatedAt time.Time
 }
 
+type ConsumerConnection struct {
+	ID         uuid.UUID
+	ConsumerID uuid.UUID
+	CodeHash   string
+	TokenHash  *string
+	Status     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	ExpiresAt  time.Time
+	PairedAt   *time.Time
+	RevokedAt  *time.Time
+}
+
 type Delivery struct {
 	ID             uuid.UUID
 	SubscriptionID uuid.UUID
