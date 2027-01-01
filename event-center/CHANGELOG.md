@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.2.1...event-center-v1.3.0) (2027-01-01)
+
+
+### Features
+
+* **event-center:** type Pi Roam tools, expose optional pages and restrict unsubscribe to session owners ([598c949](https://github.com/pzyyll/my-agent/commit/598c949a9d2c8e0e4d05cd4cf5adbd80e302c091))
+* **event-center:** unify session subscriptions and add hook diagnostics and gated replay ([372cf00](https://github.com/pzyyll/my-agent/commit/372cf00bce65db312f3c7340d16f9c4c500b5d1f))
+
+
+### Bug Fixes
+
+* **event-center:** migrate persisted Pi Roam tool switches to v2 ([9131f08](https://github.com/pzyyll/my-agent/commit/9131f08b64ffd8f91afb0a86918952032800dc9b))
+
 ## [1.2.1](https://github.com/pzyyll/my-agent/compare/event-center-v1.2.0...event-center-v1.2.1) (2026-12-31)
 
 
