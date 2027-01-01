@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.8.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.7.0...event-center-v1.8.0) (2027-01-01)
+
+
+### Features
+
+* **event-center:** add required subscription titles and title updates ([5aa4070](https://github.com/pzyyll/my-agent/commit/5aa40705d17492ba1c06ac185e8306cd56c13c4c))
+* **event-center:** show subscription titles in Pi routines ([774b80e](https://github.com/pzyyll/my-agent/commit/774b80eb01d0187eed28d20944bf77d73b9b7fdc))
+
+
+### Bug Fixes
+
+* **event-center:** simplify subscription instruction copy ([7bfe4b1](https://github.com/pzyyll/my-agent/commit/7bfe4b1d1a1b7cb32bb57b767e9e2440123db84a))
+
 ## [1.7.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.6.0...event-center-v1.7.0) (2027-01-01)
 
 
