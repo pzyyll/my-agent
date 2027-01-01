@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.5.0...event-center-v1.6.0) (2027-01-01)
+
+
+### Features
+
+* **presence:** track consumer client activity ([262b3a8](https://github.com/pzyyll/my-agent/commit/262b3a8eceec3a469aa89e9121c73d65f286971e))
+
 ## [1.5.0](https://github.com/pzyyll/my-agent/compare/event-center-v1.4.0...event-center-v1.5.0) (2027-01-01)
 
 
