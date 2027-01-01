@@ -13,6 +13,22 @@ async function request<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+const MAX_TITLE_CODE_POINTS = 120;
+
+// A provider queue has no session or source display name to borrow: title it by its consuming plugin name.
+function providerSubscriptionTitle(plugin: string): string {
+  const singleLine = plugin.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  const candidate = singleLine === "" ? "Plugin subscription" : `Plugin ${singleLine}`;
+  let title = "";
+  let count = 0;
+  for (const codePoint of candidate) {
+    if (count >= MAX_TITLE_CODE_POINTS) break;
+    title += codePoint;
+    count += 1;
+  }
+  return title.trim() || "Plugin subscription";
+}
+
 export function serveProvider(host: FacetHost<PiRoamPrincipal>, settings: SettingsService) {
   host.serve(EventCenterSourceDirectory, () => ({
     list: (_, ctx) => request(async () => {
@@ -40,6 +56,7 @@ export function serveProvider(host: FacetHost<PiRoamPrincipal>, settings: Settin
 
   host.serve(EventCenterProvider, ({ plugin }) => {
     const identity = (ctx: Ctx<PiRoamPrincipal>) => request(() => settings.pluginConsumer(ctx, plugin));
+    const deliveryTitle = providerSubscriptionTitle(plugin);
     const deliveries = async (ctx: Ctx<PiRoamPrincipal>) => {
       const { baseUrl, apiKey, consumerId } = await identity(ctx);
       return new EventCenterClient({ baseUrl, apiKey, consumerId });
@@ -50,7 +67,7 @@ export function serveProvider(host: FacetHost<PiRoamPrincipal>, settings: Settin
         const { baseUrl, apiKey, consumerId } = await identity(ctx);
         const client = new EventCenterClient({ baseUrl, apiKey });
         const tools = createAgentTools({ client, consumerId });
-        const sub = await request(() => tools.events_subscribe({ consumer_id: consumerId, source_id: sourceId, filter }));
+        const sub = await request(() => tools.events_subscribe({ consumer_id: consumerId, source_id: sourceId, title: deliveryTitle, filter }));
         if (sub.pending_repair) throw invalid("args", sub.pending_repair.reason);
         // Unlike a session watch, a plugin queue must not silently reuse a broader or narrower filter.
         for (const field of ["types", "exclude_actors"] as const) {

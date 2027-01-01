@@ -288,6 +288,18 @@ function repositoryOf(entry: ReceiverSourceResponse | undefined): string {
   return safeRepository(source.external_id) ?? "";
 }
 
+/** Subscription title with fallbacks for older services: source display name, then a fixed label. */
+function titleOf(subscription: Subscription, entry: ReceiverSourceResponse | undefined): string {
+  const raw = (subscription as Subscription & { title?: unknown }).title;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed !== "") return trimmed;
+  }
+  const sourceName = entry?.source?.name;
+  if (typeof sourceName === "string" && sourceName.trim() !== "") return sourceName;
+  return "Untitled";
+}
+
 function kindOf(entry: ReceiverSourceResponse | undefined): Routine["kind"] {
   if (entry?.source.kind === "watcher") return "watcher";
   if (entry?.source.provider === "github") return "github";
@@ -430,7 +442,7 @@ function routineOf(
     subscriptionId: subscription.id,
     sourceId: subscription.source_id,
     consumerId,
-    name: source?.name ?? "",
+    title: titleOf(subscription, entry),
     repository: repositoryOf(entry),
     kind,
     enabled: subscription.enabled,

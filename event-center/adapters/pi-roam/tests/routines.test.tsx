@@ -34,7 +34,7 @@ const routine = (over: Partial<Routine> = {}): Routine => ({
   subscriptionId: "sub-1",
   sourceId: "src-1",
   consumerId: "consumer-72",
-  name: "pi-x-ide",
+  title: "pi-x-ide",
   repository: "balaenis/pi-x-ide",
   kind: "github",
   enabled: true,
@@ -312,7 +312,7 @@ test("list loads the active session's subscriptions and refreshes on demand", as
     impl: {
       list: () =>
         snapshot({
-          items: count++ === 0 ? [routine()] : [routine({ name: "refreshed-name", subscriptionId: "sub-2", enabled: false })],
+          items: count++ === 0 ? [routine()] : [routine({ title: "refreshed-name", subscriptionId: "sub-2", enabled: false })],
         }),
     },
   });
@@ -411,8 +411,8 @@ test("unpaired, empty, paused, failed and unknown states stay distinct", async (
     snapshot: snapshot({
       stream: "unknown",
       items: [
-        routine({ subscriptionId: "sub-1", name: "paused-one", enabled: false }),
-        routine({ subscriptionId: "sub-2", name: "failed-one", failed: true }),
+        routine({ subscriptionId: "sub-1", title: "paused-one", enabled: false }),
+        routine({ subscriptionId: "sub-2", title: "failed-one", failed: true }),
       ],
     }),
   });
@@ -572,6 +572,27 @@ test("directory loading, failure retry and empty states stay explicit", async (t
   assert.deepEqual(page.errors, []);
 });
 
+test("list, detail, confirmation and action labels all use the subscription title", async (t) => {
+  const title = "Triage production issues";
+  const { page } = await openPanel({ snapshot: snapshot({ items: [routine({ title, failed: true })] }) });
+  t.after(() => page.close(context));
+  await see(title);
+  assert.ok(page.screen.getAllByText(title).length >= 2, "list row and needs-attention row show the title");
+  assert.ok(page.screen.getByRole("switch", { name: `Enable ${title}` }));
+  assert.equal(bodyText().includes("pi-x-ide"), false, "the old source-name field is not rendered");
+
+  await page.user.click(page.screen.getAllByText(title)[0]!);
+  await see("Subscription details");
+  assert.ok(page.screen.getByRole("switch", { name: `Enable ${title}` }), "the enable action label uses the title");
+
+  await page.user.click(page.screen.getByRole("button", { name: "Remove subscription" }));
+  await see("Remove subscription?");
+  await see(`This session will stop receiving new events for “${title}”.`);
+  await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+  await see("Subscription details");
+  assert.deepEqual(page.errors, []);
+});
+
 test("a failed directory refresh keeps the last confirmed list", async (t) => {
   let fail = false;
   const { page, calls } = await openPanel({
@@ -601,7 +622,7 @@ test("switches act independently, wait for the server, and keep the last confirm
   let writes = 0;
   const { page, calls } = await openPanel({
     snapshot: snapshot({
-      items: [routine(), routine({ subscriptionId: "sub-2", name: "second-one", enabled: false })],
+      items: [routine(), routine({ subscriptionId: "sub-2", title: "second-one", enabled: false })],
     }),
     impl: {
       setEnabled: () => (writes++ === 0 ? firstWrite.promise : secondWrite.promise),
@@ -861,8 +882,8 @@ test("a failed initial load shows retry and a changed session shows only its own
         return snapshot({
           items: [
             session === "session-a"
-              ? routine({ subscriptionId: "sub-a", name: "routine-a" })
-              : routine({ subscriptionId: "sub-b", name: "routine-b" }),
+              ? routine({ subscriptionId: "sub-a", title: "routine-a" })
+              : routine({ subscriptionId: "sub-b", title: "routine-b" }),
           ],
         });
       },
@@ -889,8 +910,8 @@ test("stale detail from a previous subscription does not overwrite the active on
   const { page, calls } = await openPanel({
     snapshot: snapshot({
       items: [
-        routine({ subscriptionId: "sub-a", name: "routine-a" }),
-        routine({ subscriptionId: "sub-b", name: "routine-b", types: ["github.release.published"], kind: "watcher", intervalSeconds: 900 }),
+        routine({ subscriptionId: "sub-a", title: "routine-a" }),
+        routine({ subscriptionId: "sub-b", title: "routine-b", types: ["github.release.published"], kind: "watcher", intervalSeconds: 900 }),
       ],
     }),
     impl: {
@@ -900,8 +921,8 @@ test("stale detail from a previous subscription does not overwrite the active on
         return {
           routine:
             id === "sub-a"
-              ? routine({ subscriptionId: "sub-a", name: "routine-a" })
-              : routine({ subscriptionId: "sub-b", name: "routine-b", types: ["github.release.published"], kind: "watcher", intervalSeconds: 900 }),
+              ? routine({ subscriptionId: "sub-a", title: "routine-a" })
+              : routine({ subscriptionId: "sub-b", title: "routine-b", types: ["github.release.published"], kind: "watcher", intervalSeconds: 900 }),
           instructions: instructions(),
           deliveries: [],
         };
@@ -917,7 +938,7 @@ test("stale detail from a previous subscription does not overwrite the active on
   await page.user.click(page.screen.getByText("routine-b"));
   await see("Subscription details");
   await see("routine-b");
-  detailA.resolve({ routine: routine({ subscriptionId: "sub-a", name: "routine-a" }), instructions: instructions(), deliveries: [delivery()] });
+  detailA.resolve({ routine: routine({ subscriptionId: "sub-a", title: "routine-a" }), instructions: instructions(), deliveries: [delivery()] });
   await new Promise((resolve) => setTimeout(resolve, 50));
   await see("routine-b");
   notSee("routine-a");
@@ -975,8 +996,8 @@ test("unknown statuses and legacy or empty filters stay explicit", async (t) => 
   const first = await openPanel({
     snapshot: snapshot({
       items: [
-        routine({ subscriptionId: "sub-1", name: "unknown-source", sourceStatus: "mystery", consumerStatus: "active" }),
-        routine({ subscriptionId: "sub-2", name: "unknown-consumer", sourceStatus: "active", consumerStatus: "" }),
+        routine({ subscriptionId: "sub-1", title: "unknown-source", sourceStatus: "mystery", consumerStatus: "active" }),
+        routine({ subscriptionId: "sub-2", title: "unknown-consumer", sourceStatus: "active", consumerStatus: "" }),
       ],
     }),
   });
@@ -994,13 +1015,13 @@ test("unknown statuses and legacy or empty filters stay explicit", async (t) => 
       items: [
         routine({
           subscriptionId: "sub-3",
-          name: "legacy-scope",
+          title: "legacy-scope",
           scopeMode: "legacy_v1",
           types: ["github.pull_request.*"],
         }),
-        routine({ subscriptionId: "sub-5", name: "legacy-v2", scopeMode: "legacy_v2", types: ["github.pull_request.*"] }),
-        routine({ subscriptionId: "sub-6", name: "deploy", kind: "webhook", types: ["deploy.succeeded"] }),
-        routine({ subscriptionId: "sub-4", name: "empty-filter", scopeMode: "current", types: [] }),
+        routine({ subscriptionId: "sub-5", title: "legacy-v2", scopeMode: "legacy_v2", types: ["github.pull_request.*"] }),
+        routine({ subscriptionId: "sub-6", title: "deploy", kind: "webhook", types: ["deploy.succeeded"] }),
+        routine({ subscriptionId: "sub-4", title: "empty-filter", scopeMode: "current", types: [] }),
       ],
     }),
   });
@@ -1019,7 +1040,7 @@ test("unknown statuses and legacy or empty filters stay explicit", async (t) => 
 test("single-type event rules show every rule and condition in detail and never claim all events", async (t) => {
   const withRules = routine({
     subscriptionId: "sub-rules",
-    name: "event-rules",
+    title: "event-rules",
     types: [],
     conditions: [],
     rules: [
@@ -1032,7 +1053,7 @@ test("single-type event rules show every rule and condition in detail and never 
   });
   const invalidRules = routine({
     subscriptionId: "sub-invalid",
-    name: "invalid-rules",
+    title: "invalid-rules",
     types: [],
     conditions: [],
     rules: [{ type: "", conditions: [] }],
@@ -1073,14 +1094,14 @@ test("legacy conditions stay visible in detail, preview and technical details", 
   const condition = { field: "conclusion", operator: "in", values: ["failure", 3, true] } as const;
   const conditioned = routine({
     subscriptionId: "sub-conditions",
-    name: "conditioned",
+    title: "conditioned",
     types: ["github.workflow_run.completed"],
     conditions: [{ field: condition.field, operator: condition.operator, values: [...condition.values] }],
     rules: [],
   });
   const conditionOnly = routine({
     subscriptionId: "sub-only",
-    name: "condition-only",
+    title: "condition-only",
     types: [],
     conditions: [{ field: condition.field, operator: condition.operator, values: [...condition.values] }],
     rules: [],
@@ -1112,7 +1133,7 @@ test("legacy conditions stay visible in detail, preview and technical details", 
 test("technical details show single-type rules and Chinese labels cover event rules and conditions", async (t) => {
   const withRules = routine({
     subscriptionId: "sub-rules",
-    name: "event-rules",
+    title: "event-rules",
     types: [],
     conditions: [],
     rules: [
@@ -1340,8 +1361,8 @@ test("list marks subscriptions with saved instructions and leaves others unmarke
   const { page } = await openPanel({
     snapshot: snapshot({
       items: [
-        routine({ subscriptionId: "sub-doc", name: "alpha", hasInstructions: true }),
-        routine({ subscriptionId: "sub-plain", name: "beta", hasInstructions: false }),
+        routine({ subscriptionId: "sub-doc", title: "alpha", hasInstructions: true }),
+        routine({ subscriptionId: "sub-plain", title: "beta", hasInstructions: false }),
       ],
     }),
   });

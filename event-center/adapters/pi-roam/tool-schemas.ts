@@ -84,6 +84,11 @@ export const SubscriptionFilter = described(
 );
 export type SubscriptionFilter = Static<typeof SubscriptionFilter>;
 
+export const SubscriptionTitle = described(
+  str({ min: 1, max: 120, pattern: "^[^\\x00-\\x1f\\x7f]*$" }),
+  "Short single-line subscription title: trimmed, 1-120 Unicode code points, without control characters.",
+);
+
 function optionalFilter(description: string) {
   const schema = opt(described(union([SubscriptionFilter, nul()]), description));
   return schema;
@@ -189,6 +194,7 @@ export const Subscription = obj({
   id: described(str({ min: 1 }), "Subscription id."),
   consumer_id: described(str(), "Consumer id owning the subscription."),
   source_id: described(str(), "Source id subscribed to."),
+  title: described(SubscriptionTitle, "Subscription title: trimmed, 1-120 Unicode code points, without control characters."),
   enabled: described(bool(), "Whether the subscription is enabled."),
   filter: described(SubscriptionFilter, "Stored subscription filter."),
   scope_mode: opt(described(oneOf("legacy_v1", "legacy_v2", "current"), "Effective compatibility scope marker when the server returns it.")),

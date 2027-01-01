@@ -53,7 +53,7 @@ function files(dir: string): string[] {
 }
 
 type FakeSource = { source: Record<string, unknown> };
-type FakeSubscription = { id: string; consumer_id: string; source_id: string; enabled: boolean; filter: any; scope_mode: string; created_at: string; updated_at: string; instructions?: unknown; instructions_revision?: unknown; instructions_updated_at?: unknown; instructions_updated_by?: unknown };
+type FakeSubscription = { id: string; consumer_id: string; source_id: string; title?: string; enabled: boolean; filter: any; scope_mode: string; created_at: string; updated_at: string; instructions?: unknown; instructions_revision?: unknown; instructions_updated_at?: unknown; instructions_updated_by?: unknown };
 type FakeDelivery = { id: string; subscription_id: string; consumer_id: string; event_id: string; status: string; attempt_count: number; max_attempts: number; next_attempt_at: string; lease_token?: string; lease_expires_at?: string | null; acked_at?: string | null; last_error?: string | null; created_at: string; updated_at: string };
 type FakeEvent = { id: string; source_id: string; external_id: string; type: string; subject?: string; payload: any; occurred_at: string; received_at: string; duplicate_count: number; cloudevent: any };
 type FakeReceiver = { token: string; connectionId: string; consumerId: string; name: string; status: "active" | "disabled"; revoked: boolean };
@@ -344,10 +344,12 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
     const consumerA = `consumer-a-${randomUUID()}`;
     const consumerB = `consumer-b-${randomUUID()}`;
     const addSubscription = (row: Partial<FakeSubscription> & { consumer_id: string; source_id: string }): FakeSubscription => {
+      const id = row.id ?? `sub-${ec.subscriptions.length + 1}`;
       const sub: FakeSubscription = {
-        id: row.id ?? `sub-${ec.subscriptions.length + 1}`,
+        id,
         consumer_id: row.consumer_id,
         source_id: row.source_id,
+        title: row.title ?? `Title ${id}`,
         enabled: row.enabled ?? true,
         filter: row.filter ?? {},
         scope_mode: row.scope_mode ?? "current",
@@ -567,13 +569,13 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
       ec.subscriptions = [];
       ec.deliveries = [];
       ec.events.clear();
-      const subShared = addSubscription({ id: "sub-shared", consumer_id: consumerA, source_id: "src-shared", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*"], exclude_actors: ["dependabot[bot]"] }, scope_mode: "current", created_at: "2026-12-31T07:00:00Z" });
-      const subWatch = addSubscription({ id: "sub-watch", consumer_id: consumerA, source_id: "src-watch", enabled: false, filter: { types: ["github.release.published"] }, scope_mode: "legacy_v1", created_at: "2026-12-31T06:00:00Z" });
-      const subGeneric = addSubscription({ id: "sub-generic", consumer_id: consumerA, source_id: "src-generic", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T05:00:00Z" });
+      const subShared = addSubscription({ id: "sub-shared", consumer_id: consumerA, source_id: "src-shared", title: "Shared issues watch", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*"], exclude_actors: ["dependabot[bot]"] }, scope_mode: "current", created_at: "2026-12-31T07:00:00Z" });
+      const subWatch = addSubscription({ id: "sub-watch", consumer_id: consumerA, source_id: "src-watch", title: "Release alerts", enabled: false, filter: { types: ["github.release.published"] }, scope_mode: "legacy_v1", created_at: "2026-12-31T06:00:00Z" });
+      const subGeneric = addSubscription({ id: "sub-generic", consumer_id: consumerA, source_id: "src-generic", title: "Generic alerts", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T05:00:00Z" });
       for (let i = 0; i < 49; i++) {
         addSubscription({ id: `sub-filler-${i}`, consumer_id: consumerA, source_id: "src-shared", enabled: true, filter: {}, scope_mode: "current", created_at: `2026-12-30T00:${String(i % 60).padStart(2, "0")}:00Z` });
       }
-      const subB = addSubscription({ id: "sub-b", consumer_id: consumerB, source_id: "src-shared", enabled: false, filter: { types: ["github.release.published"] }, scope_mode: "current", created_at: "2026-12-31T04:00:00Z" });
+      const subB = addSubscription({ id: "sub-b", consumer_id: consumerB, source_id: "src-shared", title: "B release watch", enabled: false, filter: { types: ["github.release.published"] }, scope_mode: "current", created_at: "2026-12-31T04:00:00Z" });
 
       addDelivery({ id: "del-ack", subscription_id: subShared.id, consumer_id: consumerA, event_id: "evt-old", status: "acknowledged", attempt_count: 1, max_attempts: 5, acked_at: "2026-12-31T10:00:02Z", created_at: "2026-12-31T10:00:01Z" }, {
         id: "evt-old", source_id: "src-shared", external_id: "1", type: "github.issue.opened", subject: "issue", payload: { secret: "payload-secret" }, occurred_at: "2026-12-31T10:00:00Z", received_at: "2026-12-31T10:00:00Z", duplicate_count: 0, cloudevent: {},
@@ -611,14 +613,14 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
 
       const shared = snapshotEditor.items.find((item) => item.subscriptionId === subShared.id);
       assert.deepEqual(shared, {
-        subscriptionId: "sub-shared", sourceId: "src-shared", consumerId: consumerA, name: "Shared repo", repository: "acme/shared",
+        subscriptionId: "sub-shared", sourceId: "src-shared", consumerId: consumerA, title: "Shared issues watch", repository: "acme/shared",
         kind: "github", enabled: true, sourceStatus: "active", consumerStatus: "active",
         types: ["github.issue.opened", "github.pull_request.*"], conditions: [], rules: [], excludeActors: ["dependabot[bot]"], scopeMode: "current",
         lastReceivedAt: "2026-12-31T11:00:00Z", lastDeliveredAt: "2026-12-31T10:00:02Z", failed: true, hasInstructions: false,
       });
       const watch = snapshotEditor.items.find((item) => item.subscriptionId === subWatch.id);
       assert.deepEqual(watch, {
-        subscriptionId: "sub-watch", sourceId: "src-watch", consumerId: consumerA, name: "Release watch", repository: "acme/widget",
+        subscriptionId: "sub-watch", sourceId: "src-watch", consumerId: consumerA, title: "Release alerts", repository: "acme/widget",
         kind: "watcher", enabled: false, sourceStatus: "active", consumerStatus: "active",
         types: ["github.release.published"], conditions: [], rules: [], excludeActors: [], scopeMode: "legacy_v1", failed: false, hasInstructions: false,
       });
@@ -639,6 +641,7 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
       assert.equal(snapshotB.items.length, 1);
       assert.equal(snapshotB.items[0]!.subscriptionId, subB.id);
       assert.equal(snapshotB.items[0]!.consumerId, consumerB);
+      assert.equal(snapshotB.items[0]!.title, "B release watch");
 
       assertNoSecret(snapshotEditor, [EC_KEY, GH_KEY, tokenA, tokenB, linkA.code, "wh_secret_shared", "wh_secret_deploy", "metadata-secret", "lease-secret-token", "payload-secret", "session_refused"], "snapshot");
 
@@ -745,7 +748,7 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
       ec.subscriptions = [];
       ec.deliveries = [];
       ec.events.clear();
-      addSubscription({ id: "sub-detail", consumer_id: consumerA, source_id: "src-gh", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*"], exclude_actors: ["bot"] }, scope_mode: "current", created_at: "2026-12-31T07:00:00Z" });
+      addSubscription({ id: "sub-detail", consumer_id: consumerA, source_id: "src-gh", title: "Issue triage watch", enabled: true, filter: { types: ["github.issue.opened", "github.pull_request.*"], exclude_actors: ["bot"] }, scope_mode: "current", created_at: "2026-12-31T07:00:00Z" });
       addSubscription({ id: "sub-watch", consumer_id: consumerA, source_id: "src-watch", enabled: false, filter: { types: ["github.release.published"] }, scope_mode: "current", created_at: "2026-12-31T06:00:00Z" });
       addSubscription({ id: "sub-generic", consumer_id: consumerA, source_id: "src-generic", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T05:00:00Z" });
       addSubscription({ id: "sub-nourl", consumer_id: consumerA, source_id: "src-nourl", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T04:00:00Z" });
@@ -769,7 +772,8 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
       const before = ec.requests.length;
       const detail = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-detail" }, ctx));
       assert.equal(detail.routine.subscriptionId, "sub-detail");
-      assert.equal(detail.routine.name, "pi-x-ide");
+      assert.equal(detail.routine.title, "Issue triage watch");
+      assert.equal("name" in detail.routine, false, "Routine carries the subscription title, not the source name");
       assert.equal(detail.routine.repository, "acme/pi-x-ide");
       assert.equal(detail.routine.consumerId, consumerA);
       assert.equal(detail.routine.lastReceivedAt, "2026-12-31T12:00:00Z");
@@ -832,6 +836,34 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
       assert.ok(ec.requests.slice(mark).every((r) => r.method === "GET"), "a failed detail mutates nothing");
     });
 
+    await t.test("routine title comes from the subscription with source-name and Untitled fallbacks for old services", async () => {
+      seedDetailFixtures();
+      addSubscription({ id: "sub-title", consumer_id: consumerA, source_id: "src-gh", title: "  Triage issues  ", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T08:10:00Z" });
+      const oldService = addSubscription({ id: "sub-old", consumer_id: consumerA, source_id: "src-gh", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T08:20:00Z" });
+      delete oldService.title;
+      const blankTitle = addSubscription({ id: "sub-blank-title", consumer_id: consumerA, source_id: "src-watch", title: "   ", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T08:25:00Z" });
+      ec.sources.set("src-unnamed", { source: { id: "src-unnamed", name: "   ", kind: "webhook", provider: "generic", status: "active" } });
+      const unnamedSource = addSubscription({ id: "sub-unnamed", consumer_id: consumerA, source_id: "src-unnamed", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T08:30:00Z" });
+      delete unnamedSource.title;
+      const missingSource = addSubscription({ id: "sub-missing-source", consumer_id: consumerA, source_id: "src-missing", enabled: true, filter: {}, scope_mode: "current", created_at: "2026-12-31T08:40:00Z" });
+      delete missingSource.title;
+
+      const listed = await listOf(readerClient, sessionA);
+      const titleOfItem = (id: string) => listed.items.find((item) => item.subscriptionId === id)?.title;
+      assert.equal(titleOfItem("sub-title"), "Triage issues", "a stored subscription title is trimmed and shown instead of the source name");
+      assert.equal(titleOfItem("sub-old"), "pi-x-ide", "an old service without title falls back to the source name");
+      assert.equal(titleOfItem("sub-blank-title"), "Release watch", "a blank title falls back to the source name");
+      assert.equal(titleOfItem("sub-unnamed"), "Untitled", "a blank source name falls back to Untitled");
+      assert.equal(titleOfItem("sub-missing-source"), "Untitled", "a missing source falls back to Untitled");
+      assert.equal("name" in listed.items.find((item) => item.subscriptionId === "sub-title")!, false);
+
+      const detail = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-title" }, ctx));
+      assert.equal(detail.routine.title, "Triage issues");
+      assert.equal("name" in detail.routine, false);
+      const oldDetail = await field(readerClient, sessionA, (remote) => remote.detail({ subscriptionId: "sub-old" }, ctx));
+      assert.equal(oldDetail.routine.title, "pi-x-ide");
+    });
+
     await t.test("single-type event rules are exposed with sanitized conditions, fail closed when malformed, and never expose unknown filter fields", async () => {
       seedDetailFixtures();
       const rules = [
@@ -840,7 +872,7 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
         { type: "github.workflow_run.completed", conditions: [{ field: "conclusion", operator: "in", values: ["failure", "startup_failure", "timed_out"] }] },
         { type: "github.pull_request.opened" },
       ];
-      addSubscription({ id: "sub-rules", consumer_id: consumerA, source_id: "src-gh", enabled: true, filter: { rules, exclude_actors: ["blocked"], secret: "filter-secret" }, scope_mode: "current", created_at: "2026-12-31T13:00:00Z" });
+      addSubscription({ id: "sub-rules", consumer_id: consumerA, source_id: "src-gh", title: "Rule watch", enabled: true, filter: { rules, exclude_actors: ["blocked"], secret: "filter-secret" }, scope_mode: "current", created_at: "2026-12-31T13:00:00Z" });
       addSubscription({ id: "sub-conditions", consumer_id: consumerA, source_id: "src-gh", enabled: true, filter: { types: ["github.workflow_run.completed"], conditions: [{ field: "conclusion", operator: "in", values: ["failure", 1, true] }] }, scope_mode: "current", created_at: "2026-12-31T13:01:00Z" });
       addSubscription({
         id: "sub-dirty", consumer_id: consumerA, source_id: "src-gh", enabled: true,
@@ -867,7 +899,7 @@ test("Event Center routines: receiver-only reads and writes for one paired sessi
       const listed = await listOf(readerClient, sessionA);
       const item = listed.items.find((entry) => entry.subscriptionId === "sub-rules");
       assert.deepEqual(item, {
-        subscriptionId: "sub-rules", sourceId: "src-gh", consumerId: consumerA, name: "pi-x-ide", repository: "acme/pi-x-ide",
+        subscriptionId: "sub-rules", sourceId: "src-gh", consumerId: consumerA, title: "Rule watch", repository: "acme/pi-x-ide",
         kind: "github", enabled: true, sourceStatus: "active", consumerStatus: "active",
         types: [], conditions: [], rules: [
           { type: "github.issue.opened", conditions: [] },

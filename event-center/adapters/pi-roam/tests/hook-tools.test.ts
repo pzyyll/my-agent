@@ -128,7 +128,7 @@ function hook(id: number | string, url: string, active: boolean, events: string[
 }
 
 function subscription(id: string, sourceId: string, filter: unknown, extra: Record<string, unknown> = {}) {
-  return { id, consumer_id: "consumer-1", source_id: sourceId, enabled: true, filter, ...extra };
+  return { id, consumer_id: "consumer-1", source_id: sourceId, title: `Subscription ${id}`, enabled: true, filter, ...extra };
 }
 
 function sessionDeps(fixture: Fixture, subscriptions: Record<string, any> = {}): SessionTools {

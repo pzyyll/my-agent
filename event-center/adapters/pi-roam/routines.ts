@@ -47,7 +47,7 @@ export const Routine = obj({
   subscriptionId: str(),
   sourceId: str(),
   consumerId: str(),
-  name: str(),
+  title: str(),
   repository: str(),
   kind: oneOf("github", "watcher", "webhook"),
   enabled: bool(),

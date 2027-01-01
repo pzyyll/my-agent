@@ -18,6 +18,7 @@ export type FixtureConnection = {
 export type FixtureSubscription = {
   id: string;
   consumer_id: string;
+  title: string;
   instructions: string;
   instructions_revision: number;
 };
@@ -292,14 +293,15 @@ export async function createReceiverFixture() {
     return row;
   }
   // Upsert one subscription snapshot used by later claims; edits between deliveries take effect on the next claim.
-  function putSubscription(options: { id?: string; consumerId: string; instructions?: string; instructionsRevision?: number }): FixtureSubscription {
+  function putSubscription(options: { id?: string; consumerId: string; title?: string; instructions?: string; instructionsRevision?: number }): FixtureSubscription {
     const id = options.id ?? DEFAULT_SUBSCRIPTION_ID;
     let row = state.subscriptions.find((item) => item.id === id);
     if (!row) {
-      row = { id, consumer_id: options.consumerId, instructions: "", instructions_revision: 0 };
+      row = { id, consumer_id: options.consumerId, title: options.title ?? `Subscription ${id}`, instructions: "", instructions_revision: 0 };
       state.subscriptions.push(row);
     }
     row.consumer_id = options.consumerId;
+    if (options.title !== undefined) row.title = options.title;
     if (options.instructions !== undefined) row.instructions = options.instructions;
     if (options.instructionsRevision !== undefined) row.instructions_revision = options.instructionsRevision;
     return row;

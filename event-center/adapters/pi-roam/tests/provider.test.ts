@@ -506,6 +506,7 @@ test("EventCenterAvailability isolates plugin SSE hints, reuses consumer ids wit
 test("a consuming server rejects a subscription whose stored conditions differ from its requested filter", async () => {
   const consumers: { id: string; name: string; status: string }[] = [];
   const subscriptions: any[] = [];
+  const creates: any[] = [];
   const http = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://localhost");
     const chunks = [];
@@ -529,9 +530,10 @@ test("a consuming server rejects a subscription whose stored conditions differ f
     }
     if (url.pathname === "/api/v1/subscriptions" && req.method === "GET") return send({ items: subscriptions });
     if (url.pathname === "/api/v1/subscriptions" && req.method === "POST") {
+      creates.push(body);
       // Simulate a server that accepts the write but drops conditions from the stored filter.
       const { conditions: _conditions, ...storedFilter } = body.filter ?? {};
-      const row = { id: "sub-1", consumer_id: body.consumer_id, source_id: body.source_id, enabled: true, filter: storedFilter, scope_mode: "current" };
+      const row = { id: "sub-1", consumer_id: body.consumer_id, source_id: body.source_id, title: body.title, enabled: true, filter: storedFilter, scope_mode: "current" };
       subscriptions.push(row);
       return send(row, 201);
     }
@@ -557,6 +559,10 @@ test("a consuming server rejects a subscription whose stored conditions differ f
         );
       } finally { provider.release(); }
     }, ctx);
+    assert.equal(creates.length, 1, "one subscription create was sent");
+    assert.equal(creates[0].title, "Plugin myroam.kanban", "provider subscribe supplies a plugin title");
+    assert.equal(creates[0].consumer_id, "c0");
+    assert.equal(creates[0].source_id, "src-1");
   } finally {
     await host?.close(ctx);
     http.closeAllConnections();
@@ -567,6 +573,7 @@ test("a consuming server rejects a subscription whose stored conditions differ f
 test("a consuming server validates single-type rules, rejects dropped, old-format or different stored rules, and reuses equivalent rules", async () => {
   const consumers: { id: string; name: string; status: string }[] = [];
   const subscriptions: any[] = [];
+  const creates: any[] = [];
   let health: any = { status: "ok", version: "test", subscription_rules: true, subscription_rule_format: "single_type_v1" };
   let storedFilterFor: (requestedFilter: any) => any = (filter) => filter;
   const http = createServer(async (req, res) => {
@@ -593,7 +600,8 @@ test("a consuming server validates single-type rules, rejects dropped, old-forma
     }
     if (url.pathname === "/api/v1/subscriptions" && req.method === "GET") return send({ items: subscriptions });
     if (url.pathname === "/api/v1/subscriptions" && req.method === "POST") {
-      const row = { id: `sub-${subscriptions.length + 1}`, consumer_id: body.consumer_id, source_id: body.source_id, enabled: true, filter: storedFilterFor(body.filter ?? {}), scope_mode: "current" };
+      creates.push(body);
+      const row = { id: `sub-${subscriptions.length + 1}`, consumer_id: body.consumer_id, source_id: body.source_id, title: body.title, enabled: true, filter: storedFilterFor(body.filter ?? {}), scope_mode: "current" };
       subscriptions.push(row);
       return send(row, 201);
     }
@@ -660,6 +668,12 @@ test("a consuming server validates single-type rules, rejects dropped, old-forma
     storedFilterFor = (requested) => requested;
     const matched = await subscribe("src-match", filter);
     assert.ok(matched.result?.subscriptionId);
+    assert.equal(creates.length, 4, "every write reached the server with a valid title");
+    for (const created of creates) {
+      assert.equal(created.title, "Plugin myroam.kanban");
+      assert.equal(created.title.length >= 1 && created.title.length <= 120, true);
+      assert.equal(/[\u0000-\u001f\u007f]/.test(created.title), false);
+    }
     const countAfterMatch = subscriptions.length;
     const reordered = {
       rules: [

@@ -10,13 +10,15 @@ type FilterObject = Record<string, unknown>;
 type ManageAction = "create" | "update" | "pause" | "resume";
 
 const MANAGE_KEYS: Record<ManageAction, readonly string[]> = {
-  create: ["action", "source_id", "filter"],
-  update: ["action", "subscription_id", "filter"],
+  create: ["action", "source_id", "title", "filter"],
+  update: ["action", "subscription_id", "title", "filter"],
   pause: ["action", "subscription_id"],
   resume: ["action", "subscription_id"],
 };
 const UPDATE_FILTER_KEYS = new Set(["rules", "conditions", "exclude_actors"]);
 const PREVIEW_KEYS = ["source_id", "subscription_id", "filter", "event_id"];
+const MAX_TITLE_CODE_POINTS = 120;
+const TITLE_CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
 function isRecord(value: unknown): value is FilterObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -31,6 +33,17 @@ function rejectUnknownKeys(value: FilterObject, allowed: readonly string[], what
 function requireId(value: unknown, field: string): string {
   if (typeof value !== "string" || value.length === 0) throw invalid("args", `${field} must be a non-empty string`);
   return value;
+}
+
+function validateTitle(value: unknown): string {
+  if (typeof value !== "string") throw invalid("args", "title must be a string");
+  const trimmed = value.trim();
+  if (trimmed.length === 0) throw invalid("args", "title must not be empty");
+  if (TITLE_CONTROL_CHARACTERS.test(trimmed)) throw invalid("args", "title must not contain control characters");
+  let codePoints = 0;
+  for (const _codePoint of trimmed) codePoints += 1;
+  if (codePoints > MAX_TITLE_CODE_POINTS) throw invalid("args", "title must be at most 120 Unicode code points");
+  return trimmed;
 }
 
 function validateFilter(value: unknown, what: string): FilterObject {
@@ -125,10 +138,12 @@ export async function manageSubscription(rawArgs: unknown, deps: SessionTools) {
 
   if (action === "create") {
     const sourceId = requireId(rawArgs.source_id, "source_id");
+    const title = validateTitle(rawArgs.title);
     const filter = rawArgs.filter === undefined ? undefined : validateFilter(rawArgs.filter, "create filter");
     const ensured = await deps.tools.events_ensure_subscription({
       consumer_id: deps.consumerId,
       source_id: sourceId,
+      title,
       ...(filter === undefined ? {} : { filter }),
     });
     return {
@@ -141,14 +156,23 @@ export async function manageSubscription(rawArgs: unknown, deps: SessionTools) {
 
   if (action === "update") {
     const subscriptionId = requireId(rawArgs.subscription_id, "subscription_id");
-    const patch = validateUpdateFilter(rawArgs.filter);
+    const hasTitle = rawArgs.title !== undefined;
+    const hasFilter = rawArgs.filter !== undefined;
+    if (!hasTitle && !hasFilter) throw invalid("args", "update requires at least one of title or filter");
+    const title = hasTitle ? validateTitle(rawArgs.title) : undefined;
+    const patch = hasFilter ? validateUpdateFilter(rawArgs.filter) : undefined;
     const current = await deps.ownedSubscription(subscriptionId);
-    const existingFilter: FilterObject = validateFilter(current.filter, "stored filter");
-    const merged = mergeUpdateFilter(existingFilter, patch);
-    if (sameSubscriptionFilter(existingFilter, merged)) {
+    const changes: Record<string, unknown> = {};
+    if (title !== undefined && title !== (typeof current.title === "string" ? current.title : undefined)) changes.title = title;
+    if (patch !== undefined) {
+      const existingFilter: FilterObject = validateFilter(current.filter, "stored filter");
+      const merged = mergeUpdateFilter(existingFilter, patch);
+      if (!sameSubscriptionFilter(existingFilter, merged)) changes.filter = merged;
+    }
+    if (Object.keys(changes).length === 0) {
       return { action: "update" as const, changed: false, subscription: current };
     }
-    const updated = await deps.client.patchSubscription(subscriptionId, { filter: merged });
+    const updated = await deps.client.patchSubscription(subscriptionId, changes);
     return { action: "update" as const, changed: true, subscription: updated };
   }
 

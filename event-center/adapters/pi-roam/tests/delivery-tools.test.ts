@@ -29,6 +29,7 @@ const SUBSCRIPTION = {
   id: "sub-1",
   consumer_id: CONSUMER_ID,
   source_id: "src-1",
+  title: "Issue watch",
   enabled: true,
   filter: { types: ["github.issue.opened"] },
   scope_mode: "current",

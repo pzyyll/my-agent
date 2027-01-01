@@ -910,7 +910,7 @@ function ListView({
             <InfoRow
               key={routine.subscriptionId}
               leading={<WarningIcon aria-hidden="true" />}
-              label={routine.name}
+              label={routine.title}
               value={t("viewAction")}
               description={t("attentionFailed")}
               onClick={() => void onOpen(routine.subscriptionId)}
@@ -1115,7 +1115,7 @@ function RoutineRow({
             <LinkIcon aria-hidden="true" />
           )}
           <span className={styles.entryText}>
-            <b>{routine.name}</b>
+            <b>{routine.title}</b>
             <span className={styles.entryMeta}>
               <span className={styles.preview}>{typeSummary(routine, t)}</span>
               {routine.hasInstructions ? <span className={styles.tag}>{t("instructionsConfigured")}</span> : null}
@@ -1129,7 +1129,7 @@ function RoutineRow({
           <ToggleSwitch
             checked={routine.enabled}
             disabled={!canEdit || pending}
-            label={t("enableRoutine", routine.name)}
+            label={t("enableRoutine", routine.title)}
             onChange={(next) => void toggle(next)}
           />
         </div>
@@ -1176,7 +1176,7 @@ function DetailView({
   const streamLabel = streamInfo(stream, t);
   return (
     <>
-      <div className={styles.detailTitle}>{routine.name}</div>
+      <div className={styles.detailTitle}>{routine.title}</div>
       {routine.repository ? <div className={styles.note}>{routine.repository}</div> : null}
       <div style={{ height: 16 }} />
       <div className={styles.detailGrid}>
@@ -1601,7 +1601,7 @@ function EnableRow({
         <ToggleSwitch
           checked={routine.enabled}
           disabled={!canEdit || pending}
-          label={t("enableRoutine", routine.name)}
+          label={t("enableRoutine", routine.title)}
           onChange={(next) => void toggle(next)}
         />
       </div>
@@ -1896,7 +1896,7 @@ function PairingView({
 function TechView({ routine, t }: { readonly routine: Routine; readonly t: RoutinesWords }) {
   return (
     <>
-      <div className={styles.note}>{routine.name}</div>
+      <div className={styles.note}>{routine.title}</div>
       <Group>
         <InfoRow
           label={t("consumerId")}
@@ -1949,7 +1949,7 @@ function LogView({
         : undefined;
   return (
     <>
-      <div className={styles.note}>{routine.name}</div>
+      <div className={styles.note}>{routine.title}</div>
       <Group>
         <InfoRow
           label={friendlyType(delivery.type, t)}
@@ -2002,7 +2002,7 @@ function ConfirmView({
 }) {
   return (
     <>
-      <div className={styles.note}>{t("confirmBody", routine.name)}</div>
+      <div className={styles.note}>{t("confirmBody", routine.title)}</div>
       {removeFailed ? (
         <div className={styles.alert} role="alert">
           {t("removeFailed")}

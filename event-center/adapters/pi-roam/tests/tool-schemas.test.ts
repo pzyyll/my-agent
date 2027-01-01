@@ -90,7 +90,7 @@ const decode = (verb: Verb, args: unknown): any =>
 const rejects = (verb: Verb, args: unknown) => assert.throws(() => decode(verb, args), /Validation failed|Invalid arguments/);
 const acceptsOutput = (verb: Verb, value: unknown, what = verb) =>
   assert.equal(checkValue(tool(verb).structuredOutputSchema, value), undefined, `${what} output rejected: ${checkValue(tool(verb).structuredOutputSchema, value)}`);
-const rejectsOutput = (verb: Verb, value: unknown, what = verb) =>
+const rejectsOutput = (verb: Verb, value: unknown, what: string = verb) =>
   assert.notEqual(checkValue(tool(verb).structuredOutputSchema, value), undefined, `${what} output unexpectedly accepted`);
 
 const source = {
@@ -107,6 +107,7 @@ const subscription = {
   id: "sub-1",
   consumer_id: "consumer-1",
   source_id: "src-1",
+  title: "Acme issues",
   enabled: true,
   filter: { types: ["github.issue.opened"] },
   scope_mode: "current",
@@ -114,7 +115,8 @@ const subscription = {
   updated_at: "2026-12-31T00:00:00Z",
 };
 // Some worker tests return subscriptions without scope_mode and timestamps; the schema must accept both.
-const minimalSubscription = { id: "sub-2", consumer_id: "consumer-1", source_id: "src-2", enabled: true, filter: {} };
+const minimalSubscription = { id: "sub-2", consumer_id: "consumer-1", source_id: "src-2", title: "Minimal watch", enabled: true, filter: {} };
+const { title: _subscriptionTitle, ...untitledSubscription } = subscription;
 const condition = { field: "conclusion", operator: "in", values: ["failure", 1, "1", true, "true"] };
 const legacyFilter = { types: ["github.issue.opened"], conditions: [], exclude_actors: ["dependabot[bot]"] };
 const rulesFilter = { rules: [{ type: "github.issue.opened", conditions: [] }], exclude_actors: ["blocked"] };
@@ -280,7 +282,7 @@ test("defaults and limits of the kept tools remain machine-readable and describe
   assert.match(tool("resume").description, /shared source/);
 
   const manageText = tool("manage_subscription").description;
-  for (const expected of ["create", "update", "pause", "resume", "pending_repair", "subscription_filter_mismatch", "subscription_disabled", "exclude_actors", "compare-and-swap"]) {
+  for (const expected of ["create", "update", "pause", "resume", "pending_repair", "subscription_filter_mismatch", "subscription_disabled", "exclude_actors", "compare-and-swap", "title"]) {
     assert.ok(manageText.includes(expected), `manage_subscription description mentions ${expected}`);
   }
   assert.match(tool("preview_subscription").description, /50/);
@@ -295,24 +297,41 @@ test("defaults and limits of the kept tools remain machine-readable and describe
 });
 
 test("manage_subscription accepts only the fields of its action and never silently drops nulls or unknown fields", () => {
-  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1" }), { action: "create", source_id: "src-1" });
-  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", filter: {} }).filter, {});
-  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", filter: legacyFilter }).filter, legacyFilter);
-  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", filter: rulesFilter }).filter, rulesFilter);
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", title: "My watch" }), { action: "create", source_id: "src-1", title: "My watch" });
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", title: "My watch", filter: {} }).filter, {});
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", title: "My watch", filter: legacyFilter }).filter, legacyFilter);
+  assert.deepEqual(decode("manage_subscription", { action: "create", source_id: "src-1", title: "My watch", filter: rulesFilter }).filter, rulesFilter);
 
   rejects("manage_subscription", { action: "create" });
-  rejects("manage_subscription", { action: "create", source_id: "src-1", subscription_id: "sub-1" });
-  rejects("manage_subscription", { action: "create", source_id: "src-1", filter: null });
-  rejects("manage_subscription", { action: "create", source_id: "src-1", surprise: true });
-  rejects("manage_subscription", { action: "create", source_id: "src-1", filter: { types: ["x"], rules: [{ type: "x" }] } });
-  rejects("manage_subscription", { action: "create", source_id: "src-1", filter: { rules: [] } });
+  rejects("manage_subscription", { action: "create", source_id: "src-1" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: null });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "x".repeat(121) });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "line\nbreak" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "nul\u0000title" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "del\u007ftitle" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "x".repeat(120) + "😀" });
+  assert.equal(decode("manage_subscription", { action: "create", source_id: "src-1", title: "😀".repeat(120) }).title, "😀".repeat(120));
+  rejects("manage_subscription", { action: "create", source_id: "src-1", subscription_id: "sub-1", title: "My watch" });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "My watch", filter: null });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "My watch", surprise: true });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "My watch", filter: { types: ["x"], rules: [{ type: "x" }] } });
+  rejects("manage_subscription", { action: "create", source_id: "src-1", title: "My watch", filter: { rules: [] } });
 
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", title: "Renamed" }), { action: "update", subscription_id: "sub-1", title: "Renamed" });
+  assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", title: "Renamed", filter: { exclude_actors: [] } }).filter, { exclude_actors: [] });
   assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: [] } }).filter, { conditions: [] });
   assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { exclude_actors: [] } }).filter, { exclude_actors: [] });
   assert.deepEqual(decode("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules, exclude_actors: ["bot"] } }).filter, { rules, exclude_actors: ["bot"] });
   rejects("manage_subscription", { action: "update", subscription_id: "sub-1" });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", title: null });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", title: "" });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", title: "x".repeat(121) });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", title: "line\rbreak" });
   rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: {} });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", title: "Renamed", filter: {} });
   rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { types: ["github.issue.opened"] } });
+  rejects("manage_subscription", { action: "update", subscription_id: "sub-1", title: "Renamed", filter: { types: ["github.issue.opened"] } });
   rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules, conditions: [] } });
   rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { rules: [] } });
   rejects("manage_subscription", { action: "update", subscription_id: "sub-1", filter: { conditions: null } });
@@ -326,6 +345,9 @@ test("manage_subscription accepts only the fields of its action and never silent
   rejects("manage_subscription", { action: "pause" });
   rejects("manage_subscription", { action: "resume" });
   rejects("manage_subscription", { action: "pause", subscription_id: "sub-1", filter: { exclude_actors: [] } });
+  rejects("manage_subscription", { action: "pause", subscription_id: "sub-1", title: "Renamed" });
+  rejects("manage_subscription", { action: "resume", subscription_id: "sub-1", title: "Renamed" });
+  rejects("manage_subscription", { action: "pause", subscription_id: "sub-1", title: null });
   rejects("manage_subscription", { action: "resume", subscription_id: "sub-1", source_id: "src-1" });
   rejects("manage_subscription", { action: "resume", source_id: "src-1" });
   rejects("manage_subscription", { action: "delete", subscription_id: "sub-1" });
@@ -515,6 +537,9 @@ test("output schemas accept actual arrays and page objects for list_sources, lis
   acceptsOutput("list_subscriptions", [minimalSubscription]);
   acceptsOutput("list_subscriptions", { items: [subscription], next_cursor: "cursor-2" });
   rejectsOutput("list_subscriptions", { items: [{ ...subscription, enabled: "yes" }] });
+  rejectsOutput("list_subscriptions", [untitledSubscription], "list_subscriptions without title");
+  rejectsOutput("list_subscriptions", [{ ...subscription, title: "" }], "empty subscription title");
+  rejectsOutput("list_subscriptions", [{ ...subscription, title: "line\nbreak" }], "multi-line subscription title");
 
   acceptsOutput("history", []);
   acceptsOutput("history", [event]);
@@ -554,6 +579,7 @@ test("output schemas describe management, lookup and preview results", () => {
 
   acceptsOutput("get_subscription", subscription);
   acceptsOutput("get_subscription", minimalSubscription);
+  rejectsOutput("get_subscription", untitledSubscription, "subscription without title");
   rejectsOutput("get_subscription", { items: [subscription] });
   rejectsOutput("get_subscription", { ...minimalSubscription, enabled: "yes" });
 

@@ -632,10 +632,12 @@ test("real Go Event Center server + Pi host: one-time link pairing, receiver-onl
       action: "create",
       consumer_id: consumer.id,
       source_id: source.id,
+      title: "Acme issue triage",
       filter: { types: ["github.issue.opened", "github.pull_request.*"] },
     });
     const subscription = createdSubscription.subscription;
     assert.equal(subscription.consumer_id, consumer.id);
+    assert.equal(subscription.title, "Acme issue triage");
     assert.equal(subscription.enabled, true);
     const subId = subscription.id as string;
 
@@ -700,7 +702,7 @@ test("real Go Event Center server + Pi host: one-time link pairing, receiver-onl
     assert.equal(snapshot.connection.consumerId, consumer.id);
     assert.equal(snapshot.items.length, 1);
     assert.equal(snapshot.items[0].subscriptionId, subId);
-    assert.equal(snapshot.items[0].name, "GitHub acme/real");
+    assert.equal(snapshot.items[0].title, "Acme issue triage", "Routines shows the subscription title");
     assert.equal(snapshot.items[0].repository, "acme/real");
     assert.equal(snapshot.items[0].consumerId, consumer.id);
     assert.equal(JSON.stringify(snapshot).includes(token1), false, "snapshot never contains the receiver token");
@@ -976,6 +978,7 @@ test("real Go Event Center server + Pi host: one-time link pairing, receiver-onl
       action: "create",
       consumer_id: independentConsumer.id,
       source_id: source.id,
+      title: "Independent issue watch",
       filter: { types: ["github.issue.opened"] },
     });
     const independentSubId = independentSubResult.subscription.id as string;
@@ -1058,6 +1061,23 @@ test("real Go Event Center server + Pi host: one-time link pairing, receiver-onl
     assert.equal(afterProvider.connection.connectionId, connection2Id);
     assert.equal(afterProvider.items.length, 1);
 
+    // 6b2) Real MCP title-only update is trimmed, returns the updated title and appears in Routines without
+    // changing the filter, enabled state or instructions.
+    const renamedTitle = await toolOK(mcp, "manage_subscription", {
+      action: "update", subscription_id: subId, title: "  Acme triage renamed  ",
+    });
+    assert.equal(renamedTitle.subscription.title, "Acme triage renamed", "MCP title-only update returns the trimmed title");
+    assert.equal(renamedTitle.subscription.enabled, true);
+    assert.equal(renamedTitle.subscription.instructions ?? "", "", "title-only update leaves instructions empty");
+    assert.deepEqual(renamedTitle.subscription.filter, subscription.filter, "title-only update preserves the filter");
+    const renamedSnapshot = await routines.list({}, context);
+    const renamedItem = renamedSnapshot.items.find((item: any) => item.subscriptionId === subId);
+    assert.ok(renamedItem, "the renamed subscription stays in Routines");
+    assert.equal(renamedItem.title, "Acme triage renamed", "Routines displays the updated subscription title");
+    assert.equal(renamedItem.repository, "acme/real");
+    assert.deepEqual(renamedItem.types, subscription.filter.types);
+    assert.equal((await api("GET", `/api/v1/subscriptions/${subId}`)).title, "Acme triage renamed");
+
     // 6c) Persistent subscription instructions: real MCP/REST edits feed signed events, two subscriptions on the same
     // Session inject independently with their own revisions, replay keeps one input, edits and restart use fresh claim
     // snapshots without local copies, and conflicts never persist or echo the rejected body.
@@ -1071,12 +1091,14 @@ test("real Go Event Center server + Pi host: one-time link pairing, receiver-onl
     });
     const subA1 = updatedA1.subscription;
     assert.equal(subA1.instructions, instrA1);
+    assert.equal(subA1.title, "Acme triage renamed", "instructions update preserves the subscription title");
     assert.equal(subA1.instructions_revision, 1);
     assert.equal(subA1.instructions_updated_by, "mcp");
     assert.equal(Number.isFinite(Date.parse(subA1.instructions_updated_at)), true, "MCP update returns RFC3339 instructions_updated_at");
     const restSubB = await api("POST", "/api/v1/subscriptions", {
-      consumer_id: consumer.id, source_id: source.id, filter: { types: ["github.issue.opened"] }, instructions: instrB,
+      consumer_id: consumer.id, source_id: source.id, title: "Rule B watch", filter: { types: ["github.issue.opened"] }, instructions: instrB,
     });
+    assert.equal(restSubB.title, "Rule B watch");
     assert.equal(restSubB.instructions, instrB);
     assert.equal(restSubB.instructions_revision, 1);
     assert.equal(restSubB.instructions_updated_by, "management");
@@ -1252,6 +1274,7 @@ test("real Go Event Center server + Pi host: one-time link pairing, receiver-onl
       action: "create",
       consumer_id: legacyConsumer.id,
       source_id: source.id,
+      title: "Legacy issue watch",
       filter: { types: ["github.issue.opened"] },
     });
     const legacySubId = legacySubResult.subscription.id as string;

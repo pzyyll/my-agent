@@ -120,7 +120,7 @@ export const messages = eventCenterPlugin.messages({
     emptyBody: "After this session subscribes to events, its sources, connection status, and recent deliveries show here.",
     summaryCurrent: "This session",
     summaryCounts: (enabled: number, paused: number) => `${enabled} enabled · ${paused} paused`,
-    enableRoutine: (name: string) => `Enable ${name}`,
+    enableRoutine: (title: string) => `Enable ${title}`,
     listSwitchScope: "Switches affect this session only.",
     listSwitchNote:
       "Switches affect this session only and never pause a shared source. Turning a subscription off stops new matches only; deliveries already queued can still be claimed.",
@@ -229,8 +229,8 @@ export const messages = eventCenterPlugin.messages({
     noConfirmation: "None",
     unknownTime: "Unknown",
     confirmTitle: "Remove subscription?",
-    confirmBody: (name: string) =>
-      `This session will stop receiving new events for “${name}”. Removing it also deletes this subscription's delivery records. Shared sources, webhooks, and other sessions are unaffected.`,
+    confirmBody: (title: string) =>
+      `This session will stop receiving new events for “${title}”. Removing it also deletes this subscription's delivery records. Shared sources, webhooks, and other sessions are unaffected.`,
     confirmRemove: "Remove subscription",
     cancel: "Cancel",
     removeFailed: "The subscription was not removed and is unchanged. Try again.",
@@ -356,7 +356,7 @@ export const messages = eventCenterPlugin.messages({
     emptyBody: "会话订阅事件后，来源、连接状态和最近投递将显示在这里。",
     summaryCurrent: "当前会话",
     summaryCounts: (enabled: number, paused: number) => `${enabled} 已启用 · ${paused} 已暂停`,
-    enableRoutine: (name: string) => `启用 ${name}`,
+    enableRoutine: (title: string) => `启用 ${title}`,
     listSwitchScope: "开关只影响当前会话。",
     listSwitchNote:
       "开关只影响当前会话，不会暂停共享事件源。关闭订阅只停止新匹配，已排队的投递仍会被领取。",
@@ -462,8 +462,8 @@ export const messages = eventCenterPlugin.messages({
     noConfirmation: "无",
     unknownTime: "未知",
     confirmTitle: "移除订阅？",
-    confirmBody: (name: string) =>
-      `当前会话将不再接收「${name}」的新事件。移除会同时清除该订阅的投递记录；共享事件源、Webhook 和其他会话不受影响。`,
+    confirmBody: (title: string) =>
+      `当前会话将不再接收「${title}」的新事件。移除会同时清除该订阅的投递记录；共享事件源、Webhook 和其他会话不受影响。`,
     confirmRemove: "确认移除",
     cancel: "取消",
     removeFailed: "移除失败，订阅仍然保留。请重试。",

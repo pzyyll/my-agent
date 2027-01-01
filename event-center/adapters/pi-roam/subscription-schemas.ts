@@ -1,7 +1,7 @@
 // Input and output contracts for session subscription management, lookup and preview. These schemas use only
 // Pi Roam v1 builders and reuse the subscription filter/result schemas from tool-schemas.ts; no server imports.
 import { arr, bool, described, int, nul, obj, oneOf, opt, str, union } from "@earendil-works/pi-roam/v1";
-import { PendingRepair, rejectNullFields, Subscription, SubscriptionFilter } from "./tool-schemas.ts";
+import { PendingRepair, rejectNullFields, Subscription, SubscriptionFilter, SubscriptionTitle } from "./tool-schemas.ts";
 
 // Scope-affecting optional fields accept null in their property schema (so the decoder keeps it) and the parent
 // object rejects explicit nulls through tool-schemas.ts rejectNullFields.
@@ -11,17 +11,18 @@ const nullableFilter = (description: string) => described(union([SubscriptionFil
 
 export const manageSubscriptionDescription =
   "Manages this session's Event Center subscriptions. action selects the exact input fields. " +
-  "create requires source_id and optional filter and uses the ensure result: an equivalent existing subscription is reused without writing; a disabled or differing existing subscription is never overwritten and returns pending_repair with subscription_disabled or subscription_filter_mismatch. " +
-  "update requires subscription_id and filter: a non-empty patch with rules OR legacy conditions plus optional exclude_actors, or exclude_actors alone. types cannot be patched; mixed forms, explicit nulls, unknown fields and empty rules are rejected. update preserves omitted fields, replaces arrays, allows [] to clear conditions or exclude_actors, removes top-level types and conditions when rules are set, refuses conditions on rule filters, preserves scope, ownership and enabled state, makes at most one PATCH, and does not write when the resulting state is identical. " +
-  "pause and resume accept only subscription_id and PATCH enabled only. Returns { action, changed, subscription, pending_repair? }. Foreign or missing subscription ids fail identically. Keep unsubscribe separate for deletion. update is read/merge/write, not a server-side compare-and-swap; another editor can change the subscription between the read and the PATCH.";
+  "create requires source_id and title (trimmed, 1-120 characters, no control characters) and optional filter and uses the ensure result: an equivalent existing subscription is reused without writing; a disabled or differing existing subscription is never overwritten and returns pending_repair with subscription_disabled or subscription_filter_mismatch. " +
+  "update requires subscription_id and at least one of title or filter. title alone changes only the title and preserves the filter; when title is omitted the stored title is preserved. filter is a non-empty patch with rules OR legacy conditions plus optional exclude_actors, or exclude_actors alone. types cannot be patched; mixed forms, explicit nulls, unknown fields and empty rules are rejected. update preserves omitted fields, replaces arrays, allows [] to clear conditions or exclude_actors, removes top-level types and conditions when rules are set, refuses conditions on rule filters, preserves scope, ownership and enabled state, makes at most one PATCH, and does not write when the resulting state is identical. " +
+  "pause and resume accept only subscription_id and PATCH enabled only; they reject title. Returns { action, changed, subscription, pending_repair? } with the stored subscription including its current title. Foreign or missing subscription ids fail identically. Keep unsubscribe separate for deletion. update is read/merge/write, not a server-side compare-and-swap; another editor can change the subscription between the read and the PATCH.";
 
 const manageSubscriptionBase = obj({
   action: described(oneOf("create", "update", "pause", "resume"), 'Required action: "create", "update", "pause" or "resume". Each action accepts only its documented fields.'),
   source_id: opt(nullableId("Event Center source id; required for create and rejected for other actions.")),
   subscription_id: opt(nullableId("Subscription id owned by this session; required for update, pause and resume and rejected for create.")),
+  title: opt(described(union([SubscriptionTitle, nul()]), "Create: required subscription title (trimmed, 1-120 Unicode code points, no control characters). Update: optional title; when supplied it must satisfy the same bounds and only the title changes, and when omitted the stored title is preserved. Rejected for pause and resume.")),
   filter: opt(nullableFilter(
     "For create: optional full subscription filter (legacy top-level form or rules form, never mixed), default {} matching all events. " +
-    "For update: required non-empty patch object containing rules OR conditions plus optional exclude_actors, or exclude_actors alone; types, explicit nulls and unknown fields are rejected, and [] clears conditions or exclude_actors.",
+    "For update: non-empty patch object containing rules OR conditions plus optional exclude_actors, or exclude_actors alone; types, explicit nulls and unknown fields are rejected, and [] clears conditions or exclude_actors.",
   )),
 }, { description: "Arguments for manage_subscription." });
 
@@ -30,12 +31,13 @@ export const manageSubscriptionParameters = rejectNullFields({
   allOf: [
     {
       if: { required: ["action"], properties: { action: { const: "create" } } },
-      then: { required: ["source_id"], not: { required: ["subscription_id"] } },
+      then: { required: ["source_id", "title"], not: { required: ["subscription_id"] } },
     },
     {
       if: { required: ["action"], properties: { action: { const: "update" } } },
       then: {
-        required: ["subscription_id", "filter"],
+        required: ["subscription_id"],
+        anyOf: [{ required: ["title"] }, { required: ["filter"] }],
         not: { required: ["source_id"] },
         properties: {
           filter: {
@@ -47,14 +49,14 @@ export const manageSubscriptionParameters = rejectNullFields({
     },
     {
       if: { required: ["action"], properties: { action: { const: "pause" } } },
-      then: { required: ["subscription_id"], not: { anyOf: [{ required: ["source_id"] }, { required: ["filter"] }] } },
+      then: { required: ["subscription_id"], not: { anyOf: [{ required: ["source_id"] }, { required: ["filter"] }, { required: ["title"] }] } },
     },
     {
       if: { required: ["action"], properties: { action: { const: "resume" } } },
-      then: { required: ["subscription_id"], not: { anyOf: [{ required: ["source_id"] }, { required: ["filter"] }] } },
+      then: { required: ["subscription_id"], not: { anyOf: [{ required: ["source_id"] }, { required: ["filter"] }, { required: ["title"] }] } },
     },
   ],
-}, ["source_id", "subscription_id", "filter"], "manage_subscription arguments. action selects the exact fields: create takes source_id and optional filter; update takes subscription_id and a filter patch; pause and resume take only subscription_id. Explicit nulls are rejected, not dropped.");
+}, ["source_id", "subscription_id", "title", "filter"], "manage_subscription arguments. action selects the exact fields: create takes source_id, title and optional filter; update takes subscription_id and at least one of title or filter; pause and resume take only subscription_id and reject title. Explicit nulls are rejected, not dropped.");
 
 export const manageSubscriptionResult = obj({
   action: described(oneOf("create", "update", "pause", "resume"), "The action that was requested."),
