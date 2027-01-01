@@ -147,7 +147,21 @@ func subscriptionAPI(r store.SubscriptionRow) gen.Subscription {
 	if scopeMode == "" {
 		scopeMode = "current"
 	}
-	return gen.Subscription{Id: uid(r.ID), ConsumerId: uid(r.ConsumerID), SourceId: uid(r.SourceID), Enabled: r.Enabled, Filter: filter, ScopeMode: gen.SubscriptionScopeMode(scopeMode), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	instructions := gen.SubscriptionInstructions(r.Instructions)
+	revision := r.InstructionsRevision
+	updatedAt := r.InstructionsUpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = r.CreatedAt
+	}
+	updatedBy := gen.SubscriptionInstructionsUpdatedBy(r.InstructionsUpdatedBy)
+	if updatedBy == "" {
+		updatedBy = gen.SubscriptionInstructionsUpdatedByLegacy
+	}
+	return gen.Subscription{
+		Id: uid(r.ID), ConsumerId: uid(r.ConsumerID), SourceId: uid(r.SourceID), Enabled: r.Enabled, Filter: filter,
+		ScopeMode: gen.SubscriptionScopeMode(scopeMode), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		Instructions: &instructions, InstructionsRevision: &revision, InstructionsUpdatedAt: &updatedAt, InstructionsUpdatedBy: &updatedBy,
+	}
 }
 
 func eventAPI(e store.EventRow) gen.Event {

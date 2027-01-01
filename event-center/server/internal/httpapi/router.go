@@ -56,8 +56,9 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	r.Use(managementMiddleware(srv))
 	r.Use(hookBodyMiddleware(srv.cfg.BodyLimitBytes, srv.metrics))
 	r.Use(mcpBodyLimitMiddleware(srv.cfg.BodyLimitBytes))
-	r.Use(receiverBodyLimitMiddleware(srv.cfg.BodyLimitBytes))
+	r.Use(receiverBodyLimitMiddleware(srv.cfg.BodyLimitBytes, srv.cfg.ManagementBodyLimitBytes))
 	r.Use(connectionBodyGuardMiddleware())
+	r.Use(subscriptionPayloadGuardMiddleware())
 	r.Use(newRequestValidationMiddleware(srv.cfg))
 	registerRoutes(r, srv)
 	return r
@@ -128,34 +129,71 @@ func requestLogger(logger *zap.Logger) gin.HandlerFunc {
 	}
 }
 
-// receiverBodyLimitMiddleware bounds body reads on the independent receiver surface, including the public pair
-// endpoint, before schema validation or strict binding. It returns the same RFC 9457 problem shape as other limits.
-func receiverBodyLimitMiddleware(limit int64) gin.HandlerFunc {
-	if limit <= 0 {
-		limit = 1 << 20
+// boundedSubscriptionBodyKey carries the bounded raw request body from receiverBodyLimitMiddleware to
+// subscriptionPayloadGuardMiddleware for the three guarded subscription routes only, so the guard never reads the
+// request stream a second time.
+const boundedSubscriptionBodyKey = "bounded_subscription_request_body"
+
+// isManagementSubscriptionMutation limits bounded body reads and payload inspection to the two management
+// subscription routes whose optional instruction pointers need explicit-null guarding. Other management routes keep
+// their existing behavior.
+func isManagementSubscriptionMutation(method, fullPath string) bool {
+	switch method {
+	case http.MethodPost:
+		return fullPath == "/api/v1/subscriptions"
+	case http.MethodPatch:
+		return fullPath == "/api/v1/subscriptions/:id"
+	}
+	return false
+}
+
+// receiverBodyLimitMiddleware bounds body reads on the independent receiver surface (including the public pair
+// endpoint) with receiverLimit and on management subscription create/update routes with managementLimit, before
+// schema validation or strict binding. Both limits are separate because management subscription bodies carry
+// structured filters and up to 16000-code-point instructions; a small webhook/receiver limit must not reject valid
+// management payloads. It returns the same RFC 9457 problem shape as other limits, aborts on read failures so
+// partial bodies never reach downstream handlers, and hands the bounded bytes to the subscription payload guard
+// through the gin context.
+func receiverBodyLimitMiddleware(receiverLimit, managementLimit int64) gin.HandlerFunc {
+	if receiverLimit <= 0 {
+		receiverLimit = 1 << 20
+	}
+	if managementLimit <= 0 {
+		managementLimit = 1 << 20
 	}
 	return func(c *gin.Context) {
-		if !isReceiverPath(c.Request.URL.Path) || c.Request.Body == nil || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+		isReceiver := isReceiverPath(c.Request.URL.Path)
+		isManagement := isManagementSubscriptionMutation(c.Request.Method, c.FullPath())
+		if (!isReceiver && !isManagement) || c.Request.Body == nil || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
 			c.Next()
 			return
 		}
-		if c.Request.ContentLength > limit {
+		effective := receiverLimit
+		if isManagement {
+			effective = managementLimit
+		}
+		if c.Request.ContentLength > effective {
 			writeProblem(c, http.StatusRequestEntityTooLarge, "payload_too_large", "Payload Too Large", "request body exceeds limit")
 			c.Abort()
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
+		body, err := io.ReadAll(io.LimitReader(c.Request.Body, effective+1))
 		if err != nil {
 			writeProblem(c, http.StatusBadRequest, "bad_request", "Bad Request", "could not read request body")
 			c.Abort()
 			return
 		}
-		if int64(len(body)) > limit {
+		if int64(len(body)) > effective {
 			writeProblem(c, http.StatusRequestEntityTooLarge, "payload_too_large", "Payload Too Large", "request body exceeds limit")
 			c.Abort()
 			return
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		// Only the three subscription payload guard routes keep the raw bytes; receiver pairing codes and other
+		// receiver bodies are bounded and restored but never retained in the gin context.
+		if isSubscriptionGuardRoute(c.Request.Method, c.FullPath()) {
+			c.Set(boundedSubscriptionBodyKey, body)
+		}
 		c.Next()
 	}
 }

@@ -27,7 +27,8 @@ func (s *Store) ListReceiverSubscriptions(ctx context.Context, consumerID uuid.U
 		cursorAt, cursorID = &t, &id
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode
+		SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
+		       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
 		FROM subscriptions
 		WHERE consumer_id = $1
 		  AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid))
@@ -59,7 +60,8 @@ type rowScanner interface {
 func scanReceiverSubscription(row rowScanner) (SubscriptionRow, error) {
 	var r SubscriptionRow
 	var filter []byte
-	if err := row.Scan(&r.ID, &r.ConsumerID, &r.SourceID, &r.Enabled, &filter, &r.CreatedAt, &r.UpdatedAt, &r.ScopeMode); err != nil {
+	if err := row.Scan(&r.ID, &r.ConsumerID, &r.SourceID, &r.Enabled, &filter, &r.CreatedAt, &r.UpdatedAt, &r.ScopeMode,
+		&r.Instructions, &r.InstructionsRevision, &r.InstructionsUpdatedAt, &r.InstructionsUpdatedBy); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SubscriptionRow{}, fmt.Errorf("%w: subscription", ErrNotFound)
 		}
@@ -72,7 +74,8 @@ func scanReceiverSubscription(row rowScanner) (SubscriptionRow, error) {
 // GetReceiverSubscription reads one subscription only when it belongs to consumerID.
 func (s *Store) GetReceiverSubscription(ctx context.Context, consumerID, id uuid.UUID) (SubscriptionRow, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode
+		SELECT id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
+		       instructions, instructions_revision, instructions_updated_at, instructions_updated_by
 		FROM subscriptions
 		WHERE id = $1 AND consumer_id = $2`, id, consumerID)
 	return scanReceiverSubscription(row)
@@ -85,8 +88,52 @@ func (s *Store) PatchReceiverSubscriptionEnabled(ctx context.Context, consumerID
 		UPDATE subscriptions
 		SET enabled = $3, updated_at = now()
 		WHERE id = $1 AND consumer_id = $2
-		RETURNING id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode`, id, consumerID, enabled)
+		RETURNING id, consumer_id, source_id, enabled, filter, created_at, updated_at, scope_mode,
+		          instructions, instructions_revision, instructions_updated_at, instructions_updated_by`, id, consumerID, enabled)
 	return scanReceiverSubscription(row)
+}
+
+// PatchReceiverSubscriptionInstructions replaces instructions on a subscription owned by consumerID. Ownership, CAS
+// revision compare and the revision history write happen under one row lock in a single transaction; a cross-consumer
+// id maps to ErrNotFound and a stale revision to ErrInstructionsConflict.
+func (s *Store) PatchReceiverSubscriptionInstructions(ctx context.Context, consumerID, id uuid.UUID, instructions string, expected int64) (SubscriptionRow, error) {
+	if err := ValidateInstructions(instructions); err != nil {
+		return SubscriptionRow{}, err
+	}
+	if expected < 0 {
+		return SubscriptionRow{}, fmt.Errorf("%w: expected_revision must be non-negative", ErrInvalid)
+	}
+	var out SubscriptionRow
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		locked, err := q.GetReceiverSubscriptionForUpdate(ctx, generated.GetReceiverSubscriptionForUpdateParams{ID: id, ConsumerID: consumerID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: subscription", ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		cur := subscriptionFromGenerated(locked)
+		next := cur
+		changed, err := ApplyInstructions(&next, instructions, expected, "receiver")
+		if err != nil {
+			return err
+		}
+		if !changed {
+			out = cur
+			return nil
+		}
+		persisted, err := s.persistSubscriptionUpdate(ctx, q, cur, next)
+		if err != nil {
+			return err
+		}
+		out = persisted
+		return nil
+	})
+	if err != nil {
+		return SubscriptionRow{}, err
+	}
+	return out, nil
 }
 
 // DeleteReceiverSubscription removes one subscription (and its deliveries by cascade) only when owned by consumerID.
@@ -235,7 +282,7 @@ func (s *Store) ClaimReceiverDeliveries(ctx context.Context, connectionID uuid.U
 			return err
 		}
 		for _, candidate := range candidates {
-			d := deliveryFromGenerated(candidate)
+			d := deliveryFromClaimable(candidate)
 			token := uuid.NewString()
 			expires := time.Now().UTC().Add(leaseTTL)
 			updatedRow, err := q.LeaseDelivery(ctx, generated.LeaseDeliveryParams{
@@ -251,7 +298,12 @@ func (s *Store) ClaimReceiverDeliveries(ctx context.Context, connectionID uuid.U
 			if err != nil {
 				return eventNotFound(err)
 			}
-			claimed = append(claimed, Claimed{Delivery: updated, Event: eventFromGenerated(evRow)})
+			claimed = append(claimed, Claimed{
+				Delivery:             updated,
+				Event:                eventFromGenerated(evRow),
+				Instructions:         candidate.SubscriptionInstructions,
+				InstructionsRevision: candidate.SubscriptionInstructionsRevision,
+			})
 		}
 		return nil
 	})

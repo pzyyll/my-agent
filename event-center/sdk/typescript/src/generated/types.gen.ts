@@ -215,22 +215,46 @@ export type Subscription = {
     scope_mode: 'legacy_v1' | 'legacy_v2' | 'current';
     created_at: string;
     updated_at: string;
+    instructions?: SubscriptionInstructions;
+    /**
+     * Persisted instructions revision. Legacy rows start at 0; the first non-empty write becomes 1.
+     */
+    instructions_revision?: number;
+    /**
+     * Time of the last instructions write, or created_at for legacy rows with revision 0.
+     */
+    instructions_updated_at?: string;
+    /**
+     * Source of the last instructions write. legacy marks rows created before persistent instructions existed.
+     */
+    instructions_updated_by?: 'management' | 'receiver' | 'mcp' | 'legacy';
 };
+
+/**
+ * Persisted subscription instructions as plain text. Markdown is allowed. At most 16000 Unicode code points; NUL is rejected. The body is never written to logs, errors or traces and must not contain credentials.
+ */
+export type SubscriptionInstructions = string;
 
 export type CreateSubscriptionRequest = {
     consumer_id: string;
     source_id: string;
     enabled?: boolean;
     filter?: SubscriptionFilter;
+    instructions?: SubscriptionInstructions;
 };
 
-export type PatchSubscriptionRequest = {
+export type PatchSubscriptionRequest = unknown & {
     enabled?: boolean;
     filter?: SubscriptionFilter;
     /**
      * Set true to explicitly remove a legacy_v1 or legacy_v2 scope marker on a GitHub webhook subscription. False or omitted preserves the current marker. The stored filter is not rewritten automatically.
      */
     upgrade_scope?: boolean;
+    instructions?: SubscriptionInstructions;
+    /**
+     * Current instructions_revision observed by the caller. Required with instructions; a stale value returns 409 with problem type about:blank#instructions_conflict.
+     */
+    expected_revision?: number;
 };
 
 export type PreviewSubscriptionRequest = {
@@ -363,6 +387,15 @@ export type ClaimedDelivery = {
     lease_token: string;
     lease_expires_at: string;
     event: Event;
+    /**
+     * Subscription whose persisted instructions are snapshotted for this delivery. Optional only for compatibility with older servers.
+     */
+    subscription_id?: string;
+    instructions?: SubscriptionInstructions;
+    /**
+     * Instructions revision captured in the same claim snapshot. Optional only for compatibility with older servers.
+     */
+    instructions_revision?: number;
 };
 
 export type ClaimResponse = {
@@ -633,11 +666,16 @@ export type Receiver = {
     status: ReceiverStatus;
 };
 
-export type PatchReceiverSubscriptionRequest = {
+export type PatchReceiverSubscriptionRequest = unknown & {
     /**
-     * Pause (false) or resume (true) future matching deliveries. Does not change the filter, scope or ownership.
+     * Pause (false) or resume (true) future matching deliveries. Cannot be combined with instructions or expected_revision and does not change the filter, scope, ownership or instructions.
      */
-    enabled: boolean;
+    enabled?: boolean;
+    instructions?: SubscriptionInstructions;
+    /**
+     * Current instructions_revision observed by the caller. Required with instructions; a stale value returns 409 with problem type about:blank#instructions_conflict.
+     */
+    expected_revision?: number;
 };
 
 /**
@@ -2241,6 +2279,10 @@ export type PatchSubscriptionErrors = {
      * RFC 9457 Problem Details
      */
     404: Problem;
+    /**
+     * RFC 9457 Problem Details
+     */
+    409: Problem;
 };
 
 export type PatchSubscriptionError = PatchSubscriptionErrors[keyof PatchSubscriptionErrors];

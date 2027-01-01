@@ -11,11 +11,14 @@ SET status = CASE WHEN attempt_count >= max_attempts THEN 'dead_letter' ELSE 're
 WHERE consumer_id = sqlc.arg('consumer_id') AND status = 'leased' AND lease_expires_at <= now();
 
 -- name: ListClaimableDeliveries :many
-SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
-FROM deliveries
-WHERE consumer_id = sqlc.arg('consumer_id') AND status IN ('pending', 'retry') AND next_attempt_at <= now()
-ORDER BY next_attempt_at ASC, created_at ASC
-FOR UPDATE SKIP LOCKED
+SELECT d.id, d.subscription_id, d.consumer_id, d.event_id, d.status, d.attempt_count, d.max_attempts,
+       d.next_attempt_at, d.lease_token, d.lease_expires_at, d.acked_at, d.last_error, d.created_at, d.updated_at,
+       s.instructions AS subscription_instructions, s.instructions_revision AS subscription_instructions_revision
+FROM deliveries d
+JOIN subscriptions s ON s.id = d.subscription_id AND s.consumer_id = d.consumer_id
+WHERE d.consumer_id = sqlc.arg('consumer_id') AND d.status IN ('pending', 'retry') AND d.next_attempt_at <= now()
+ORDER BY d.next_attempt_at ASC, d.created_at ASC
+FOR UPDATE OF d SKIP LOCKED
 LIMIT sqlc.arg('limit')::bigint;
 
 -- name: LeaseDelivery :one

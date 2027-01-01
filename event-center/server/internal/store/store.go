@@ -19,10 +19,11 @@ import (
 
 // Sentinel errors mapped to HTTP responses by the API layer.
 var (
-	ErrNotFound      = errors.New("not found")
-	ErrConflict      = errors.New("conflict")
-	ErrInvalid       = errors.New("invalid")
-	ErrLeaseConflict = errors.New("lease conflict")
+	ErrNotFound             = errors.New("not found")
+	ErrConflict             = errors.New("conflict")
+	ErrInvalid              = errors.New("invalid")
+	ErrLeaseConflict        = errors.New("lease conflict")
+	ErrInstructionsConflict = errors.New("instructions_conflict")
 )
 
 // Store is the PostgreSQL-backed repository.

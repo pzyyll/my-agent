@@ -75,7 +75,13 @@ func claimedItemsAPI(claimed []store.Claimed) []gen.ClaimedDelivery {
 		if c.Delivery.LeaseToken != nil {
 			token = *c.Delivery.LeaseToken
 		}
-		items = append(items, gen.ClaimedDelivery{DeliveryId: uid(c.Delivery.ID), LeaseToken: token, LeaseExpiresAt: exp, Event: eventAPI(c.Event)})
+		subscriptionID := uid(c.Delivery.SubscriptionID)
+		instructions := gen.SubscriptionInstructions(c.Instructions)
+		revision := c.InstructionsRevision
+		items = append(items, gen.ClaimedDelivery{
+			DeliveryId: uid(c.Delivery.ID), LeaseToken: token, LeaseExpiresAt: exp, Event: eventAPI(c.Event),
+			SubscriptionId: &subscriptionID, Instructions: &instructions, InstructionsRevision: &revision,
+		})
 	}
 	return items
 }
@@ -165,8 +171,9 @@ func (s *Server) GetReceiverSubscription(ctx context.Context, req gen.GetReceive
 	return gen.GetReceiverSubscription200JSONResponse(subscriptionAPI(row)), nil
 }
 
-// PatchReceiverSubscription implements PATCH /api/v1/receiver/subscriptions/{id}. Only enabled is accepted by the
-// contract; the scoped update never writes filter, scope_mode, source_id or consumer_id.
+// PatchReceiverSubscription implements PATCH /api/v1/receiver/subscriptions/{id}. The body must be exactly
+// {enabled} or {instructions, expected_revision}; mixed, partial or extra fields are rejected. Ownership is enforced
+// by the scoped store update, which never writes filter, scope_mode, source_id or consumer_id through this path.
 func (s *Server) PatchReceiverSubscription(ctx context.Context, req gen.PatchReceiverSubscriptionRequestObject) (gen.PatchReceiverSubscriptionResponseObject, error) {
 	p, ok := receiverPrincipalFrom(ctx)
 	if !ok {
@@ -179,19 +186,54 @@ func (s *Server) PatchReceiverSubscription(ctx context.Context, req gen.PatchRec
 	if !active {
 		return gen.PatchReceiverSubscription401ApplicationProblemPlusJSONResponse(rxUnauthorized()), nil
 	}
-	if req.Body == nil {
+	badRequest := func() gen.PatchReceiverSubscriptionResponseObject {
 		return gen.PatchReceiverSubscription400ApplicationProblemPlusJSONResponse{
-			ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(rxProblem(400, "bad_request", "Bad Request", "enabled is required")),
-		}, nil
+			ProblemApplicationProblemPlusJSONResponse: gen.ProblemApplicationProblemPlusJSONResponse(rxProblem(400, "invalid_request", "Invalid Request", "invalid request")),
+		}
+	}
+	if req.Body == nil {
+		return badRequest(), nil
+	}
+	hasEnabled := req.Body.Enabled != nil
+	hasInstructions := req.Body.Instructions != nil
+	hasExpected := req.Body.ExpectedRevision != nil
+	if hasEnabled && (hasInstructions || hasExpected) {
+		return badRequest(), nil
+	}
+	if !hasEnabled && (!hasInstructions || !hasExpected) {
+		return badRequest(), nil
+	}
+	var instructions string
+	var expected int64
+	if hasInstructions {
+		instructions = string(*req.Body.Instructions)
+		if err := store.ValidateInstructions(instructions); err != nil {
+			return badRequest(), nil
+		}
+		expected = *req.Body.ExpectedRevision
+		if expected < 0 {
+			return badRequest(), nil
+		}
 	}
 	subID, err := pathID(req.Id)
 	if err != nil {
 		return gen.PatchReceiverSubscription404ApplicationProblemPlusJSONResponse(rxProblem(404, "", "Not Found", "subscription not found")), nil
 	}
-	row, err := s.store.PatchReceiverSubscriptionEnabled(ctx, id.ConsumerID, subID, req.Body.Enabled)
+	var row store.SubscriptionRow
+	if hasEnabled {
+		row, err = s.store.PatchReceiverSubscriptionEnabled(ctx, id.ConsumerID, subID, *req.Body.Enabled)
+	} else {
+		row, err = s.store.PatchReceiverSubscriptionInstructions(ctx, id.ConsumerID, subID, instructions, expected)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return gen.PatchReceiverSubscription404ApplicationProblemPlusJSONResponse(rxProblem(404, "", "Not Found", "subscription not found")), nil
+		}
+		if errors.Is(err, store.ErrInstructionsConflict) {
+			return gen.PatchReceiverSubscription409ApplicationProblemPlusJSONResponse(rxProblem(409, "instructions_conflict", "Instructions conflict", "instructions revision is not current")), nil
+		}
+		if errors.Is(err, store.ErrInvalid) {
+			return badRequest(), nil
 		}
 		return nil, err
 	}

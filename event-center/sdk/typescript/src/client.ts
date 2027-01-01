@@ -58,6 +58,7 @@ import {
 } from "./generated/client/index.ts";
 
 import { EventCenterError, MissingConsumerIdError, SubscriptionRulesUnsupportedError, type EventCenterProblem } from "./errors.ts";
+import { assertValidInstructions, assertValidInstructionsPatch, hasOwn } from "./instructions.ts";
 import { openAvailabilityStream, type AvailabilityEvent, type StreamOptions } from "./stream.ts";
 
 export type * from "./generated/index.ts";
@@ -284,6 +285,10 @@ export class EventCenterClient {
     }
   }
   async createSubscription(input: Record<string, unknown>): Promise<Subscription> {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("event-center: createSubscription requires an input object");
+    }
+    if (hasOwn(input, "instructions")) assertValidInstructions(input.instructions, "createSubscription");
     await this.requireSubscriptionRulesSupport("createSubscription", input);
     return this.finish<Subscription>(
       createSubscriptionOperation({
@@ -298,6 +303,10 @@ export class EventCenterClient {
     );
   }
   async patchSubscription(id: string, input: Record<string, unknown>): Promise<Subscription> {
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      throw new TypeError("event-center: patchSubscription requires an input object");
+    }
+    assertValidInstructionsPatch(input, "patchSubscription");
     await this.requireSubscriptionRulesSupport("patchSubscription", input);
     return this.finish<Subscription>(
       patchSubscriptionOperation({

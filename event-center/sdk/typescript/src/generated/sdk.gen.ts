@@ -609,6 +609,9 @@ export const getSubscription = <ThrowOnError extends boolean = false>(options: O
     ...options
 });
 
+/**
+ * Updates enabled state, filter, scope compatibility or persisted instructions. instructions and expected_revision must be submitted together; a stale expected_revision returns 409 with problem type about:blank#instructions_conflict. Other updates leave instructions and instructions_revision unchanged.
+ */
 export const patchSubscription = <ThrowOnError extends boolean = false>(options: Options<PatchSubscriptionData, ThrowOnError>): RequestResult<PatchSubscriptionResponses, PatchSubscriptionErrors, ThrowOnError> => (options.client ?? client).patch<PatchSubscriptionResponses, PatchSubscriptionErrors, ThrowOnError>({
     security: [{
             key: 'bearerAuth',
@@ -816,7 +819,7 @@ export const getReceiverSubscription = <ThrowOnError extends boolean = false>(op
 });
 
 /**
- * Pauses or resumes one subscription owned by the bound consumer. Only the enabled boolean is accepted; filter, scope or ownership changes are rejected.
+ * Pauses or resumes one subscription owned by the bound consumer, or replaces its persisted instructions. The body must be exactly {enabled} or {instructions, expected_revision}; mixed, partial or extra fields are rejected. A stale expected_revision returns 409 with problem type about:blank#instructions_conflict. filter, scope or ownership changes are rejected.
  */
 export const patchReceiverSubscription = <ThrowOnError extends boolean = false>(options: Options<PatchReceiverSubscriptionData, ThrowOnError>): RequestResult<PatchReceiverSubscriptionResponses, PatchReceiverSubscriptionErrors, ThrowOnError> => (options.client ?? client).patch<PatchReceiverSubscriptionResponses, PatchReceiverSubscriptionErrors, ThrowOnError>({
     security: [{

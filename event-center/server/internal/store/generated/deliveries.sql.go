@@ -278,11 +278,14 @@ func (q *Queries) LeaseDelivery(ctx context.Context, arg LeaseDeliveryParams) (D
 }
 
 const listClaimableDeliveries = `-- name: ListClaimableDeliveries :many
-SELECT id, subscription_id, consumer_id, event_id, status, attempt_count, max_attempts, next_attempt_at, lease_token, lease_expires_at, acked_at, last_error, created_at, updated_at
-FROM deliveries
-WHERE consumer_id = $1 AND status IN ('pending', 'retry') AND next_attempt_at <= now()
-ORDER BY next_attempt_at ASC, created_at ASC
-FOR UPDATE SKIP LOCKED
+SELECT d.id, d.subscription_id, d.consumer_id, d.event_id, d.status, d.attempt_count, d.max_attempts,
+       d.next_attempt_at, d.lease_token, d.lease_expires_at, d.acked_at, d.last_error, d.created_at, d.updated_at,
+       s.instructions AS subscription_instructions, s.instructions_revision AS subscription_instructions_revision
+FROM deliveries d
+JOIN subscriptions s ON s.id = d.subscription_id AND s.consumer_id = d.consumer_id
+WHERE d.consumer_id = $1 AND d.status IN ('pending', 'retry') AND d.next_attempt_at <= now()
+ORDER BY d.next_attempt_at ASC, d.created_at ASC
+FOR UPDATE OF d SKIP LOCKED
 LIMIT $2::bigint
 `
 
@@ -291,15 +294,34 @@ type ListClaimableDeliveriesParams struct {
 	Limit      int64
 }
 
-func (q *Queries) ListClaimableDeliveries(ctx context.Context, arg ListClaimableDeliveriesParams) ([]Delivery, error) {
+type ListClaimableDeliveriesRow struct {
+	ID                               uuid.UUID
+	SubscriptionID                   uuid.UUID
+	ConsumerID                       uuid.UUID
+	EventID                          uuid.UUID
+	Status                           string
+	AttemptCount                     int32
+	MaxAttempts                      int32
+	NextAttemptAt                    time.Time
+	LeaseToken                       *string
+	LeaseExpiresAt                   *time.Time
+	AckedAt                          *time.Time
+	LastError                        *string
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
+	SubscriptionInstructions         string
+	SubscriptionInstructionsRevision int64
+}
+
+func (q *Queries) ListClaimableDeliveries(ctx context.Context, arg ListClaimableDeliveriesParams) ([]ListClaimableDeliveriesRow, error) {
 	rows, err := q.db.Query(ctx, listClaimableDeliveries, arg.ConsumerID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Delivery
+	var items []ListClaimableDeliveriesRow
 	for rows.Next() {
-		var i Delivery
+		var i ListClaimableDeliveriesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.SubscriptionID,
@@ -315,6 +337,8 @@ func (q *Queries) ListClaimableDeliveries(ctx context.Context, arg ListClaimable
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SubscriptionInstructions,
+			&i.SubscriptionInstructionsRevision,
 		); err != nil {
 			return nil, err
 		}

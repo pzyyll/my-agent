@@ -162,7 +162,7 @@ func validateSubscriptionFilterForSource(src store.SourceRow, rawFilter json.Raw
 
 // createSubscriptionRecord validates the source and filter and inserts one subscription. Consumer and source
 // existence is also enforced by the foreign keys in the store (ErrNotFound maps to 404 / not_found).
-func (s *Server) createSubscriptionRecord(ctx context.Context, consumerID, sourceID uuid.UUID, enabled bool, rawFilter json.RawMessage) (store.SubscriptionRow, error) {
+func (s *Server) createSubscriptionRecord(ctx context.Context, consumerID, sourceID uuid.UUID, enabled bool, rawFilter json.RawMessage, instructions, updatedBy string) (store.SubscriptionRow, error) {
 	src, err := s.store.GetSource(ctx, sourceID)
 	if err != nil {
 		return store.SubscriptionRow{}, err
@@ -170,12 +170,12 @@ func (s *Server) createSubscriptionRecord(ctx context.Context, consumerID, sourc
 	if err := validateSubscriptionFilterForSource(src, rawFilter); err != nil {
 		return store.SubscriptionRow{}, err
 	}
-	return s.store.CreateSubscription(ctx, consumerID, sourceID, enabled, rawFilter)
+	return s.store.CreateSubscriptionWithInstructions(ctx, consumerID, sourceID, enabled, rawFilter, instructions, updatedBy)
 }
 
 // patchSubscriptionRecord validates and applies a REST-style subscription patch atomically. Validation against
 // the locked row happens inside the store transaction, so concurrent patches cannot overwrite each other.
-func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enabled *bool, rawFilter json.RawMessage, upgradeScope bool) (store.SubscriptionRow, error) {
+func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enabled *bool, rawFilter json.RawMessage, upgradeScope bool, instructions *string, expectedRevision *int64, updatedBy string) (store.SubscriptionRow, error) {
 	cur, err := s.store.GetSubscription(ctx, id)
 	if err != nil {
 		return store.SubscriptionRow{}, err
@@ -185,12 +185,26 @@ func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enab
 			return store.SubscriptionRow{}, invalidSubscriptionRequest(err.Error())
 		}
 	}
+	if updatedBy == "" {
+		updatedBy = "management"
+	}
 	src, err := s.store.GetSource(ctx, cur.SourceID)
 	if err != nil {
 		return store.SubscriptionRow{}, err
 	}
 	row, _, err := s.store.UpdateSubscription(ctx, id, func(locked store.SubscriptionRow) (store.SubscriptionRow, bool, error) {
 		next := locked
+		instructionsChanged := false
+		if instructions != nil {
+			if expectedRevision == nil {
+				return locked, false, invalidSubscriptionRequest("instructions and expected_revision must be provided together")
+			}
+			changed, err := store.ApplyInstructions(&next, *instructions, *expectedRevision, updatedBy)
+			if err != nil {
+				return locked, false, err
+			}
+			instructionsChanged = changed
+		}
 		if enabled != nil {
 			next.Enabled = *enabled
 		}
@@ -208,6 +222,10 @@ func (s *Server) patchSubscriptionRecord(ctx context.Context, id uuid.UUID, enab
 			if err := filter.ValidateGitHubFilter(filter.Parse(candidate)); err != nil {
 				return locked, false, invalidSubscriptionRequest(err.Error())
 			}
+		}
+		otherRequested := enabled != nil || rawFilter != nil || upgradeScope
+		if !instructionsChanged && !otherRequested {
+			return locked, false, nil
 		}
 		return next, true, nil
 	})
@@ -227,11 +245,18 @@ func (s *Server) CreateSubscription(ctx context.Context, req gen.CreateSubscript
 	if req.Body.Enabled != nil {
 		enabled = *req.Body.Enabled
 	}
-	row, err := s.createSubscriptionRecord(ctx, uuid.UUID(req.Body.ConsumerId), uuid.UUID(req.Body.SourceId), enabled, rawFilter)
+	instructions := ""
+	if req.Body.Instructions != nil {
+		instructions = string(*req.Body.Instructions)
+	}
+	row, err := s.createSubscriptionRecord(ctx, uuid.UUID(req.Body.ConsumerId), uuid.UUID(req.Body.SourceId), enabled, rawFilter, instructions, "management")
 	if err != nil {
 		var reqErr *subscriptionRequestError
 		if errors.As(err, &reqErr) {
 			return createSubscription400(reqErr.detail), nil
+		}
+		if errors.Is(err, store.ErrInvalid) {
+			return createSubscription400(err.Error()), nil
 		}
 		status, p := s.problemFor(err)
 		if status == 404 {
@@ -306,11 +331,35 @@ func (s *Server) PatchSubscription(ctx context.Context, req gen.PatchSubscriptio
 		}
 	}
 	upgrade := req.Body.UpgradeScope != nil && *req.Body.UpgradeScope
-	row, err := s.patchSubscriptionRecord(ctx, id, req.Body.Enabled, rawFilter, upgrade)
+	var instructions *string
+	if req.Body.Instructions != nil {
+		value := string(*req.Body.Instructions)
+		instructions = &value
+	}
+	expectedRevision := req.Body.ExpectedRevision
+	if (instructions == nil) != (expectedRevision == nil) {
+		return patchSubscription400("instructions and expected_revision must be provided together"), nil
+	}
+	if expectedRevision != nil && *expectedRevision < 0 {
+		return patchSubscription400("expected_revision must be a non-negative integer"), nil
+	}
+	if instructions != nil {
+		if err := store.ValidateInstructions(*instructions); err != nil {
+			return patchSubscription400(err.Error()), nil
+		}
+	}
+	row, err := s.patchSubscriptionRecord(ctx, id, req.Body.Enabled, rawFilter, upgrade, instructions, expectedRevision, "management")
 	if err != nil {
 		var reqErr *subscriptionRequestError
 		if errors.As(err, &reqErr) {
 			return patchSubscription400(reqErr.detail), nil
+		}
+		if errors.Is(err, store.ErrInstructionsConflict) {
+			_, p := s.problemFor(err)
+			return gen.PatchSubscription409ApplicationProblemPlusJSONResponse(p), nil
+		}
+		if errors.Is(err, store.ErrInvalid) {
+			return patchSubscription400(err.Error()), nil
 		}
 		if isNotFound(err) {
 			p := newProblem(404, "", "Not Found", "subscription not found")

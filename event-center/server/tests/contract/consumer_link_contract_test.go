@@ -434,8 +434,8 @@ func TestReceiverWriteContract(t *testing.T) {
 		t.Fatalf("patchReceiverSubscription request ref = %q, want PatchReceiverSubscriptionRequest", got)
 	}
 	patchSchema := patchSchemaRef.Value
-	assertFields(t, "PatchReceiverSubscriptionRequest", patchSchema, "enabled")
-	assertRequired(t, "PatchReceiverSubscriptionRequest", patchSchema, "enabled")
+	assertFields(t, "PatchReceiverSubscriptionRequest", patchSchema, "enabled", "instructions", "expected_revision")
+	assertRequired(t, "PatchReceiverSubscriptionRequest", patchSchema)
 	assertStrictRequest(t, "PatchReceiverSubscriptionRequest", patchSchema)
 	if patchSchema.Properties["enabled"].Value.Type == nil || !patchSchema.Properties["enabled"].Value.Type.Is("boolean") {
 		t.Fatal("PatchReceiverSubscriptionRequest.enabled must be boolean")

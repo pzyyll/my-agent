@@ -14,6 +14,7 @@ import type {
   SubscriptionList,
 } from "./generated/index.ts";
 import { EventCenterError } from "./errors.ts";
+import { assertValidExpectedRevision, assertValidInstructions } from "./instructions.ts";
 import { openReceiverStream, type AvailabilityEvent, type StreamOptions } from "./stream.ts";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -45,6 +46,10 @@ export type ReceiverClientOptions = {
 };
 
 export type ReceiverSubscriptionsQuery = { limit?: number; cursor?: string };
+
+export type ReceiverSubscriptionPatch =
+  | { enabled: boolean }
+  | { instructions: string; expected_revision: number };
 
 export type ReceiverDeliveriesQuery = {
   subscription_id: string;
@@ -344,15 +349,32 @@ export class ReceiverClient {
     return this.#request<Subscription>("GET", `/api/v1/receiver/subscriptions/${encodeURIComponent(subscriptionId)}`, signal ? { signal } : {});
   }
 
-  async patchSubscription(id: string, input: PatchReceiverSubscriptionRequest, signal?: AbortSignal): Promise<Subscription> {
+  async patchSubscription(
+    id: string,
+    input: ReceiverSubscriptionPatch | PatchReceiverSubscriptionRequest,
+    signal?: AbortSignal,
+  ): Promise<Subscription> {
     const subscriptionId = requireIdentifier(id, "subscription id");
     const body = requireObject(input, "subscription update");
     const keys = Object.keys(body);
-    if (keys.length !== 1 || keys[0] !== "enabled" || typeof body.enabled !== "boolean") {
-      throw new TypeError("event-center: patchSubscription accepts only a boolean enabled field");
+    let payload: { enabled: boolean } | { instructions: string; expected_revision: number };
+    if (keys.length === 1 && keys[0] === "enabled" && typeof body.enabled === "boolean") {
+      payload = { enabled: body.enabled };
+    } else if (
+      keys.length === 2 &&
+      Object.prototype.hasOwnProperty.call(body, "instructions") &&
+      Object.prototype.hasOwnProperty.call(body, "expected_revision")
+    ) {
+      assertValidInstructions(body.instructions, "receiver patchSubscription");
+      assertValidExpectedRevision(body.expected_revision, "receiver patchSubscription");
+      payload = { instructions: body.instructions, expected_revision: body.expected_revision };
+    } else {
+      throw new TypeError(
+        "event-center: receiver patchSubscription accepts exactly { enabled: boolean } or { instructions, expected_revision }",
+      );
     }
     return this.#request<Subscription>("PATCH", `/api/v1/receiver/subscriptions/${encodeURIComponent(subscriptionId)}`, {
-      body: { enabled: body.enabled },
+      body: payload,
       ...(signal ? { signal } : {}),
     });
   }

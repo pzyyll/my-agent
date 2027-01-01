@@ -3,6 +3,7 @@
 // against GitHub's hook list before creating anything, so partial success is repaired by finding the existing hook and
 // closing the Event Center metadata. One-time secrets and raw upstream error bodies never leave these tools.
 import { EventCenterClient, EventCenterError, MissingConsumerIdError } from "./client.ts";
+import { assertValidInstructions, hasOwn } from "./instructions.ts";
 
 export type GitHubHookInfo = { id: string | number; url?: string; events?: string[]; active?: boolean };
 export type GitHubRegistrar = {
@@ -278,16 +279,35 @@ function subscriptionPendingRepair(sourceId: string, reason: string, subscriptio
   return { repository: "*", sourceId, reason, webhookUrl: "", ...(subscription?.id ? { subscriptionId: subscription.id } : {}) };
 }
 
-async function ensureSubscription(client: EventCenterClient, consumerId: string, sourceId: string, filter: Record<string, unknown>): Promise<EnsureSubscriptionResult> {
+function optionalInstructions(input: Record<string, unknown>, operation: string): string | undefined {
+  if (!hasOwn(input, "instructions")) return undefined;
+  assertValidInstructions(input.instructions, operation);
+  return input.instructions;
+}
+
+async function ensureSubscription(
+  client: EventCenterClient,
+  consumerId: string,
+  sourceId: string,
+  filter: Record<string, unknown>,
+  instructions?: string,
+): Promise<EnsureSubscriptionResult> {
   const check = (existing: any): EnsureSubscriptionResult => {
     if (existing?.enabled === false) return { subscription: existing, pendingReason: "subscription_disabled", changed: false };
     if (!filterSatisfies(existing?.filter, filter)) return { subscription: existing, pendingReason: "subscription_filter_mismatch", changed: false };
+    if (instructions !== undefined) {
+      const stored = typeof existing?.instructions === "string" ? existing.instructions : "";
+      if (stored !== instructions) {
+        return { subscription: existing, pendingReason: "subscription_instructions_mismatch", changed: false };
+      }
+    }
     return { subscription: existing, changed: false };
   };
   const existing = await findSubscription(client, consumerId, sourceId);
   if (existing) return check(existing);
   try {
-    return { subscription: await client.createSubscription({ consumer_id: consumerId, source_id: sourceId, filter }), changed: true };
+    const body = { consumer_id: consumerId, source_id: sourceId, filter, ...(instructions !== undefined ? { instructions } : {}) };
+    return { subscription: await client.createSubscription(body), changed: true };
   } catch (error) {
     if (error instanceof EventCenterError && error.status === 409) {
       const again = await findSubscription(client, consumerId, sourceId);
@@ -508,19 +528,21 @@ export function createAgentTools(options: AgentToolsOptions) {
       const explicitFilter = input.filter === undefined ? undefined : explicitFilterObject(input.filter);
       if (typeof input.consumer_id === "string" && typeof input.source_id === "string") {
         const filter = explicitFilter ?? {};
-        const ensured = await ensureSubscription(client, input.consumer_id, input.source_id, filter);
+        const instructions = optionalInstructions(input, "events_subscribe");
+        const ensured = await ensureSubscription(client, input.consumer_id, input.source_id, filter, instructions);
         if (ensured.pendingReason) return { subscription: ensured.subscription, pending_repair: subscriptionPendingRepair(input.source_id, ensured.pendingReason, ensured.subscription) };
         return ensured.subscription;
       }
       return client.createSubscription(input);
     },
-    async events_ensure_subscription(input: { consumer_id: string; source_id: string; filter?: Record<string, unknown> }) {
+    async events_ensure_subscription(input: { consumer_id: string; source_id: string; filter?: Record<string, unknown>; instructions?: string }) {
       await authorize({ operation: "subscribe", repository: "*" });
       const consumerId = typeof input?.consumer_id === "string" && input.consumer_id.trim() !== "" ? input.consumer_id : options.consumerId;
       if (!consumerId) throw new MissingConsumerIdError("events_ensure_subscription");
       if (typeof input?.source_id !== "string" || input.source_id.trim() === "") throw new ToolStateError("source_id_invalid");
+      const instructions = optionalInstructions((input ?? {}) as Record<string, unknown>, "events_ensure_subscription");
       const explicitFilter = input.filter === undefined ? undefined : explicitFilterObject(input.filter);
-      const ensured = await ensureSubscription(client, consumerId, input.source_id, explicitFilter ?? {});
+      const ensured = await ensureSubscription(client, consumerId, input.source_id, explicitFilter ?? {}, instructions);
       const pendingRepair = ensured.pendingReason ? subscriptionPendingRepair(input.source_id, ensured.pendingReason, ensured.subscription) : undefined;
       return {
         changed: ensured.changed,

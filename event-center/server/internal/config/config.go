@@ -27,6 +27,7 @@ type Config struct {
 	ClaimDefaultLimit         int
 	ClaimMaxLimit             int
 	BodyLimitBytes            int64
+	ManagementBodyLimitBytes  int64
 	AcknowledgedRetention     time.Duration
 	GitHubAPIBaseURL          string
 	GitHubToken               string
@@ -89,6 +90,7 @@ func Load() (Config, error) {
 	v.SetDefault("claim_default_limit", 10)
 	v.SetDefault("claim_max_limit", 100)
 	v.SetDefault("body_limit_bytes", 1<<20)
+	v.SetDefault("management_body_limit_bytes", 1<<20)
 	v.SetDefault("acknowledged_retention_days", 30)
 	v.SetDefault("github_api_base_url", "https://api.github.com")
 	v.SetDefault("github_token", "")
@@ -133,6 +135,7 @@ func Load() (Config, error) {
 		ClaimDefaultLimit:         v.GetInt("claim_default_limit"),
 		ClaimMaxLimit:             v.GetInt("claim_max_limit"),
 		BodyLimitBytes:            int64(v.GetInt("body_limit_bytes")),
+		ManagementBodyLimitBytes:  int64(v.GetInt("management_body_limit_bytes")),
 		AcknowledgedRetention:     time.Duration(v.GetInt("acknowledged_retention_days")) * 24 * time.Hour,
 		GitHubAPIBaseURL:          strings.TrimRight(v.GetString("github_api_base_url"), "/"),
 		GitHubToken:               v.GetString("github_token"),

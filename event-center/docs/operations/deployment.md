@@ -20,13 +20,15 @@ The server applies Goose and River migrations at startup, before it reports read
 
 ## Reverse proxy and HTTPS
 
-Terminate TLS at a reverse proxy (Caddy, nginx, Traefik) and forward to `http://127.0.0.1:8080` (or the compose port). Forward `X-Request-ID` when present, keep request bodies bounded (the service enforces `EVENT_CENTER_BODY_LIMIT_BYTES`, default 1 MiB), and never expose PostgreSQL publicly. Management API (`/api/v1/*`) uses Bearer API keys; webhook endpoints (`/hooks/*`) use per-endpoint HMAC or Bearer secrets.
+Terminate TLS at a reverse proxy (Caddy, nginx, Traefik) and forward to `http://127.0.0.1:8080` (or the compose port). Forward `X-Request-ID` when present, keep request bodies bounded (the service enforces `EVENT_CENTER_BODY_LIMIT_BYTES`, default 1 MiB, for webhook, `/mcp` and receiver requests, and `EVENT_CENTER_MANAGEMENT_BODY_LIMIT_BYTES`, default 1 MiB, only for `POST /api/v1/subscriptions` and `PATCH /api/v1/subscriptions/{id}`), and never expose PostgreSQL publicly. Management API (`/api/v1/*`) uses Bearer API keys; webhook endpoints (`/hooks/*`) use per-endpoint HMAC or Bearer secrets.
+
+The two body limits are separate because subscription create/update bodies carry structured filters and persistent `instructions` of up to 16000 Unicode code points (up to 64 KB as UTF-8). Keep `EVENT_CENTER_MANAGEMENT_BODY_LIMIT_BYTES` large enough for the longest valid instruction and filter payload; it does not apply to any other management route. Requests above the applicable limit return `413` with problem type `payload_too_large`; bounded read failures return `400` and never reach handlers or store partial bodies.
 
 The MCP endpoint (`/mcp`) uses stateless Streamable HTTP with JSON responses. No session affinity or streaming response buffering is required. Configure the reverse proxy as follows:
 
 - Preserve the public `Host` from `EVENT_CENTER_PUBLIC_BASE_URL`. On a loopback listener, the service returns `403` for other non-loopback `Host` values. Do not trust `X-Forwarded-Host` or `Forwarded` to override the Host check.
 - Forward `Authorization` (Bearer API key only; `/mcp` rejects Web Admin cookies), `Accept` (must include `application/json` and `text/event-stream`), `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and any `Mcp-Param-*` headers unchanged.
-- Keep the request body limit at or above `EVENT_CENTER_BODY_LIMIT_BYTES` and set the proxy read timeout above the longest tool call.
+- Keep the proxy request body limit at or above both `EVENT_CENTER_BODY_LIMIT_BYTES` and `EVENT_CENTER_MANAGEMENT_BODY_LIMIT_BYTES`, and set the proxy read timeout above the longest tool call.
 - Keep `Origin` unchanged. Requests with an `Origin` outside `EVENT_CENTER_PUBLIC_BASE_URL` and `EVENT_CENTER_WEBAUTHN_RP_ORIGINS` are rejected; server clients without `Origin` are allowed.
 
 ## Graceful restart and upgrades

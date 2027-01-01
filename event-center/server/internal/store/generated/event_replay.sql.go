@@ -7,6 +7,7 @@ package generated
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -113,9 +114,20 @@ WHERE id = $1
 FOR UPDATE
 `
 
-func (q *Queries) LockSubscriptionForReplay(ctx context.Context, id uuid.UUID) (Subscription, error) {
+type LockSubscriptionForReplayRow struct {
+	ID         uuid.UUID
+	ConsumerID uuid.UUID
+	SourceID   uuid.UUID
+	Enabled    bool
+	Filter     []byte
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	ScopeMode  string
+}
+
+func (q *Queries) LockSubscriptionForReplay(ctx context.Context, id uuid.UUID) (LockSubscriptionForReplayRow, error) {
 	row := q.db.QueryRow(ctx, lockSubscriptionForReplay, id)
-	var i Subscription
+	var i LockSubscriptionForReplayRow
 	err := row.Scan(
 		&i.ID,
 		&i.ConsumerID,

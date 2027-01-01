@@ -44,6 +44,8 @@ func (s *Server) problemFor(err error) (int, gen.Problem) {
 		return http.StatusNotFound, newProblem(404, "", "Not Found", err.Error())
 	case errors.Is(err, store.ErrLeaseConflict):
 		return http.StatusConflict, newProblem(409, "lease_conflict", "Lease conflict", err.Error())
+	case errors.Is(err, store.ErrInstructionsConflict):
+		return http.StatusConflict, newProblem(409, "instructions_conflict", "Instructions conflict", "instructions revision is not current")
 	case errors.Is(err, store.ErrConflict):
 		return http.StatusConflict, newProblem(409, "", "Conflict", err.Error())
 	case errors.Is(err, store.ErrInvalid):
@@ -52,4 +54,3 @@ func (s *Server) problemFor(err error) (int, gen.Problem) {
 		return http.StatusInternalServerError, newProblem(500, "", "Internal Server Error", "internal error")
 	}
 }
-

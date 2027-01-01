@@ -98,10 +98,32 @@ func (s *Store) DispatchEventTx(ctx context.Context, tx pgx.Tx, e EventRow, maxA
 	return created, nil
 }
 
-// Claimed is one delivery leased to a consumer along with its event.
+// Claimed is one delivery leased to a consumer along with its event and the subscription's instructions snapshot
+// captured by the claim query in the same transaction.
 type Claimed struct {
-	Delivery DeliveryRow
-	Event    EventRow
+	Delivery             DeliveryRow
+	Event                EventRow
+	Instructions         string
+	InstructionsRevision int64
+}
+
+func deliveryFromClaimable(c generated.ListClaimableDeliveriesRow) DeliveryRow {
+	return DeliveryRow{
+		ID:             c.ID,
+		SubscriptionID: c.SubscriptionID,
+		ConsumerID:     c.ConsumerID,
+		EventID:        c.EventID,
+		Status:         c.Status,
+		AttemptCount:   int(c.AttemptCount),
+		MaxAttempts:    int(c.MaxAttempts),
+		NextAttemptAt:  c.NextAttemptAt,
+		LeaseToken:     c.LeaseToken,
+		LeaseExpiresAt: c.LeaseExpiresAt,
+		AckedAt:        c.AckedAt,
+		LastError:      c.LastError,
+		CreatedAt:      c.CreatedAt,
+		UpdatedAt:      c.UpdatedAt,
+	}
 }
 
 // ClaimDeliveries leases up to limit claimable deliveries to consumerID. Expired leases are moved to retry (or dead
@@ -121,7 +143,7 @@ func (s *Store) ClaimDeliveries(ctx context.Context, consumerID uuid.UUID, limit
 			return err
 		}
 		for _, candidate := range candidates {
-			d := deliveryFromGenerated(candidate)
+			d := deliveryFromClaimable(candidate)
 			token := uuid.NewString()
 			expires := time.Now().UTC().Add(leaseTTL)
 			updatedRow, err := q.LeaseDelivery(ctx, generated.LeaseDeliveryParams{
@@ -137,7 +159,12 @@ func (s *Store) ClaimDeliveries(ctx context.Context, consumerID uuid.UUID, limit
 			if err != nil {
 				return eventNotFound(err)
 			}
-			claimed = append(claimed, Claimed{Delivery: updated, Event: eventFromGenerated(evRow)})
+			claimed = append(claimed, Claimed{
+				Delivery:             updated,
+				Event:                eventFromGenerated(evRow),
+				Instructions:         candidate.SubscriptionInstructions,
+				InstructionsRevision: candidate.SubscriptionInstructionsRevision,
+			})
 		}
 		return nil
 	})

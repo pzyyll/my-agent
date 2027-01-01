@@ -32,6 +32,14 @@ function typeBlock(name: string): string {
   return match[0].replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
+function typeDeclaration(name: string): string {
+  const start = typesSource.indexOf(`export type ${name} =`);
+  if (start < 0) throw new Error(`generated type ${name} is missing`);
+  const end = typesSource.indexOf("\n};", start);
+  if (end < 0) throw new Error(`generated type ${name} has no object body`);
+  return typesSource.slice(start, end + 3).replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
 describe("generated consumer link contract", () => {
   test("exports every planned operation function with its path", () => {
     for (const [name, path] of Object.entries(operations)) {
@@ -72,5 +80,39 @@ describe("generated consumer link contract", () => {
     expect(typeBlock("ReceiverEventSummary")).toContain("subject?: string");
     expect(typeBlock("Receiver")).toContain("status: ReceiverStatus");
     expect(typesSource).toContain("export type ReceiverStatus = 'active' | 'disabled';");
+  });
+});
+
+describe("generated subscription instructions contract", () => {
+  test("Subscription exposes the optional persisted instructions fields", () => {
+    const subscription = typeDeclaration("Subscription");
+    expect(subscription).toMatch(/instructions\?: (?:string|SubscriptionInstructions);/);
+    expect(subscription).toMatch(/instructions_revision\?: number;/);
+    expect(subscription).toMatch(/instructions_updated_at\?: string;/);
+    expect(subscription).toMatch(
+      /instructions_updated_by\?: 'management' \| 'receiver' \| 'mcp' \| 'legacy';/,
+    );
+  });
+
+  test("create and management patch expose optional instructions with expected_revision", () => {
+    const create = typeDeclaration("CreateSubscriptionRequest");
+    expect(create).toMatch(/instructions\?: (?:string|SubscriptionInstructions);/);
+    expect(create).not.toContain("expected_revision");
+
+    const patch = typeDeclaration("PatchSubscriptionRequest");
+    expect(patch).toMatch(/instructions\?: (?:string|SubscriptionInstructions);/);
+    expect(patch).toMatch(/expected_revision\?: number;/);
+  });
+
+  test("receiver patch and claimed delivery expose the shared optional fields", () => {
+    const receiverPatch = typeDeclaration("PatchReceiverSubscriptionRequest");
+    expect(receiverPatch).toMatch(/enabled\?: boolean;/);
+    expect(receiverPatch).toMatch(/instructions\?: (?:string|SubscriptionInstructions);/);
+    expect(receiverPatch).toMatch(/expected_revision\?: number;/);
+
+    const claimed = typeDeclaration("ClaimedDelivery");
+    expect(claimed).toMatch(/subscription_id\?: string;/);
+    expect(claimed).toMatch(/instructions\?: (?:string|SubscriptionInstructions);/);
+    expect(claimed).toMatch(/instructions_revision\?: number;/);
   });
 });

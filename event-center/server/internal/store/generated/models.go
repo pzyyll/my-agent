@@ -196,14 +196,26 @@ type Source struct {
 }
 
 type Subscription struct {
-	ID         uuid.UUID
-	ConsumerID uuid.UUID
-	SourceID   uuid.UUID
-	Enabled    bool
-	Filter     []byte
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	ScopeMode  string
+	ID                    uuid.UUID
+	ConsumerID            uuid.UUID
+	SourceID              uuid.UUID
+	Enabled               bool
+	Filter                []byte
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	ScopeMode             string
+	Instructions          string
+	InstructionsRevision  int64
+	InstructionsUpdatedAt time.Time
+	InstructionsUpdatedBy string
+}
+
+type SubscriptionInstructionRevision struct {
+	SubscriptionID uuid.UUID
+	Revision       int64
+	Instructions   string
+	UpdatedAt      time.Time
+	UpdatedBy      string
 }
 
 type Watcher struct {
